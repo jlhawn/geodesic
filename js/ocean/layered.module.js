@@ -215,12 +215,16 @@ export const EDDY_WAVE_SPEED = 2, EDDY_BOTTOM_TAPER = 100, EDDY_SLACK = 1e-6;
 export const EDDY_STRUCTURES = ['uniform', 'visbeck'];
 export const VISBECK = { referenceSlope: 0.002, minScale: 0.15, maxScale: 2.0, slopeCap: 0.01 };
 export const ISONEUTRAL_LAYERS = ['fixed', 'all'];
+export const RESTRATIFICATION_WAVE_SPEEDS = ['fixed', 'latitude'];
+export const RESTRATIFICATION_RESIDUALS = ['column', 'mixed'];
 export function deformationRadii(mesh, waveSpeed = EDDY_WAVE_SPEED) {
   const { nEdges: E, latEdge, radius, omega } = mesh;
   const out = new Float64Array(E);
+  const byLat = waveSpeed === 'latitude';
   for (let e = 0; e < E; e++) {
+    const c = byLat ? 0.7 + 1.3 * Math.cos(latEdge[e]) ** 2 : waveSpeed;
     const f = 2 * omega * Math.sin(latEdge[e]), beta = 2 * omega * Math.cos(latEdge[e]) / radius;
-    out[e] = waveSpeed / Math.sqrt(f * f + 2 * beta * waveSpeed);
+    out[e] = c / Math.sqrt(f * f + 2 * beta * c);
   }
   return out;
 }
@@ -366,11 +370,13 @@ export function restratificationOptions(option) {
   const o = { ...RESTRATIFICATION, ...(option === true ? {} : option) };
   if (!(o.coefficient > 0) || !(o.frontLength > 0) || !(o.decayDays >= 0)) throw new Error(`mixedLayerRestratification takes a positive coefficient and frontLength and a non-negative decayDays, not ${o.coefficient}, ${o.frontLength} and ${o.decayDays}`);
   if (o.taperLatitude !== undefined && !(o.taperLatitude >= 0 && o.taperLatitude < 90)) throw new Error(`mixedLayerRestratification's taperLatitude is a latitude from 0 to 90 degrees, not ${o.taperLatitude}`);
+  if (o.waveSpeed !== undefined && !RESTRATIFICATION_WAVE_SPEEDS.includes(o.waveSpeed)) throw new Error(`mixedLayerRestratification's waveSpeed is one of ${RESTRATIFICATION_WAVE_SPEEDS.join(', ')}, not ${o.waveSpeed}`);
+  if (o.residual !== undefined && !RESTRATIFICATION_RESIDUALS.includes(o.residual)) throw new Error(`mixedLayerRestratification's residual is one of ${RESTRATIFICATION_RESIDUALS.join(', ')}, not ${o.residual}`);
   return o;
 }
 export function restratificationScale(mesh, restrat) {
   const { dcEdge, fEdge, omega } = mesh, taper = restrat.taperLatitude > 0 ? 2 * omega * Math.sin(restrat.taperLatitude * Math.PI / 180) : 0;
-  return Float64Array.from(deformationRadii(mesh), (radiusE, e) => {
+  return Float64Array.from(deformationRadii(mesh, restrat.waveSpeed === 'latitude' ? 'latitude' : EDDY_WAVE_SPEED), (radiusE, e) => {
     const scale = restrat.coefficient * Math.min(dcEdge[e], radiusE) / restrat.frontLength;
     return taper > 0 ? scale * Math.abs(fEdge[e]) / Math.hypot(fEdge[e], taper) : scale;
   });
@@ -1233,8 +1239,8 @@ export function createOcean(mesh, {
 
   function eddyEdges(from, to) {
     const dt = params[1];
-    if (!eddy) eddy = { flux: new Float64Array(L), share: new Float64Array(L) };
-    const { flux: classFlux, share } = eddy;
+    if (!eddy) eddy = { flux: new Float64Array(L), share: new Float64Array(L), mle: new Float64Array(L) };
+    const { flux: classFlux, share, mle } = eddy, mixedRes = !!restrat && restrat.residual === 'mixed';
     const kappaLimit = eddyLimit / dt, ramp = (x, width) => Math.max(0, Math.min(1, x / width));
     const allowance = (k, i) => (Math.max(0, h[at(k, i)] - EPS) + EDDY_SLACK) * areaCell[i] / (nEdgesOnCell[i] * dt);
     for (let e = from; e < to; e++) {
@@ -1256,7 +1262,8 @@ export function createOcean(mesh, {
         }
         depth = 0.5 * (za + zb);
         shapeBelow = restratificationShape(-depth * inverseDepth);
-        classFlux[0] = overturning * (0 - shapeBelow); share[0] = 0;
+        if (mixedRes) { mle[0] = overturning * (0 - shapeBelow); classFlux[0] = 0; } else classFlux[0] = overturning * (0 - shapeBelow);
+        share[0] = 0;
         shapeAbove = shapeBelow;
       }
       for (let k = 1; k < L; k++) {
@@ -1279,12 +1286,24 @@ export function createOcean(mesh, {
         classFlux[k] = weight * (lower - upper);
         if (restrat) {
           depth += 0.5 * (ha + hb);
-          shapeBelow = restratificationShape(-depth * inverseDepth);
-          classFlux[k] += overturning * (shapeAbove - shapeBelow);
+          shapeBelow = mixedRes && k === L - 1 ? 0 : restratificationShape(-depth * inverseDepth);
+          if (mixedRes) mle[k] = overturning * (shapeAbove - shapeBelow);
+          else classFlux[k] += overturning * (shapeAbove - shapeBelow);
           shapeAbove = shapeBelow;
         }
         share[k] = weight * common;
         upper = lower;
+      }
+      if (mixedRes) {
+        let mleScale = 1;
+        for (let k = 0; k < L; k++) {
+          const mf = mle[k];
+          if (mf !== 0) {
+            const allowed = allowance(k, mf > 0 ? a : b);
+            if (Math.abs(mf) > allowed) mleScale = Math.min(mleScale, allowed / Math.abs(mf));
+          }
+        }
+        for (let k = 0; k < L; k++) classFlux[k] += mleScale * mle[k];
       }
       let residual = 0, carriers = 0;
       for (let round = 0; ; round++) {

@@ -7,7 +7,7 @@ import { createMoistPhysics, saturationHumidity, liquidFraction } from '../js/ph
 import { liquidShare, cloudOptics, CLOUD_OPTICS } from '../js/physics/radiation.module.js';
 import { physicsFunctions, PHYSICS_KERNELS, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels } from '../js/gpu/physics.gpu.js';
 import { convectiveAdjustment, columnScratch, HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, labelBoundaries, targetInterfaces } from '../js/ocean/column.module.js';
-import { createOcean } from '../js/ocean/layered.module.js';
+import { createOcean, restratificationScale, restratificationOptions } from '../js/ocean/layered.module.js';
 import { seawaterDensity } from '../js/ocean/seawater.module.js';
 
 const close = (a, b, tol, label) => assert.ok(Math.abs(a - b) <= tol, `${label}: ${a} vs ${b} (tol ${tol})`);
@@ -334,4 +334,63 @@ test('edgeThickness upwind eliminates phantom depth collapse across baroclinic f
   close(upRun.afterDyn.w, upRun.before.w, Math.abs(upRun.before.w) * 1e-13 + 1e-6, 'dynamics salt conserved under upwind');
   close(upRun.afterCol.q, upRun.beforeCol.q, Math.abs(upRun.beforeCol.q) * 1e-13 + 1e-6, 'column heat conserved under upwind');
   close(upRun.afterCol.w, upRun.beforeCol.w, Math.abs(upRun.beforeCol.w) * 1e-13 + 1e-6, 'column salt conserved under upwind');
+});
+
+test('mixedLayerRestratification waveSpeed latitude cuts high-latitude deformation scale ~2x while matching tropics', () => {
+  const mesh = buildMesh(new Grid(16));
+  const fixed = restratificationScale(mesh, restratificationOptions({ waveSpeed: 'fixed' }));
+  const byLat = restratificationScale(mesh, restratificationOptions({ waveSpeed: 'latitude' }));
+  let eqMaxDiff = 0, midRatios = [], polarRatios = [];
+  for (let e = 0; e < mesh.nEdges; e++) {
+    const deg = Math.abs(mesh.latEdge[e]) * 180 / Math.PI;
+    if (deg < 3) eqMaxDiff = Math.max(eqMaxDiff, Math.abs(byLat[e] - fixed[e]) / fixed[e]);
+    if (deg > 55 && deg < 65) midRatios.push(byLat[e] / fixed[e]);
+    if (deg > 72 && deg < 80) polarRatios.push(byLat[e] / fixed[e]);
+  }
+  const mean = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+  assert.ok(eqMaxDiff < 0.01, `tropics unchanged (${eqMaxDiff})`);
+  const r60 = mean(midRatios), r75 = mean(polarRatios);
+  assert.ok(r60 > 0.45 && r60 < 0.58, `60 deg ratio ~0.51 (${r60})`);
+  assert.ok(r75 > 0.34 && r75 < 0.45, `75 deg ratio ~0.39 (${r75})`);
+});
+
+test('mixedLayerRestratification residual mixed eliminates abyssal return-flow leakage and conserves water, heat, and salt', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells, E = mesh.nEdges;
+  const runCase = (residual, eddyDiffusivity) => {
+    const oc = createOcean(mesh, { everySteps: 1, iceDrift: false, eddyDiffusivity, mixedLayerRestratification: { coefficient: 2000, decayDays: 0, residual } });
+    const surfaceT = new Float64Array(C), ice = new Float64Array(C);
+    for (let i = 0; i < C; i++) surfaceT[i] = 280 + 8 * Math.sin(mesh.latCell[i]);
+    oc.initialize(surfaceT, ice);
+    oc.boundaryDepths.fill(60);
+    const L = oc.layers;
+    const totals = () => {
+      let h = 0, q = 0, w = 0;
+      for (let k = 0; k < L; k++) for (let i = 0; i < C; i++) {
+        h += mesh.areaCell[i] * oc.h[k * C + i];
+        q += mesh.areaCell[i] * oc.Q[k * C + i];
+        w += mesh.areaCell[i] * oc.W[k * C + i];
+      }
+      return { h, q, w };
+    };
+    const before = totals();
+    oc.phases.eddy(3600);
+    const after = totals();
+    const fluxes = new Float64Array(oc.shared.eddyFlux);
+    let maxAbyss = 0, maxSurface = 0;
+    for (let e = 0; e < E; e++) {
+      maxSurface = Math.max(maxSurface, Math.abs(fluxes[e]));
+      for (let k = 35; k < L; k++) maxAbyss = Math.max(maxAbyss, Math.abs(fluxes[k * E + e]));
+    }
+    return { before, after, maxAbyss, maxSurface };
+  };
+  const col = runCase('column', 0), mix = runCase('mixed', 0), both = runCase('mixed', 1000);
+  assert.ok(col.maxAbyss > 100, `column leaks clipped MLE into abyss (${col.maxAbyss})`);
+  assert.ok(mix.maxAbyss < col.maxAbyss * 1e-10, `mixed confines clipped MLE out of abyss (${mix.maxAbyss} vs ${col.maxAbyss})`);
+  assert.ok(mix.maxSurface > 0, `mixed keeps active surface MLE (${mix.maxSurface})`);
+  for (const [label, r] of [['mixed MLE', mix], ['mixed MLE+GM', both]]) {
+    close(r.after.h, r.before.h, Math.abs(r.before.h) * 1e-13 + 1e-6, `water conserved under ${label}`);
+    close(r.after.q, r.before.q, Math.abs(r.before.q) * 1e-13 + 1e-6, `heat conserved under ${label}`);
+    close(r.after.w, r.before.w, Math.abs(r.before.w) * 1e-13 + 1e-6, `salt conserved under ${label}`);
+  }
 });

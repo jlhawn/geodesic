@@ -1075,7 +1075,7 @@ ${iso ? '  var carryQ = 0.0; var carryW = 0.0; var carry33 = 0.0; var heldQ = 0.
   let coefficient = kappa * MF[F_DV + e] / MF[F_DC + e];
   var za = IN[hOff(0) + a]; var zb = IN[hOff(0) + b];
   var aboveA = 0.0; var aboveB = 0.0; var overlapAbove = 0.0; var upper = 0.0;
-  var flux: array<f32, ${L}>; var share: array<f32, ${L}>;
+  var flux: array<f32, ${L}>; var share: array<f32, ${L}>;${o.restrat && o.restrat.residual === 'mixed' ? ` var mle: array<f32, ${L}>;` : ''}
 ${o.restrat ? `  var front = 0.0; var inverseDepth = 0.0;
   let frontDepth = 0.5 * (OD[O_MLEH + a] + OD[O_MLEH + b]);
   if (frontDepth > EPSO && OD[O_SHELF + a] < 0.5 && OD[O_SHELF + b] < 0.5) {
@@ -1088,8 +1088,7 @@ ${o.restrat ? `  var front = 0.0; var inverseDepth = 0.0;
   }
   var depth = 0.5 * (za + zb);
   var shapeBelow = restratShape(-depth * inverseDepth); var shapeAbove = shapeBelow;
-  flux[0] = front * (0.0 - shapeBelow);
-` : ''}  for (var k = 1; k < L; k++) {
+${o.restrat.residual === 'mixed' ? '  mle[0] = front * (0.0 - shapeBelow); flux[0] = 0.0;\n' : '  flux[0] = front * (0.0 - shapeBelow);\n'}` : ''}  for (var k = 1; k < L; k++) {
     let ha = IN[hOff(k) + a]; let hb = IN[hOff(k) + b]; let both = max(0.0, min(ha, hb) - EPSO);
     za += ha; zb += hb;
     aboveA += max(0.0, ha - EPSO); aboveB += max(0.0, hb - EPSO); overlapAbove += both;
@@ -1104,13 +1103,24 @@ ${o.eddyStructure === 'visbeck' ? `      let vSlope = abs(zb - za) / MF[F_DC + e
       lower *= clamp(vSlope / ${VISBECK.referenceSlope}, ${VISBECK.minScale}, ${VISBECK.maxScale}) * select(1.0, ${VISBECK.slopeCap} / vSlope, vSlope > ${VISBECK.slopeCap});
 ` : ''}    }
     let weight = clamp((max(ha, hb) - EPSO) / THINO, 0.0, 1.0);
-${o.restrat ? `    depth += 0.5 * (ha + hb); shapeBelow = restratShape(-depth * inverseDepth);
+${o.restrat ? (o.restrat.residual === 'mixed' ? `    depth += 0.5 * (ha + hb); shapeBelow = select(restratShape(-depth * inverseDepth), 0.0, k == L - 1);
+    flux[k] = weight * (lower - upper); mle[k] = front * (shapeAbove - shapeBelow); shapeAbove = shapeBelow;
+` : `    depth += 0.5 * (ha + hb); shapeBelow = restratShape(-depth * inverseDepth);
     flux[k] = weight * (lower - upper) + front * (shapeAbove - shapeBelow); shapeAbove = shapeBelow;
-` : `    flux[k] = weight * (lower - upper);
+`) : `    flux[k] = weight * (lower - upper);
 `}    share[k] = weight * both;
     upper = lower;
   }
-  var residual = 0.0; var carriers = 0.0;
+${o.restrat && o.restrat.residual === 'mixed' ? `  var mleScale = 1.0;
+  for (var k = 0; k < L; k++) {
+    let mf = mle[k];
+    if (mf != 0.0) {
+      let allowed = eddyAllowance(k, select(b, a, mf > 0.0));
+      if (abs(mf) > allowed) { mleScale = min(mleScale, allowed / abs(mf)); }
+    }
+  }
+  for (var k = 0; k < L; k++) { flux[k] += mleScale * mle[k]; }
+` : ''}  var residual = 0.0; var carriers = 0.0;
   for (var round = 0; ; round++) {
     residual = 0.0; carriers = 0.0;
     for (var k = ${o.restrat ? 0 : 1}; k < L; k++) { residual += flux[k]; carriers += share[k]; }
