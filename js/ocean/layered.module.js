@@ -3,7 +3,7 @@ import { createIceDrift, coverOf } from './iceDrift.module.js';
 import { FREEZING_POINT, iceExchangeOptions, DEFAULT_ICE_EXCHANGE } from '../physics/ice.module.js';
 import { SEAWATER, seawaterDensity, thermalExpansion as expansionOf, halineContraction as contractionOf, labelTemperature, salinityForDensity } from './seawater.module.js';
 import { profileAt } from './climatology.module.js';
-import { FRICTION_PER_WIND, CALM_WIND, RETREAT_EKMAN, ROTATION_LIMITS, MSTAR_SCHEMES, LANGMUIR_SCHEMES, surfaceBuoyancy, LANGMUIR_ICE, ICE_WAVE_DAMPING, erfc, stokesSurfaceLayer, langmuirFactor, JERLOV, PENETRATION_DEPTH, transmitted, deposited, HYBRID_LAYERS, H_MIN, MODE_DEPTH, labelBoundaries, columnScratch, targetInterfaces, remapColumn, solveColumn, mixColumn, mixedLayerDepth, spaceInterfaces, layerDensities, INTERIOR_SHEARS, LMD94_VISCOSITY } from './column.module.js';
+import { FRICTION_PER_WIND, CALM_WIND, RETREAT_EKMAN, ROTATION_LIMITS, MSTAR_SCHEMES, LANGMUIR_SCHEMES, surfaceBuoyancy, LANGMUIR_ICE, ICE_WAVE_DAMPING, erfc, stokesSurfaceLayer, langmuirFactor, JERLOV, PENETRATION_DEPTH, transmitted, deposited, HYBRID_LAYERS, H_MIN, MODE_DEPTH, labelBoundaries, columnScratch, targetInterfaces, remapColumn, solveColumn, mixColumn, mixedLayerDepth, spaceInterfaces, layerDensities, INTERIOR_SHEARS, LMD94_VISCOSITY, CONVECTIVE_PES } from './column.module.js';
 import { basalMelt, baseFreezing, SHELF_MELT } from './iceShelfMelt.module.js';
 import { upwellingTimescale, upwellingWeight } from '../frames.module.js';
 
@@ -425,7 +425,7 @@ export function beyondCells(mesh) {
  * falls back to the upwind value where `uu` is land or either cell beyond
  * the upwind one holds no water in the layer.
  */
-export const TRACER_ADVECTIONS = ['upwind', 'third'], EDGE_TRANSPORTS = ['remapped', 'kept'], SHEAR_DIFFUSIVITY = 0.2, HYCOM_DIFFUSION_SPEED = 0.005;
+export const TRACER_ADVECTIONS = ['upwind', 'third'], EDGE_TRANSPORTS = ['remapped', 'kept'], SHEAR_DIFFUSIVITY = 0.2, HYCOM_DIFFUSION_SPEED = 0.005, SALT_TIMINGS = ['after', 'before'];
 export const EDDY_TRACERS = ['donor', 'third', 'centered'];
 export function limitedEdgeValue(field, up, down, uu, dUp, dCentral) {
   const phiU = field[up], central = field[down] - phiU;
@@ -636,7 +636,7 @@ export function createOcean(mesh, {
   momentumDepth = 50, shearViscosity = 1e-2, interiorShear = 'pp81', lmd94Viscosity = LMD94_VISCOSITY, backgroundViscosity = 1e-4, bottomDrag = 3e-3, topDrag = 2.5e-3, closureHours = 12, closureSpacing = CLOSURE_SPACING, closureScale = 1, everySteps = 4,
   eddyDiffusivity = 1000, eddyTaperDepth = 200, penetration = 'IB',
   geography = null, bathymetry = null, edgeSill = undefined, sillFloor = minimumDepth, buffers = null, climatology = null,
-  vertical = 'hybrid', generator = 'hybrid', layerTable = HYBRID_LAYERS, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1,
+  vertical = 'hybrid', generator = 'hybrid', layerTable = HYBRID_LAYERS, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1, convectivePe = 'raw', saltTiming = 'after',
   backgroundLatitude = 'uniform', equatorialDiffusivity = 1e-6,
   tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = false, lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
   edgeTransport = 'kept', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
@@ -668,6 +668,8 @@ export function createOcean(mesh, {
   const shearResolve = shearResolutionOptions(shearDiffusivityResolution), shearScale = shearResolve ? shearResolution(mesh, shearResolve) : null;
   const isoneutral = isoneutralOptions(isoneutralDiffusion);
   if (!INTERIOR_SHEARS.includes(interiorShear)) throw new Error(`interiorShear is one of ${INTERIOR_SHEARS.join(', ')}, not ${interiorShear}`);
+  if (!CONVECTIVE_PES.includes(convectivePe)) throw new Error(`convectivePe is one of ${CONVECTIVE_PES.join(', ')}, not ${convectivePe}`);
+  if (!SALT_TIMINGS.includes(saltTiming)) throw new Error(`saltTiming is one of ${SALT_TIMINGS.join(', ')}, not ${saltTiming}`);
   if (!(lmd94Viscosity >= 0 && lmd94Viscosity < Infinity)) throw new Error(`lmd94Viscosity is a non-negative viscosity, not ${lmd94Viscosity}`);
   if (!BACKGROUND_LATITUDES.includes(backgroundLatitude)) throw new Error(`backgroundLatitude is one of ${BACKGROUND_LATITUDES.join(', ')}, not ${backgroundLatitude}`);
   if (!(equatorialDiffusivity >= 0)) throw new Error(`equatorialDiffusivity is a non-negative diffusivity, not ${equatorialDiffusivity}`);
@@ -1443,7 +1445,7 @@ export function createOcean(mesh, {
   }
   function columnCells(from, to) {
     const dt = params[1], { h: hCol, T: TCol, S: SCol, rho: rhoCol, shear, kappa, nu, vector } = cols, out = { kappa, nu };
-    const options = { rho0, gravity: g, mstar, ekman: ekmanFactor, rotationLimit, mstarScheme, langmuirScheme, nstar, langmuir, shearViscosity, interiorShear, lmd94Viscosity, backgroundViscosity, backgroundDiffusivity, convectiveDiffusivity };
+    const options = { rho0, gravity: g, mstar, ekman: ekmanFactor, rotationLimit, mstarScheme, langmuirScheme, nstar, langmuir, shearViscosity, interiorShear, lmd94Viscosity, backgroundViscosity, backgroundDiffusivity, convectiveDiffusivity, convectivePe };
     for (let i = from; i < to; i++) {
       if (!cellOcean[i]) { mixedDepths[i] = 0; boundaryDepths[i] = 0; continue; }
       cellColumn(i, hCol, TCol, SCol);
@@ -1555,7 +1557,11 @@ export function createOcean(mesh, {
   }
   function meltCalved() {
     for (let i = 0; i < C; i++) {
-      if (cellOcean[i] && calved[i] !== 0) Q[i] -= latentHeatFusion * calved[i] / rhoCp;
+      if (cellOcean[i] && calved[i] !== 0) {
+        const dq = -latentHeatFusion * calved[i] / rhoCp;
+        Q[i] += dq;
+        if (saltTiming === 'before' && mstarScheme === 'rh18' && cellOpen[i]) heatIn[i] += dq;
+      }
       calved[i] = 0;
     }
   }
@@ -1591,10 +1597,13 @@ export function createOcean(mesh, {
     for (let i = 0; i < C; i++) {
       if (!cellOpen[i]) continue;
       const s = W[i] / h[i];
-      W[i] += s * fresh[i] / 1000;
+      const df = s * fresh[i] / 1000;
+      W[i] += df;
       const grown = (iceVolume[i] - previousVolume[i]) * iceDensity / 1000;
-      W[i] += (s - iceSalinity) * grown;
+      const dg = (s - iceSalinity) * grown;
+      W[i] += dg;
       W[i] = Math.max(0, W[i]);
+      if (saltTiming === 'before' && mstarScheme === 'rh18') saltIn[i] = df + dg;
       fresh[i] = 0;
       previousVolume[i] = iceVolume[i];
     }
@@ -1677,8 +1686,9 @@ export function createOcean(mesh, {
     readSurface(surfaceT, ice, concentration);
     setStress(typeof totalStress === 'function' ? totalStress() : totalStress, ice, concentration);
     step(dtOcean);
-    regrid(dtOcean); columnPhysics(dtOcean);
-    salt(); meltCalved();
+    regrid(dtOcean);
+    if (saltTiming === 'before') { salt(); meltCalved(); columnPhysics(dtOcean); }
+    else { columnPhysics(dtOcean); salt(); meltCalved(); }
     writeSurface(surfaceT, oceanFlux, dtOcean);
     return true;
   }

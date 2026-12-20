@@ -457,7 +457,8 @@ export function mixedLayerDepth(h, rho, K, excess = 0.03) {
   return H;
 }
 
-export function convectiveAdjustment(h, T, S, K, scratch, { gravity = GRAVITY } = {}) {
+export const CONVECTIVE_PES = ['raw', 'centered'];
+export function convectiveAdjustment(h, T, S, K, scratch, { gravity = GRAVITY, convectivePe = 'raw' } = {}) {
   const { start, thick, heat, salt, slabRho, rho, centers } = scratch;
   let z = 0;
   for (let k = 0; k < K; k++) { centers[k] = z + 0.5 * h[k]; z += h[k]; rho[k] = seawaterDensity(T[k], S[k]); }
@@ -473,13 +474,18 @@ export function convectiveAdjustment(h, T, S, K, scratch, { gravity = GRAVITY } 
       n--;
     }
   }
-  let released = 0, interior = 0, depth = h[0];
+  let released = 0, interior = 0, depth = h[0], zStart = 0;
+  const centered = convectivePe === 'centered';
   for (let s = 0; s < n; s++) {
     const from = start[s], to = s + 1 < n ? start[s + 1] : K;
-    if (to - from < 2) continue;
-    const t = heat[s] / thick[s], w = salt[s] / thick[s], mixed = seawaterDensity(t, w);
+    if (to - from < 2) { zStart += thick[s]; continue; }
+    const t = heat[s] / thick[s], w = salt[s] / thick[s], mixed = seawaterDensity(t, w), zBar = zStart + 0.5 * thick[s];
+    zStart += thick[s];
     let drop = 0;
-    for (let k = from; k < to; k++) { drop += gravity * centers[k] * h[k] * (mixed - rho[k]); T[k] = t; S[k] = w; }
+    for (let k = from; k < to; k++) {
+      drop += centered ? gravity * (zBar - centers[k]) * h[k] * (rho[k] - SEAWATER.rho0) : gravity * centers[k] * h[k] * (mixed - rho[k]);
+      T[k] = t; S[k] = w;
+    }
     if (from === 0) { released = drop; depth = thick[s]; } else interior += drop;
   }
   return { released, interior, depth };

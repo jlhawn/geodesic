@@ -231,6 +231,7 @@ ${NIR_SHIELDED_STUB}`}`;
 
 export function physicsConstants(o) {
   if (o.cloudPhase !== undefined && o.cloudPhase !== 'ramp' && o.cloudPhase !== 'memory') throw new Error(`cloudPhase must be 'ramp' or 'memory', not ${o.cloudPhase}`);
+  if (o.iceFallMelt !== undefined && o.iceFallMelt !== 'ramp' && o.iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${o.iceFallMelt}`);
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
   if (o.cloudPhase === 'memory' && !o.iceDeposition) throw new Error("cloudPhase 'memory' needs iceDeposition: the memory is the share of each layer's cloud that is ice");
   if (o.plumeEntrainmentLaw !== 'ifs' && o.plumeEntrainmentLaw !== 'gregory') throw new Error(`plumeEntrainmentLaw must be 'ifs' or 'gregory', not ${o.plumeEntrainmentLaw}`);
@@ -3016,6 +3017,12 @@ function patchOnce(text, [from, to], kernel) {
   const at = text.indexOf(from);
   if (at < 0 || text.indexOf(from, at + 1) >= 0) throw new Error(`an iceDeposition anchor is not in the ${kernel} kernel exactly once`);
   return text.slice(0, at) + to + text.slice(at + from.length);
+}
+export function freezingIceFallRain(body) {
+  return patchOnce(body, [
+    '        let melted = descending * clamp((IN[S_TH + idx] * D[D_EXM + idx] - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0);',
+    '        let melted = select(0.0, descending, IN[S_TH + idx] * D[D_EXM + idx] >= LIQUID_T);',
+  ], 'adjustRain');
 }
 export function cloudIceRain(body) {
   const rained = CLOUD_ICE_RAIN.reduce((text, pair) => patchOnce(text, pair, 'adjustRain'), body);

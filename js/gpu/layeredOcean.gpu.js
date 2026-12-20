@@ -2,9 +2,9 @@ import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, fin
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
 import { LAKE_DRAIN_WGSL } from './lake.gpu.js';
-import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
+import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, SALT_TIMINGS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
 import { SEAWATER, SEAWATER_WGSL, seawaterDensity, labelTemperature } from '../ocean/seawater.module.js';
-import { HYBRID_LAYERS, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY } from '../ocean/column.module.js';
+import { HYBRID_LAYERS, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
 import { profileAt } from '../ocean/climatology.module.js';
 import { FREEZING_POINT, MINIMUM_CONCENTRATION, SNOW_AGEING, seaIceRemoval, iceExchangeOptions, DEFAULT_ICE_EXCHANGE } from '../physics/ice.module.js';
 import { iceDriftOptions, iceDriftPasses, ICE_REMNANT } from '../ocean/iceDrift.module.js';
@@ -57,7 +57,7 @@ export const OCEAN_DEFAULTS = {
   momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'pp81', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
   eddyDiffusivity: 1000, eddyTaperDepth: 200, penetration: 'IB', mixedLayerRestratification: true, eddyTracers: 'donor', recordEddyFluxes: false,
   gustiness: 3,
-  generator: 'hybrid', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1,
+  generator: 'hybrid', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'raw', saltTiming: 'after',
   backgroundLatitude: 'uniform', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: false, lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
@@ -583,10 +583,10 @@ ${o.shelfMeltLayer > 0 ? `    var slab = 0.0; var sumT = 0.0; var sumS = 0.0;
   for (var s = 0; s < n; s++) {
     let first = i32(CK[s]); let past = select(L, i32(CK[min(s + 1, L - 1)]), s + 1 < n);
     if (past - first < 2) { zTop += CH[first]; continue; }
-    let t = CTS[s] / CTT[s]; let w = CA[s] / CTT[s]; let mixed = eosA(t, w);
+    let t = CTS[s] / CTT[s]; let w = CA[s] / CTT[s];${o.convectivePe === 'centered' ? ' let zBar = zTop + 0.5 * CTT[s];' : ' let mixed = eosA(t, w);'}
     var drop = 0.0; var sumQ = 0.0; var sumW = 0.0;
     for (var k = first; k < past; k++) {
-      let hk = CH[k]; drop += OGRAV * (zTop + 0.5 * hk) * hk * (mixed - eosA(CT[k], CS[k])); zTop += hk;
+      let hk = CH[k]; drop += ${o.convectivePe === 'centered' ? 'OGRAV * (zBar - (zTop + 0.5 * hk)) * hk * eosA(CT[k], CS[k])' : 'OGRAV * (zTop + 0.5 * hk) * hk * (mixed - eosA(CT[k], CS[k]))'}; zTop += hk;
       CT[k] = t; CS[k] = w; CQ[k] = hk * t; CW[k] = hk * w; sumQ += CQ[k]; sumW += CW[k];
     }
     CQ[past - 1] += CTS[s] - sumQ; CW[past - 1] += CA[s] - sumW;
@@ -1363,7 +1363,9 @@ ${K}  let t = i32(id.x);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
   w += (s - ICESAL) * grown;
   w = max(-SREF * IN[hOff(0) + i], w);
-  IN[wOff(0) + i] = w;
+${o.saltTiming === 'before' && o.mstarScheme === 'rh18' ? `  OD[O_SALTIN + i] = s * (OD[O_FRESH + i] + (1.0 - keep) * calved) / 1000.0 + (s - ICESAL) * grown;
+  OD[O_HEATIN + i] -= OLFUS * keep * calved / RHOCP;
+` : ''}  IN[wOff(0) + i] = w;
   OD[O_FRESH + i] = 0.0;
   OD[O_PREVVOL + i] = volume;
   IN[qOff(0) + i] -= OLFUS * keep * calved / RHOCP;
@@ -1511,6 +1513,8 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   if (typeof o.recordEddyFluxes !== 'boolean') throw new Error(`recordEddyFluxes is true or false, not ${o.recordEddyFluxes}`);
   if (o.eddyTracers === 'third' && !third) throw new Error("eddyTracers 'third' reads the beyond cells of tracerAdvection 'third'");
   if (!INTERIOR_SHEARS.includes(o.interiorShear)) throw new Error(`interiorShear is one of ${INTERIOR_SHEARS.join(', ')}, not ${o.interiorShear}`);
+  if (!CONVECTIVE_PES.includes(o.convectivePe)) throw new Error(`convectivePe is one of ${CONVECTIVE_PES.join(', ')}, not ${o.convectivePe}`);
+  if (!SALT_TIMINGS.includes(o.saltTiming)) throw new Error(`saltTiming is one of ${SALT_TIMINGS.join(', ')}, not ${o.saltTiming}`);
   if (!(o.lmd94Viscosity >= 0 && o.lmd94Viscosity < Infinity)) throw new Error(`lmd94Viscosity is a non-negative viscosity, not ${o.lmd94Viscosity}`);
   if (!BACKGROUND_LATITUDES.includes(o.backgroundLatitude)) throw new Error(`backgroundLatitude is one of ${BACKGROUND_LATITUDES.join(', ')}, not ${o.backgroundLatitude}`);
   if (!(o.equatorialDiffusivity >= 0)) throw new Error(`equatorialDiffusivity is a non-negative diffusivity, not ${o.equatorialDiffusivity}`);
@@ -1952,8 +1956,9 @@ ${core.fieldConstants}
     readSurface(surfaceT, ice, concentration);
     setStress(typeof totalStress === 'function' ? totalStress() : totalStress, ice, concentration);
     step(dt);
-    regrid(dt); columnPhysics(dt);
-    salt(dt);
+    regrid(dt);
+    if (o.saltTiming === 'before') { salt(dt); columnPhysics(dt); }
+    else { columnPhysics(dt); salt(dt); }
     writeSurface(dt);
     await device.queue.onSubmittedWorkDone();
     return true;
@@ -1995,8 +2000,9 @@ ${core.fieldConstants}
     readSurfaceFromAtmosphere();
     stressFromAtmosphere();
     step(dt);
-    regrid(dt); columnPhysics(dt);
-    salt(dt);
+    regrid(dt);
+    if (o.saltTiming === 'before') { salt(dt); columnPhysics(dt); }
+    else { columnPhysics(dt); salt(dt); }
     writeSurface(dt);
   }
 
