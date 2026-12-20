@@ -2,7 +2,7 @@ import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, fin
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
 import { LAKE_DRAIN_WGSL } from './lake.gpu.js';
-import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
+import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
 import { SEAWATER, SEAWATER_WGSL, seawaterDensity, labelTemperature } from '../ocean/seawater.module.js';
 import { HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
 import { profileAt } from '../ocean/climatology.module.js';
@@ -60,7 +60,7 @@ export const OCEAN_DEFAULTS = {
   generator: 'hybrid', deepLayerMinima: 'default', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'raw', saltTiming: 'after',
   backgroundLatitude: 'uniform', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: false, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
-  edgeTransport: 'kept', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
+  edgeTransport: 'kept', edgeThickness: 'min', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
 
@@ -206,10 +206,10 @@ ${o.mstarScheme === 'rh18' ? `  let factor = ${o.langmuir > 0 ? (o.langmuirSchem
 }
 
 function hybridKernels(o, K, idx) {
-  const { L, C, E } = o, kept = o.edgeTransport === 'kept';
+  const { L, C, E } = o, kept = o.edgeTransport === 'kept', upwindEdge = o.edgeThickness === 'upwind';
   const edgeFlow = (thickness, sum) => `  { var zAbove = 0.0;
     for (var k = 0; k < L; k++) {
-      let ha = ${thickness('a')}; let hb = ${thickness('b')}; let hk = select(min(ha, hb), 0.5 * (ha + hb), k == 0);
+      let ha = ${thickness('a')}; let hb = ${thickness('b')}; let hk = ${upwindEdge ? '0.5 * (ha + hb)' : 'select(min(ha, hb), 0.5 * (ha + hb), k == 0)'};
       let he = min(hk, max(0.0, sillTop - zAbove)); zAbove += hk; ${sum}
     } }
 `;
@@ -317,14 +317,16 @@ ${edgeFlow(thickness, 'keptAfter += he * IN[uOff(k) + e]; keptDepth += he;')}  i
   let a = MI[COE + 2 * e]; let b = MI[COE + 2 * e + 1]; let v1 = MI[VOE + 2 * e]; let v2 = MI[VOE + 2 * e + 1];
   let sill = max(EPSO, OD[O_SILL + e] + 0.5 * (OD[O_ETA + a] + OD[O_ETA + b]));
   let wet = OD[O_EMASK + e] > 0.5;
-  var above = 0.0;
+  var above = 0.0;${upwindEdge ? ' var aboveA = 0.0; var aboveB = 0.0;' : ''}
   for (var k = 0; k < L; k++) {
     let n = k * E + e; let ha = IN[hOff(k) + a]; let hb = IN[hOff(k) + b];
-    let hk = select(min(ha, hb), 0.5 * (ha + hb), k == 0);
+    let hk = ${upwindEdge ? '0.5 * (ha + hb)' : 'select(min(ha, hb), 0.5 * (ha + hb), k == 0)'};
     let he = min(hk, max(0.0, sill - above)); above += hk;
     OD[O_HEDGE + n] = he;
     let ue = IN[uOff(k) + e];
-    OD[O_FLUX + n] = select(0.0, min(he, max(0.0, select(hb, ha, ue > 0.0))) * ue, wet);
+${upwindEdge ? `    let hUp = max(0.0, select(hb, ha, ue > 0.0)); let aUp = select(aboveB, aboveA, ue > 0.0);
+    aboveA += ha; aboveB += hb;
+    OD[O_FLUX + n] = select(0.0, min(hUp, max(0.0, sill - aUp)) * ue, wet);` : `    OD[O_FLUX + n] = select(0.0, min(he, max(0.0, select(hb, ha, ue > 0.0))) * ue, wet);`}
     let hq = max(he, CENTRING * 0.5 * (ha + hb));
     OD[O_QE + n] = 0.5 * (OD[O_AVORT + k * V + v1] + OD[O_AVORT + k * V + v2]) / max(hq, PVFLOORK[k]);
   }
@@ -767,7 +769,7 @@ ${drifting ? `  var rx = 0.0; var ry = 0.0; var rz = 0.0;
 }
 
 function oceanKernels(o) {
-  const { L, C, E, V, OS, OD, B } = o, third = o.tracerAdvection === 'third', shearOn = o.shearDiffusivity > 0, lateralOn = o.lateralDiffusionSpeed > 0, shear = shearOn || lateralOn, iso = shear ? o.iso : null;
+  const { L, C, E, V, OS, OD, B } = o, third = o.tracerAdvection === 'third', shearOn = o.shearDiffusivity > 0, lateralOn = o.lateralDiffusionSpeed > 0, shear = shearOn || lateralOn, iso = shear ? o.iso : null, upwindEdge = o.edgeThickness === 'upwind';
   if (L > 64) throw new Error(`oMomentum marks an edge's thick classes in 64 bits, and the ocean has ${L} classes`);
   const constLine = (name, value) => `const ${name}: f32 = ${Number(value).toExponential(10)};`;
   const jerlov = JERLOV[o.penetration ?? 'IB'];
@@ -857,7 +859,7 @@ fn isoTriad(c: i32, ca: i32, cb: i32, e: i32, l: i32, m: i32, along: vec2<f32>, 
     var base = m; var below = z;
     while (base < ISOFIXED && below < layer) { below += IN[hOff(base) + c]; base++; }
     let r = z / layer;
-    if (OD[O_HEDGE + (base - 1) * E + e] > THINEDGE) { s = isoSlope(c, base - 1, base, isoValue(cb, base - 1) - isoValue(ca, base - 1), dc) * vec2<f32>(r, r * r); }
+    if (${upwindEdge ? 'select(min(OD[O_HEDGE + (base - 1) * E + e], min(IN[hOff(base - 1) + ca], IN[hOff(base - 1) + cb])), OD[O_HEDGE + (base - 1) * E + e], base == 1)' : 'OD[O_HEDGE + (base - 1) * E + e]'} > THINEDGE) { s = isoSlope(c, base - 1, base, isoValue(cb, base - 1) - isoValue(ca, base - 1), dc) * vec2<f32>(r, r * r); }
   } else { s = isoSlope(c, l, m, along, dc); }` : `
   let s = isoSlope(c, l, m, along, dc);`}
   return vec4<f32>(s.x * (up.x - down.x) / dz, s.x * (up.y - down.y) / dz, s.x / dz, s.y / dz);
@@ -944,7 +946,7 @@ fn restratShape(s: f32) -> f32 { let x = 2.0 * s + 1.0; let x2 = x * x; return m
     oEdgeThickness: `${K}  let e = ${idx}; if (e >= E) { return; }
   let a = MI[COE + 2 * e]; let b = MI[COE + 2 * e + 1];
   OD[O_HEDGE + e] = 0.5 * (IN[hOff(0) + a] + IN[hOff(0) + b]);
-  for (var k = 1; k < L; k++) { OD[O_HEDGE + k * E + e] = min(IN[hOff(k) + a], IN[hOff(k) + b]); }
+  for (var k = 1; k < L; k++) { OD[O_HEDGE + k * E + e] = ${upwindEdge ? '0.5 * (IN[hOff(k) + a] + IN[hOff(k) + b])' : 'min(IN[hOff(k) + a], IN[hOff(k) + b])'}; }
   let sill = max(EPSO, OD[O_SILL + e] + 0.5 * (OD[O_ETA + a] + OD[O_ETA + b]));
   var above = 0.0;
   for (var k = 0; k < L; k++) { let hk = OD[O_HEDGE + k * E + e]; OD[O_HEDGE + k * E + e] = min(hk, max(0.0, sill - above)); above += hk; }
@@ -976,7 +978,7 @@ ${iso ? '  var carryQ = 0.0; var carryW = 0.0; var carry33 = 0.0; var heldQ = 0.
           let zeta = 0.5 * ((OD[O_AVORT + k * V + v1] - MF[F_FV + v1]) + (OD[O_AVORT + k * V + v2] - MF[F_FV + v2]));
           kappa += min(SHEARCAP, SHEARDIFF * abs(zeta) * dc * dc)${o.shearDiffusivityResolution ? ' * OD[O_SHRES + e]' : ''};
         }
-        let wd = kappa * OD[O_HEDGE + k * E + e] / dc * MF[F_DV + e];
+        let wd = kappa * ${upwindEdge ? 'select(min(OD[O_HEDGE + k * E + e], min(hv, hvj)), OD[O_HEDGE + k * E + e], k == 0)' : 'OD[O_HEDGE + k * E + e]'} / dc * MF[F_DV + e];
         ${iso ? `if (k < ISOFIXED) {
           let own = i == MI[COE + 2 * e]; let ca = select(j, i, own); let cb = select(i, j, own);
           let along = vec2<f32>(select(Ti, Tj, own) - select(Tj, Ti, own), select(Si, Sj, own) - select(Sj, Si, own));
@@ -985,7 +987,7 @@ ${iso ? '  var carryQ = 0.0; var carryW = 0.0; var carry33 = 0.0; var heldQ = 0.
           let turnS = 0.25 * dc * (((t1.y + t2.y) + t3.y) + t4.y);
           let sense = select(-1.0, 1.0, own);
           difQ += sense * wd * (along.x + turnT); difW += sense * wd * (along.y + turnS);
-          let top = select(t3, t1, own); let bottom = select(t4, t2, own); let weight = 0.25 * kappa * OD[O_HEDGE + k * E + e] * MF[F_DV + e];
+          let top = select(t3, t1, own); let bottom = select(t4, t2, own); let weight = 0.25 * kappa * ${upwindEdge ? 'select(min(OD[O_HEDGE + k * E + e], min(hv, hvj)), OD[O_HEDGE + k * E + e], k == 0)' : 'OD[O_HEDGE + k * E + e]'} * MF[F_DV + e];
           upQ -= weight * top.z * along.x; upW -= weight * top.z * along.y; up33 += weight * dc * top.w;
           downQ -= weight * bottom.z * along.x; downW -= weight * bottom.z * along.y; down33 += weight * dc * bottom.w;
         } else { difQ += wd * (Tj - Ti); difW += wd * (Sj - Si); }` : 'difQ += wd * (Tj - Ti); difW += wd * (Sj - Si);'}
@@ -1490,6 +1492,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const isoCount = o.isoneutralLayers === 'all' ? table.K - 1 : table.fixed;
   if (!TRACER_ADVECTIONS.includes(o.tracerAdvection)) throw new Error(`tracerAdvection is one of ${TRACER_ADVECTIONS.join(', ')}, not ${o.tracerAdvection}`);
   if (!EDGE_TRANSPORTS.includes(o.edgeTransport)) throw new Error(`edgeTransport is one of ${EDGE_TRANSPORTS.join(', ')}, not ${o.edgeTransport}`);
+  if (!EDGE_THICKNESSES.includes(o.edgeThickness)) throw new Error(`edgeThickness is one of ${EDGE_THICKNESSES.join(', ')}, not ${o.edgeThickness}`);
   if (!ROTATION_LIMITS.includes(o.rotationLimit)) throw new Error(`rotationLimit is one of ${ROTATION_LIMITS.join(', ')}, not ${o.rotationLimit}`);
   if (!MSTAR_SCHEMES.includes(o.mstarScheme)) throw new Error(`mstarScheme is one of ${MSTAR_SCHEMES.join(', ')}, not ${o.mstarScheme}`);
   if (!LANGMUIR_ICE.includes(o.langmuirIce)) throw new Error(`langmuirIce is one of ${LANGMUIR_ICE.join(', ')}, not ${o.langmuirIce}`);
@@ -1660,16 +1663,20 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
    * layers swept once from the top with the sums carried in scalars.
    */
   const slots = Array.from({ length: mesh.maxEdges }, (_, m) => m);
+  const upwindEdge = o.edgeThickness === 'upwind';
   kernels.oFoldUpwelling = `@compute @workgroup_size(${WORKGROUP}) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = i32(id.x); if (i >= C) { return; }
   if (OD[O_CMASK + i] < 0.5) { return; }
 ${slots.map((m) => `  let e${m} = MI[EOC + MAXE * i + ${m}]; let a${m} = MI[COE + 2 * e${m}]; let b${m} = MI[COE + 2 * e${m} + 1];
   let width${m} = f32(MI[ESC + MAXE * i + ${m}]) * MF[F_DV + e${m}]; let wet${m} = e${m} >= 0 && OD[O_EMASK + e${m}] > 0.5;
-  let sill${m} = max(EPSO, OD[O_SILL + e${m}] + 0.5 * (OD[O_ETA + a${m}] + OD[O_ETA + b${m}])); var above${m} = 0.0;`).join('\n')}
+  let sill${m} = max(EPSO, OD[O_SILL + e${m}] + 0.5 * (OD[O_ETA + a${m}] + OD[O_ETA + b${m}])); ${upwindEdge ? `var aboveA${m} = 0.0; var aboveB${m} = 0.0;` : `var above${m} = 0.0;`}`).join('\n')}
   let area = MF[F_AREA + i]; let dt = P[6]; let folds = P[7];
   var outflow = 0.0; var base = 0.0;
   for (var k = 0; k < L; k++) {
-${slots.map((m) => `    { let ha = IN[hOff(k) + a${m}]; let hb = IN[hOff(k) + b${m}]; let hk = select(min(ha, hb), 0.5 * (ha + hb), k == 0); let he = min(hk, max(0.0, sill${m} - above${m})); above${m} += hk;
+${slots.map((m) => upwindEdge ? `    { let ha = IN[hOff(k) + a${m}]; let hb = IN[hOff(k) + b${m}]; let ue = IN[uOff(k) + e${m}];
+      let hUp = max(0.0, select(hb, ha, ue > 0.0)); let aUp = select(aboveB${m}, aboveA${m}, ue > 0.0);
+      aboveA${m} += ha; aboveB${m} += hb;
+      outflow += width${m} * select(0.0, min(hUp, max(0.0, sill${m} - aUp)) * ue, wet${m}); }` : `    { let ha = IN[hOff(k) + a${m}]; let hb = IN[hOff(k) + b${m}]; let hk = select(min(ha, hb), 0.5 * (ha + hb), k == 0); let he = min(hk, max(0.0, sill${m} - above${m})); above${m} += hk;
       let ue = IN[uOff(k) + e${m}]; outflow += width${m} * select(0.0, min(he, max(0.0, select(hb, ha, ue > 0.0))) * ue, wet${m}); }`).join('\n')}
     base += IN[hOff(k) + i];
     let timescale = UPWFAST + clamp((base - UPWFASTDEPTH) / (UPWSLOWDEPTH - UPWFASTDEPTH), 0.0, 1.0) * (UPWSLOW - UPWFAST);
@@ -1678,7 +1685,8 @@ ${slots.map((m) => `    { let ha = IN[hOff(k) + a${m}]; let hb = IN[hOff(k) + b$
     OD[n] = select(OD[n] + alpha * (velocity - OD[n]), velocity, folds < 0.5);
   }
 }`;
-  kernels.oReduce = HYBRID_THERMOCLINE + HYBRID_SURFACE + reductionKernel(HYBRID_REDUCED, { count: nC, base: OF.PART, setup: hybridReducedSetup });
+  const reducedSetup = upwindEdge ? hybridReducedSetup.replace('select(min(IN[hOff(k) + ca], IN[hOff(k) + cb]), 0.5 * (IN[hOff(0) + ca] + IN[hOff(0) + cb]), k == 0)', '0.5 * (IN[hOff(k) + ca] + IN[hOff(k) + cb])') : hybridReducedSetup;
+  kernels.oReduce = HYBRID_THERMOCLINE + HYBRID_SURFACE + reductionKernel(HYBRID_REDUCED, { count: nC, base: OF.PART, setup: reducedSetup });
   const ob = {}, own = (name, size) => { const b = emptyBuffer(device, size); b.label = 'layeredOcean' + name; return b; };
   ob.S = own('S', 4 * OS.total);
   for (const name of ['T', 'K1', 'K2', 'K3', 'K4']) ob[name] = registers && registers[name] && registers[name].size >= 4 * OS.total ? registers[name] : own(name, 4 * OS.total);

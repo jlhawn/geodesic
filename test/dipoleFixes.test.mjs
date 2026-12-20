@@ -264,3 +264,74 @@ test('eddyStructure visbeck modulates GM transport by isopycnal slope and conser
   close(steepVis.after.q, steepVis.before.q, Math.abs(steepVis.before.q) * 1e-11 + 1e-6, 'heat conserved under visbeck');
   close(steepVis.after.w, steepVis.before.w, Math.abs(steepVis.before.w) * 1e-11 + 1e-6, 'salt conserved under visbeck');
 });
+
+test('edgeThickness upwind eliminates phantom depth collapse across baroclinic fronts, unblocks dense plumes, and conserves water, heat, and salt', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells, E = mesh.nEdges;
+  const runFront = (edgeThickness) => {
+    const oc = createOcean(mesh, { everySteps: 1, iceDrift: false, eddyDiffusivity: 0, mixedLayerRestratification: false, edgeThickness, flatDepth: 4000 });
+    const surfaceT = new Float64Array(C), ice = new Float64Array(C);
+    for (let i = 0; i < C; i++) surfaceT[i] = mesh.latCell[i] > 0 ? 290 : 274;
+    oc.initialize(surfaceT, ice);
+    const L = oc.layers;
+    for (let i = 0; i < C; i++) {
+      const warm = mesh.latCell[i] > 0;
+      let rem = 4000;
+      for (let k = 0; k < L; k++) {
+        const hk = k === 30 && warm ? 1500 : k === 50 && !warm ? 1500 : 10;
+        oc.h[k * C + i] = hk;
+        rem -= hk;
+      }
+      oc.h[(L - 1) * C + i] += rem;
+      for (let k = 0; k < L; k++) {
+        const hk = oc.h[k * C + i];
+        oc.Q[k * C + i] = hk * (276 + (warm ? 8 : 0) - 0.1 * k);
+        oc.W[k * C + i] = hk * 34.8;
+      }
+    }
+    let frontEdge = -1;
+    for (let e = 0; e < E; e++) {
+      const a = mesh.cellsOnEdge[2 * e], b = mesh.cellsOnEdge[2 * e + 1];
+      if ((mesh.latCell[a] > 0) !== (mesh.latCell[b] > 0)) { frontEdge = e; break; }
+    }
+    const a = mesh.cellsOnEdge[2 * frontEdge], b = mesh.cellsOnEdge[2 * frontEdge + 1];
+    const denseSide = mesh.latCell[a] <= 0 ? a : b;
+    const thinSide = denseSide === a ? b : a;
+    oc.u[50 * E + frontEdge] = denseSide === a ? 0.5 : -0.5;
+    oc.prepare(oc.state);
+    let depthAtFront = 0;
+    for (let k = 0; k < L; k++) depthAtFront += oc.hEdge[k * E + frontEdge];
+    const dhOut = [new Float64Array(L * C), new Float64Array(L * E), new Float64Array(L * C), new Float64Array(L * C)];
+    oc.tendency(oc.state, dhOut, 0);
+    const plumeGain = dhOut[0][50 * C + thinSide];
+    const totals = () => {
+      let h = 0, q = 0, w = 0;
+      for (let k = 0; k < L; k++) for (let i = 0; i < C; i++) {
+        h += mesh.areaCell[i] * oc.h[k * C + i];
+        q += mesh.areaCell[i] * oc.Q[k * C + i];
+        w += mesh.areaCell[i] * oc.W[k * C + i];
+      }
+      return { h, q, w };
+    };
+    const before = totals();
+    oc.phases.dynamics(600);
+    const afterDyn = totals();
+    oc.phases.rescale();
+    oc.phases.shift();
+    oc.phases.regrid(600);
+    const beforeCol = totals();
+    oc.phases.column(600);
+    const afterCol = totals();
+    return { depthAtFront, plumeGain, before, afterDyn, beforeCol, afterCol, dried: oc.diagnostics().oceanDried };
+  };
+  const minRun = runFront('min'), upRun = runFront('upwind');
+  assert.ok(minRun.depthAtFront < 2600, `min collapses front depthEdge (${minRun.depthAtFront})`);
+  close(upRun.depthAtFront, 4000, 1e-6, 'upwind preserves full 4000 m front depthEdge');
+  assert.ok(upRun.plumeGain > minRun.plumeGain * 10, `upwind unblocks dense plume (${upRun.plumeGain} vs ${minRun.plumeGain})`);
+  assert.equal(upRun.dried, 0, 'no dried layers under upwind');
+  close(upRun.afterDyn.h, upRun.before.h, Math.abs(upRun.before.h) * 1e-13 + 1e-6, 'dynamics water conserved under upwind');
+  close(upRun.afterDyn.q, upRun.before.q, Math.abs(upRun.before.q) * 1e-13 + 1e-6, 'dynamics heat conserved under upwind');
+  close(upRun.afterDyn.w, upRun.before.w, Math.abs(upRun.before.w) * 1e-13 + 1e-6, 'dynamics salt conserved under upwind');
+  close(upRun.afterCol.q, upRun.beforeCol.q, Math.abs(upRun.beforeCol.q) * 1e-13 + 1e-6, 'column heat conserved under upwind');
+  close(upRun.afterCol.w, upRun.beforeCol.w, Math.abs(upRun.beforeCol.w) * 1e-13 + 1e-6, 'column salt conserved under upwind');
+});

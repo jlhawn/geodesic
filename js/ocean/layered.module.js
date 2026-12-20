@@ -146,20 +146,28 @@ export function depthFields(mesh, L, { h, u, temperature, cellOcean }, depth, { 
  * tendencyLayers does. h and u are the L layers' thicknesses and edge
  * velocities, eta the free surface and sillEdge the edges' sills.
  */
-export function cellUpwelling(mesh, L, { h, u, eta, sillEdge, edgeOcean }, i, out) {
+export function cellUpwelling(mesh, L, { h, u, eta, sillEdge, edgeOcean, edgeThickness = 'min' }, i, out) {
   const { nCells: C, nEdges: E, maxEdges, nEdgesOnCell, edgesOnCell, edgeSignOnCell, cellsOnEdge, dvEdge, areaCell } = mesh;
+  const upwind = edgeThickness === 'upwind';
   out.fill(0, 0, L);
   for (let m = 0; m < nEdgesOnCell[i]; m++) {
     const e = edgesOnCell[maxEdges * i + m];
     if (!edgeOcean[e]) continue;
     const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], width = edgeSignOnCell[maxEdges * i + m] * dvEdge[e];
     const sill = Math.max(EPS, sillEdge[e] + 0.5 * (eta[a] + eta[b]));
-    let above = 0;
+    let above = 0, aboveA = 0, aboveB = 0;
     for (let k = 0; k < L; k++) {
-      const ha = h[k * C + a], hb = h[k * C + b], hk = k === 0 ? 0.5 * (ha + hb) : Math.min(ha, hb);
-      const he = Math.min(hk, Math.max(0, sill - above)), ue = u[k * E + e];
-      above += hk;
-      out[k] += width * Math.min(he, Math.max(0, ue > 0 ? ha : hb)) * ue;
+      const ha = h[k * C + a], hb = h[k * C + b], ue = u[k * E + e];
+      if (upwind) {
+        const hUp = ue > 0 ? ha : hb, aUp = ue > 0 ? aboveA : aboveB;
+        aboveA += ha; aboveB += hb;
+        out[k] += width * Math.min(Math.max(0, hUp), Math.max(0, sill - aUp)) * ue;
+      } else {
+        const hk = k === 0 ? 0.5 * (ha + hb) : Math.min(ha, hb);
+        const he = Math.min(hk, Math.max(0, sill - above));
+        above += hk;
+        out[k] += width * Math.min(he, Math.max(0, ue > 0 ? ha : hb)) * ue;
+      }
     }
   }
   let flow = 0;
@@ -428,7 +436,7 @@ export function beyondCells(mesh) {
  * falls back to the upwind value where `uu` is land or either cell beyond
  * the upwind one holds no water in the layer.
  */
-export const TRACER_ADVECTIONS = ['upwind', 'third'], EDGE_TRANSPORTS = ['remapped', 'kept'], SHEAR_DIFFUSIVITY = 0.2, HYCOM_DIFFUSION_SPEED = 0.005, SALT_TIMINGS = ['after', 'before'];
+export const TRACER_ADVECTIONS = ['upwind', 'third'], EDGE_TRANSPORTS = ['remapped', 'kept'], EDGE_THICKNESSES = ['min', 'upwind'], SHEAR_DIFFUSIVITY = 0.2, HYCOM_DIFFUSION_SPEED = 0.005, SALT_TIMINGS = ['after', 'before'];
 export const EDDY_TRACERS = ['donor', 'third', 'centered'];
 export function limitedEdgeValue(field, up, down, uu, dUp, dCentral) {
   const phiU = field[up], central = field[down] - phiU;
@@ -642,7 +650,7 @@ export function createOcean(mesh, {
   vertical = 'hybrid', generator = 'hybrid', deepLayerMinima = 'default', layerTable = null, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1, convectivePe = 'raw', saltTiming = 'after',
   backgroundLatitude = 'uniform', equatorialDiffusivity = 1e-6,
   tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = false, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
-  edgeTransport = 'kept', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
+  edgeTransport = 'kept', edgeThickness = 'min', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
   iceDrift = false, mixedLayerRestratification = true, eddyTracers = 'donor', iceExchange = DEFAULT_ICE_EXCHANGE,
 } = {}) {
   const {
@@ -662,6 +670,8 @@ export function createOcean(mesh, {
   const advection = tracerAdvection;
   if (!TRACER_ADVECTIONS.includes(advection)) throw new Error(`tracerAdvection is one of ${TRACER_ADVECTIONS.join(', ')}, not ${advection}`);
   if (!EDGE_TRANSPORTS.includes(edgeTransport)) throw new Error(`edgeTransport is one of ${EDGE_TRANSPORTS.join(', ')}, not ${edgeTransport}`);
+  if (!EDGE_THICKNESSES.includes(edgeThickness)) throw new Error(`edgeThickness is one of ${EDGE_THICKNESSES.join(', ')}, not ${edgeThickness}`);
+  const upwindEdge = edgeThickness === 'upwind';
   if (!EDDY_TRACERS.includes(eddyTracers)) throw new Error(`eddyTracers is one of ${EDDY_TRACERS.join(', ')}, not ${eddyTracers}`);
   if (eddyTracers === 'third' && advection !== 'third') throw new Error("eddyTracers 'third' reads the beyond cells of tracerAdvection 'third'");
   const beyond = advection === 'third' ? beyondCells(mesh) : null;
@@ -774,7 +784,8 @@ export function createOcean(mesh, {
   function edgeColumn(hIn, e, out, base, stride) {
     const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1];
     out[base] = 0.5 * (hIn[a] + hIn[b]);
-    for (let k = 1; k < L; k++) out[base + k * stride] = Math.min(hIn[at(k, a)], hIn[at(k, b)]);
+    if (upwindEdge) for (let k = 1; k < L; k++) out[base + k * stride] = 0.5 * (hIn[at(k, a)] + hIn[at(k, b)]);
+    else for (let k = 1; k < L; k++) out[base + k * stride] = Math.min(hIn[at(k, a)], hIn[at(k, b)]);
     const sill = Math.max(EPS, sillEdge[e] + 0.5 * (eta[a] + eta[b]));
     let above = 0;
     for (let k = 0; k < L; k++) { const hk = out[base + k * stride]; out[base + k * stride] = Math.min(hk, Math.max(0, sill - above)); above += hk; }
@@ -785,7 +796,7 @@ export function createOcean(mesh, {
     const sill = Math.max(EPS, sillEdge[e] + 0.5 * (eta[a] + eta[b]));
     let above = 0, transport = 0, depth = 0;
     for (let k = 0; k < L; k++) {
-      const hk = k === 0 ? 0.5 * (thickness(0, a) + thickness(0, b)) : Math.min(thickness(k, a), thickness(k, b)), he = Math.min(hk, Math.max(0, sill - above));
+      const hk = k === 0 || upwindEdge ? 0.5 * (thickness(k, a) + thickness(k, b)) : Math.min(thickness(k, a), thickness(k, b)), he = Math.min(hk, Math.max(0, sill - above));
       above += hk; transport += he * u[ae(k, e)]; depth += he;
     }
     flowDepth = depth;
@@ -896,6 +907,7 @@ export function createOcean(mesh, {
       const slope = -rx / rz;
       s1 = slope / (1 + Math.exp(2 * (Math.abs(slope) - cap) / width)); s2 = s1 * slope;
     };
+    const hDiff = (l, e, a, b) => (upwindEdge && l > 0 ? Math.min(hEdge[l * E + e], Math.min(hIn[l * C + a], hIn[l * C + b])) : hEdge[l * E + e]);
     const triad = (c, a, b, e, l, m, dT, dS, dc, o) => {
       tri[o] = 0; tri[o + 1] = 0; tri[o + 2] = 0; tri[o + 3] = 0;
       if (m < 1 || m >= L) return;
@@ -905,7 +917,7 @@ export function createOcean(mesh, {
       if (boundaryTaper && layer > z) {
         let base = m, below = z;
         while (base < F && below < layer) below += hIn[base++ * C + c];
-        if (hEdge[(base - 1) * E + e] > thin) slopeAt(c, base - 1, base, valueT(base - 1, b) - valueT(base - 1, a), valueS(base - 1, b) - valueS(base - 1, a), dc);
+        if (hDiff(base - 1, e, a, b) > thin) slopeAt(c, base - 1, base, valueT(base - 1, b) - valueT(base - 1, a), valueS(base - 1, b) - valueS(base - 1, a), dc);
         else { s1 = 0; s2 = 0; }
         const r = z / layer;
         s1 *= r; s2 *= r * r;
@@ -920,7 +932,7 @@ export function createOcean(mesh, {
         if (!edgeOcean[e]) continue;
         const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], dc = dcEdge[e], dv = dvEdge[e];
         for (let l = m - 1; l <= m && l < F; l++) {
-          const dT = valueT(l, b) - valueT(l, a), dS = valueS(l, b) - valueS(l, a), weight = 0.25 * rows[l - k + 1][e] * dv * hEdge[l * E + e];
+          const dT = valueT(l, b) - valueT(l, a), dS = valueS(l, b) - valueS(l, a), weight = 0.25 * rows[l - k + 1][e] * dv * hDiff(l, e, a, b);
           for (let side = 0; side < 2; side++) {
             const c = side ? b : a;
             triad(c, a, b, e, l, m, dT, dS, dc, 0);
@@ -936,7 +948,7 @@ export function createOcean(mesh, {
       const kap = rows[1], oe = k * E;
       for (let e = 0; e < E; e++) {
         const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], dc = dcEdge[e];
-        const weight = edgeOcean[e] ? kap[e] * hEdge[oe + e] / dc : 0, dT = T[b] - T[a], dS = S[b] - S[a];
+        const weight = edgeOcean[e] ? kap[e] * hDiff(k, e, a, b) / dc : 0, dT = T[b] - T[a], dS = S[b] - S[a];
         let turnT = 0, turnS = 0;
         if (weight) {
           triad(a, a, b, e, k, k, dT, dS, dc, 0); triad(a, a, b, e, k, k + 1, dT, dS, dc, 4); triad(b, a, b, e, k, k, dT, dS, dc, 8); triad(b, a, b, e, k, k + 1, dT, dS, dc, 12);
@@ -994,7 +1006,15 @@ export function createOcean(mesh, {
       for (let e = 0; e < E; e++) {
         const he = hEdge[oe + e], ue = uIn[oe + e];
         fluxPV[e] = edgeOcean[e] ? he * ue : 0;
-        flux[e] = edgeOcean[e] ? Math.min(he, Math.max(0, hIn[oc + cellsOnEdge[2 * e + (ue > 0 ? 0 : 1)]])) * ue : 0;
+        if (upwindEdge) {
+          if (!edgeOcean[e]) { flux[e] = 0; continue; }
+          const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], up = ue > 0 ? a : b;
+          const sill = Math.max(EPS, sillEdge[e] + 0.5 * (eta[a] + eta[b]));
+          const hUp = Math.max(0, hIn[oc + up]), aUp = columnAbove[oc + up] - draft[up];
+          flux[e] = Math.min(hUp, Math.max(0, sill - aUp)) * ue;
+        } else {
+          flux[e] = edgeOcean[e] ? Math.min(he, Math.max(0, hIn[oc + cellsOnEdge[2 * e + (ue > 0 ? 0 : 1)]])) * ue : 0;
+        }
       }
       if (tracers) {
         divergence(mesh, flux, divScratch);
@@ -1028,7 +1048,8 @@ export function createOcean(mesh, {
           for (let e = 0; e < E; e++) {
             const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], dc = dcEdge[e];
             const kappa = lateralSpeed * dc + (sheared ? Math.min(shearDiffusivityCap, shearDiffusion * Math.abs(0.5 * (zeta[verticesOnEdge[2 * e]] + zeta[verticesOnEdge[2 * e + 1]])) * dc * dc) * (shearScale ? shearScale[e] : 1) : 0);
-            const weight = edgeOcean[e] ? kappa * hEdge[oe + e] / dc : 0;
+            const hD = upwindEdge && k > 0 ? Math.min(hEdge[oe + e], Math.min(hIn[oc + a], hIn[oc + b])) : hEdge[oe + e];
+            const weight = edgeOcean[e] ? kappa * hD / dc : 0;
             tracerFlux[e] = -weight * (T[b] - T[a]); edgeS[e] = -weight * (S[b] - S[a]);
           }
           divergence(mesh, tracerFlux, divScratch);
@@ -2055,7 +2076,7 @@ export function createOcean(mesh, {
     if (upwellingFolds > 0 && !upwellingStale) return;
     const dt = upwellingFolds > 0 && Number.isFinite(upwellingTime) ? time - upwellingTime : 0;
     upwellingMemory ??= new Float64Array(L * C);
-    const state = { h, u, eta, sillEdge, edgeOcean }, restarting = upwellingFolds === 0;
+    const state = { h, u, eta, sillEdge, edgeOcean, edgeThickness }, restarting = upwellingFolds === 0;
     for (let i = 0; i < C; i++) {
       if (!cellOcean[i]) continue;
       cellUpwelling(mesh, L, state, i, upwellingColumn);
