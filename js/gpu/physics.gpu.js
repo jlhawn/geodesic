@@ -232,6 +232,9 @@ ${NIR_SHIELDED_STUB}`}`;
 export function physicsConstants(o) {
   if (o.cloudPhase !== undefined && o.cloudPhase !== 'ramp' && o.cloudPhase !== 'memory') throw new Error(`cloudPhase must be 'ramp' or 'memory', not ${o.cloudPhase}`);
   if (o.iceFallMelt !== undefined && o.iceFallMelt !== 'ramp' && o.iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${o.iceFallMelt}`);
+  if (o.bergeronScaling !== undefined && o.bergeronScaling !== 'temperature' && o.bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${o.bergeronScaling}`);
+  if (o.marineStratiform !== undefined && typeof o.marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${o.marineStratiform}`);
+  if (o.phaseExponent !== undefined && !(o.phaseExponent > 0 && Number.isFinite(o.phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${o.phaseExponent}`);
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
   if (o.cloudPhase === 'memory' && !o.iceDeposition) throw new Error("cloudPhase 'memory' needs iceDeposition: the memory is the share of each layer's cloud that is ice");
   if (o.plumeEntrainmentLaw !== 'ifs' && o.plumeEntrainmentLaw !== 'gregory') throw new Error(`plumeEntrainmentLaw must be 'ifs' or 'gregory', not ${o.plumeEntrainmentLaw}`);
@@ -435,9 +438,18 @@ const MEMORY_OPTICS = [`fn cloudOptics(T: f32, continental: bool) -> vec2<f32> {
 `, `fn cloudOptics(T: f32, continental: bool) -> vec2<f32> { return cloudOpticsAt(T, continental, clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0)); }
 fn cloudOpticsAt(T: f32, continental: bool, liquid: f32) -> vec2<f32> {
 `];
+const PHASE_RE = /clamp\(\(([^()]+) - ICE_T\) \/ \(LIQUID_T - ICE_T\), 0\.0, 1\.0\)/g;
+function applyPhaseCurve(text) {
+  return text.replace(PHASE_RE, 'phaseLiquid($1)');
+}
 export const physicsFunctions = (o) => {
-  const text = o.aerosol === 'mac' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
-  return o.cloudPhase === 'memory' ? patchOnce(text, MEMORY_OPTICS, 'physics functions') : text;
+  let text = o.aerosol === 'mac' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
+  if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
+  if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
+    const p = wgslFloat(o.phaseExponent);
+    text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return ${p} * pow(max(0.0, 1.0 - u), ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
+  }
+  return text;
 };
 export const PHYSICS_FUNCTIONS = `
 fn esat(T: f32) -> f32 { return 611.2 * exp(17.67 * (T - 273.15) / (T - 29.65)); }
@@ -3235,12 +3247,35 @@ export function midLevelPlume(body, retype = false) {
   const text = replaceOnce(MID_LEVEL_PLUME, body, 'mid-level');
   return `const MID_FE: f32 = ${wgslFloat(MID_LEVEL.entrainment)}; const MID_RH: f32 = ${wgslFloat(MID_LEVEL.humidity)}; const MID_HEIGHT: f32 = ${wgslFloat(MID_LEVEL.height)}; const MID_BUOYANCY: f32 = ${wgslFloat(MID_LEVEL.buoyancy)}; const MID_BASE_RH: f32 = ${wgslFloat(MID_LEVEL.baseHumidity)}; const MID_CAP: f32 = ${wgslFloat(MID_LEVEL.entrainmentCap)}; const MID_GATE: f32 = ${wgslFloat(MID_LEVEL.entrainmentBuoyancy)}; const MID_FALLBACK: f32 = ${wgslFloat(MID_LEVEL.interfaceFallback)}; const MID_CFL: f32 = ${wgslFloat(MID_LEVEL.courant)}; const MID_OVERSHOOT: f32 = ${wgslFloat(MID_LEVEL.overshootBuoyancy)}; const MID_LAPSE: f32 = ${wgslFloat(MID_LEVEL.overshootLapse)}; const MID_SPEED: f32 = ${wgslFloat(MID_LEVEL.speedFloor)};\n` + (retype ? replaceOnce([[RETYPE_TEST, 'if (PL_RETYPE && !middle && cloudy && top >= 1']], text, 'mid-level retype exemption') : text);
 }
-export function bergeronRain(body) {
-  return BERGERON_RAIN.reduce((text, [from, to]) => {
+export function bergeronRain(body, iceFraction = false) {
+  const pairs = iceFraction ? [
+    ['    let excess = max(0.0, liquid - AUTO_T);\n', `    let temperature = IN[S_TH + idx] * D[D_EXM + idx];
+    var bergeron = 1.0;
+    if (temperature < SQ_BF) { let iceShare = 1.0 - clamp((temperature - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); bergeron = 1.0 + iceShare * 0.5 * sqrt(min(SQ_BF - temperature, SQ_BF - SQ_ICE)); }
+    let excess = max(0.0, liquid - AUTO_T / bergeron);\n`],
+    BERGERON_RAIN[1],
+  ] : BERGERON_RAIN;
+  return pairs.reduce((text, [from, to]) => {
     const at = text.indexOf(from);
     if (at < 0 || text.indexOf(from, at + 1) >= 0) throw new Error('the Bergeron autoconversion anchor is not in the adjustRain kernel exactly once');
     return text.slice(0, at) + to + text.slice(at + from.length);
   }, body);
+}
+export function marineStratiformRain(body) {
+  return patchOnce(body, [
+    '    else if (PH[PH_REGIME + i] == 3.0) { share = 1.0; }',
+    '    else if (PH[PH_REGIME + i] == 3.0 || PH[PH_LAND + i] < 0.5) { share = 1.0; }',
+  ], 'adjustRain');
+}
+export function phaseCurveKernels(bodies) {
+  const out = {};
+  for (const [name, body] of Object.entries(bodies)) {
+    if (typeof body !== 'string') continue;
+    let text = applyPhaseCurve(body);
+    if (text.includes('LFUSION * span * held')) text = text.replace('LFUSION * span * held', 'LFUSION * phaseSlope(t) * held');
+    if (text !== body) out[name] = text;
+  }
+  return out;
 }
 
 export const PHYSICS_PASSES = ['physics', 'radiation', 'longwave', 'physicsSurface'];

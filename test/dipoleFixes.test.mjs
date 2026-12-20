@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { Grid } from '../js/grid.module.js';
 import { buildMesh } from '../js/mesh.module.js';
 import { createSigmaCore, sigmaInterfaces } from '../js/dynamics/sigmaCore.module.js';
-import { createMoistPhysics, saturationHumidity } from '../js/physics/moist.module.js';
+import { createMoistPhysics, saturationHumidity, liquidFraction } from '../js/physics/moist.module.js';
+import { liquidShare, cloudOptics, CLOUD_OPTICS } from '../js/physics/radiation.module.js';
+import { physicsFunctions, PHYSICS_KERNELS, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels } from '../js/gpu/physics.gpu.js';
 import { convectiveAdjustment, columnScratch } from '../js/ocean/column.module.js';
 import { createOcean } from '../js/ocean/layered.module.js';
 import { seawaterDensity } from '../js/ocean/seawater.module.js';
@@ -81,4 +83,69 @@ test('saltTiming before applies meltwater stratification before columnPhysics an
   const after = runCase('after'), before = runCase('before');
   assert.ok(before.bld < after.bld, `saltTiming before preserves freshwater stratification (${before.bld} vs ${after.bld})`);
   assert.ok(Math.abs(before.salt - after.salt) / after.salt < 1e-4, `total salt conserved (${before.salt} vs ${after.salt})`);
+});
+
+test('phaseExponent 2 keeps supercooled liquid high at -10 to -15 C and brightens cloudOptics while reaching 0 at -38 C', () => {
+  const fLin10 = liquidFraction(263.15, 273.15, 235.15, 1);
+  const fSup10 = liquidFraction(263.15, 273.15, 235.15, 2);
+  const fSup38 = liquidFraction(235.15, 273.15, 235.15, 2);
+  assert.ok(fSup10 > 0.92 && fSup10 > fLin10 + 0.15, `supercooled at -10C: ${fSup10} vs ${fLin10}`);
+  close(fSup38, 0, 1e-12, '0 at -38 C');
+  close(liquidShare(263.15, { ...CLOUD_OPTICS, phaseExponent: 2 }), fSup10, 1e-12, 'radiation liquidShare matches moist');
+  const oLin = cloudOptics(258.15, false, CLOUD_OPTICS);
+  const oSup = cloudOptics(258.15, false, { ...CLOUD_OPTICS, phaseExponent: 2 });
+  assert.ok(oSup.solar > oLin.solar * 1.15, `supercooled optics brighter at -15C (${oSup.solar} vs ${oLin.solar})`);
+});
+
+test('bergeronScaling iceFraction preserves warm mixed-phase clouds while keeping cold anvil conversion active', () => {
+  const mesh = buildMesh(new Grid(16));
+  const core = createSigmaCore(mesh, { interfaces: sigmaInterfaces('bl48') });
+  const C = mesh.nCells, E = mesh.nEdges, K = core.K;
+  const runAt = (tempK, bergeronScaling, phaseExponent = 2) => {
+    const moist = createMoistPhysics(mesh, core, { bergeronAutoconversion: true, bergeronScaling, phaseExponent, iceFall: null, stratiformLifetime: null, autoconversionFloor: 'none', rainEvaporation: 0, stratocumulusInversion: null, condensation: 'saturation', boundaryCondensation: 'saturation', iceSaturation: false });
+    const pi = new Float64Array(C).fill(100000), u = new Float64Array(K * E);
+    const theta = new Float64Array(K * C), q = new Float64Array(K * C), qc = new Float64Array(K * C);
+    for (let k = 0; k < K; k++) {
+      const p = 100000 * core.sigmaMid[k], ex = (p / 100000) ** (287.05 / 1004);
+      const qs = saturationHumidity(tempK, p);
+      for (let i = 0; i < C; i++) { theta[k * C + i] = tempK / ex; q[k * C + i] = qs; qc[k * C + i] = k === K - 8 ? 3e-4 : 0; }
+    }
+    moist.adjust([pi, theta, u, null, q, qc], 0, 1, 600);
+    return moist.rain[0];
+  };
+  const warmTemp = runAt(263.15, 'temperature'), warmIce = runAt(263.15, 'iceFraction');
+  const coldTemp = runAt(235.15, 'temperature'), coldIce = runAt(235.15, 'iceFraction');
+  assert.ok(warmIce < warmTemp * 0.6, `iceFraction protects -10C cloud (${warmIce} vs ${warmTemp})`);
+  close(coldIce, coldTemp, 1e-12, 'identical at -38C full ice');
+});
+
+test('marineStratiform keeps open-ocean BL clouds on stratiformLifetime without sea ice, and GPU WGSL patchers apply cleanly', () => {
+  const mesh = buildMesh(new Grid(16));
+  const core = createSigmaCore(mesh, { interfaces: sigmaInterfaces('bl48') });
+  const C = mesh.nCells, E = mesh.nEdges, K = core.K;
+  const runCase = (marineStratiform) => {
+    const boundaryTop = new Float64Array(C).fill(2000), boundaryRegime = new Uint8Array(C).fill(2);
+    const land = new Uint8Array(C).fill(0);
+    const moist = createMoistPhysics(mesh, core, { marineStratiform, boundaryTop, boundaryRegime, land, bergeronAutoconversion: false, iceFall: null, autoconversionRate: 0, autoconversionFloor: 'none', rainEvaporation: 0, stratocumulusInversion: null, condensation: 'saturation', boundaryCondensation: 'saturation', iceSaturation: false });
+    const pi = new Float64Array(C).fill(100000), u = new Float64Array(K * E);
+    const theta = new Float64Array(K * C), q = new Float64Array(K * C), qc = new Float64Array(K * C);
+    for (let k = 0; k < K; k++) {
+      const p = 100000 * core.sigmaMid[k], ex = (p / 100000) ** (287.05 / 1004);
+      const T = 275 + (K - 1 - k) * 0.5;
+      const qs = saturationHumidity(T, p);
+      for (let i = 0; i < C; i++) { theta[k * C + i] = T / ex; q[k * C + i] = k === K - 4 ? qs : 0; qc[k * C + i] = k === K - 4 ? 1e-4 : 0; }
+    }
+    moist.adjust([pi, theta, u, null, q, qc], 0, 1, 600);
+    return moist.rain[0];
+  };
+  const off = runCase(false), on = runCase(true);
+  assert.ok(on > 0 && on < off * 0.45, `marineStratiform cuts decoupled marine BL autoconversion (${on} vs ${off})`);
+
+  const fns = physicsFunctions({ aerosol: 'none', phaseExponent: 2 });
+  assert.ok(fns.includes('fn phaseLiquid(') && fns.includes('fn phaseSlope('));
+  let rain = bergeronRain(PHYSICS_KERNELS.adjustRain, true);
+  rain = freezingIceFallRain(rain);
+  rain = marineStratiformRain(rain);
+  const patched = phaseCurveKernels({ adjustRain: rain, adjustPlume: PHYSICS_KERNELS.adjustPlume });
+  assert.ok(patched.adjustRain.includes('phaseLiquid(') && patched.adjustPlume.includes('phaseSlope(t)'));
 });

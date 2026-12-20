@@ -81,8 +81,9 @@ export function iceVaporPressure(T) {
   return 611.21 * Math.exp(22.587 * (T - 273.16) / (T + 0.7));
 }
 
-export function liquidFraction(T, liquidTemperature = LIQUID_TEMPERATURE, iceTemperature = ICE_TEMPERATURE) {
-  return Math.min(1, Math.max(0, (T - iceTemperature) / (liquidTemperature - iceTemperature)));
+export function liquidFraction(T, liquidTemperature = LIQUID_TEMPERATURE, iceTemperature = ICE_TEMPERATURE, phaseExponent = 1) {
+  const u = Math.min(1, Math.max(0, (T - iceTemperature) / (liquidTemperature - iceTemperature)));
+  return phaseExponent === 1 ? u : 1 - Math.pow(1 - u, phaseExponent);
 }
 
 export const DEPOSITION = { nuclei: 1000, initialMass: 1e-12, iceDensity: 700, conductivity: 2.4e-2, diffusivity: 2.21, topRate: 0.1, topDepth: 500, topCover: 0.01, activeNuclei: 15000 };
@@ -112,8 +113,8 @@ export function depositionGrowth(T, p, ice, liquid, cover, dt, topDistance, R) {
  * liquidTemperature (the radiation's phase ramp), e_i the IFS form, and
  * the slope's latent heat L + (1 − α) FUSION_HEAT.
  */
-export function cloudSaturation(T, p, ice, liquidTemperature, iceTemperature, out) {
-  const alpha = ice ? liquidFraction(T, liquidTemperature, iceTemperature) : 1;
+export function cloudSaturation(T, p, ice, liquidTemperature, iceTemperature, out, phaseExponent = 1) {
+  const alpha = ice ? liquidFraction(T, liquidTemperature, iceTemperature, phaseExponent) : 1;
   const es = alpha < 1 ? alpha * saturationVaporPressure(T) + (1 - alpha) * iceVaporPressure(T) : saturationVaporPressure(T);
   const dry = p - (1 - EPSILON) * es;
   out.qs = dry > 0 ? EPSILON * es / dry : 1;
@@ -701,14 +702,14 @@ export function liftingCondensationLevel(T, q, p, kappa) {
  */
 export const MOIST_DEFAULTS = {
   latentHeat: LATENT_HEAT, inhibitionThreshold: 50, shallowTop: 700e2,
-  autoconversionThreshold: 2e-4, autoconversionRate: 1e-3, cloudLifetime: 3600, upperCloudLifetime: null, bergeronAutoconversion: true, stratiformLifetime: 3 * 3600, rainEvaporation: 1, rainEvaporationLaw: 'deficit', rainCover: 'overlap', rainEvaporationCeiling: null, autoconversionFloor: 'lowest', fogDroplets: [150, 60], fogDeposition: 1, fogDepositionLimit: 0.25,
+  autoconversionThreshold: 2e-4, autoconversionRate: 1e-3, cloudLifetime: 3600, upperCloudLifetime: null, bergeronAutoconversion: true, bergeronScaling: 'temperature', stratiformLifetime: 3 * 3600, marineStratiform: false, rainEvaporation: 1, rainEvaporationLaw: 'deficit', rainCover: 'overlap', rainEvaporationCeiling: null, autoconversionFloor: 'lowest', fogDroplets: [150, 60], fogDeposition: 1, fogDepositionLimit: 0.25,
   deckVeto: true, coupledVeto: false, stratocumulusInversion: 7, evaporationInCloud: false, virtualBuoyancy: true,
   cumulusClosure: 0.03, cumulusEntrainment: 2.5e-3, cumulusDetrainment: 3e-3, cumulusSourceDepth: 50e2, cumulusBoundaryLoss: 0.1,
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
   plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
   condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'ramp', iceDeposition: false, detrainedPhase: 'ramp',
-  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, plumeTrace: false,
+  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 1, plumeTrace: false,
 };
 export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep', 'relaxationTime', 'referenceHumidity', 'parcelDepth', 'entrainmentRate', 'capeThreshold', 'activityMemory', 'detrainment', 'anvilDepth',
   'downdraftEvaporation', 'downdraftSpread', 'shallowHumidity', 'shallowCape', 'shallowInhibition', 'shallowStability', 'shallowReference', 'shallowRain', 'boundaryParcel', 'adjustFrom'];
@@ -716,19 +717,22 @@ export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep'
 export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryRegime = null, boundaryTop = null, boundaryCloudLayer = null, stratiform = null, deckGate = null, stabilityLayer = null, surfaceBuoyancy = null, frictionVelocity = null, land = null, iceSheet = null, surfaceDrag = null, surfaceSensible = null, surfaceEvaporation = null, virtualDensity = false, buffers = null, ...options } = {}) {
   for (const retired of RETIRED_OPTIONS) if (retired in options) throw new Error(`${retired} belongs to the retired Betts–Miller convection; the plume is the only scheme`);
   const {
-    latentHeat, inhibitionThreshold, shallowTop, autoconversionThreshold, autoconversionRate, cloudLifetime, upperCloudLifetime, bergeronAutoconversion, stratiformLifetime, rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling, autoconversionFloor, fogDroplets, fogDeposition, fogDepositionLimit,
+    latentHeat, inhibitionThreshold, shallowTop, autoconversionThreshold, autoconversionRate, cloudLifetime, upperCloudLifetime, bergeronAutoconversion, bergeronScaling, stratiformLifetime, marineStratiform, rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling, autoconversionFloor, fogDroplets, fogDeposition, fogDepositionLimit,
     deckVeto, coupledVeto, stratocumulusInversion, evaporationInCloud, virtualBuoyancy,
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
     plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation,
     downdraftShare, downdraftEntrainment, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
-    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, iceDeposition, detrainedPhase, liquidTemperature, iceTemperature, plumeTrace,
+    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, iceDeposition, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
   if (iceFallMelt !== 'ramp' && iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${iceFallMelt}`);
+  if (bergeronScaling !== 'temperature' && bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${bergeronScaling}`);
+  if (typeof marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${marineStratiform}`);
+  if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
   if (boundaryCondensation !== 'cloudLayer' && boundaryCondensation !== 'uniform' && boundaryCondensation !== 'saturation') throw new Error(`boundaryCondensation must be 'cloudLayer', 'uniform' or 'saturation', not ${boundaryCondensation}`);
   const uniform = condensation === 'uniform', boundaryUniform = boundaryCondensation === 'uniform', cloudLayered = boundaryCondensation === 'cloudLayer' && boundaryCloudLayer !== null, nucleating = iceNucleation && iceSaturation;
   const saturated = { qs: 0, slope: 0, liquid: 1 };
-  const saturation = (T, p) => cloudSaturation(T, p, iceSaturation, liquidTemperature, iceTemperature, saturated);
+  const saturation = (T, p) => cloudSaturation(T, p, iceSaturation, liquidTemperature, iceTemperature, saturated, phaseExponent);
   const halfWidth = (p, ps) => (1 - criticalHumidityAt(p, ps, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent)) * saturated.qs / (1 + latentHeat * saturated.slope / cp);
   if (plumeConsumption !== 'all' && plumeConsumption !== 'buoyant') throw new Error(`plumeConsumption must be 'all' or 'buoyant', not ${plumeConsumption}`);
   const buoyantConsumption = plumeConsumption === 'buoyant';
@@ -903,7 +907,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       }
       if (change < 0) change = Math.max(change, -qc[idx]);
       if (change === 0) continue;
-      if (detrained && cloudIce && change > 0) cloudIce[idx] = Math.min(Math.max(0, cloudIce[idx]), qc[idx]) + (rampDetrainment ? (1 - liquidFraction(temperature, liquidTemperature, iceTemperature)) * change : 0);
+      if (detrained && cloudIce && change > 0) cloudIce[idx] = Math.min(Math.max(0, cloudIce[idx]), qc[idx]) + (rampDetrainment ? (1 - liquidFraction(temperature, liquidTemperature, iceTemperature, phaseExponent)) * change : 0);
       q[idx] -= change;
       qc[idx] += change;
       theta[idx] += latentHeat * change / (cp * ex);
@@ -924,7 +928,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     let share = 0;
     if (boundaryTop !== null) {
       if (!(geopotential[k * C + i] / g < boundaryTop[i])) share = stratiform !== null ? stratiform[i] : 0;
-      else if (boundaryRegime !== null && boundaryRegime[i] === COUPLED_REGIME) share = 1;
+      else if ((boundaryRegime !== null && boundaryRegime[i] === COUPLED_REGIME) || (marineStratiform && !(land && land[i]))) share = 1;
     }
     return Math.max(share, iced);
   }
@@ -1008,7 +1012,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         const mass = pi[i] * dSigma[k] / g;
         if (descending > 0) {
           const temperature = theta[idx] * exnerLayer[idx];
-          const melted = cloudIce || iceFallMelt === 'freezing' ? (temperature >= liquidTemperature ? descending : 0) : descending * liquidFraction(temperature, liquidTemperature, iceTemperature);
+          const melted = cloudIce || iceFallMelt === 'freezing' ? (temperature >= liquidTemperature ? descending : 0) : descending * liquidFraction(temperature, liquidTemperature, iceTemperature, phaseExponent);
           qc[idx] += (descending - melted) / mass;
           if (cloudIce) cloudIce[idx] += (descending - melted) / mass;
           rain += melted;
@@ -1017,7 +1021,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         liquid = qc[idx];
         if (cloudIce) {
           if (qc[idx] > 0) {
-            const temperature = theta[idx] * exnerLayer[idx], pressure = pi[i] * sigmaMid[k], share = liquidFraction(temperature, liquidTemperature, iceTemperature);
+            const temperature = theta[idx] * exnerLayer[idx], pressure = pi[i] * sigmaMid[k], share = liquidFraction(temperature, liquidTemperature, iceTemperature, phaseExponent);
             saturation(temperature, pressure);
             const cover = Math.max(CLEAR_AIR, uniformCover(qc[idx], halfWidth(pressure, pi[i])));
             let ice = share <= 0 ? qc[idx] : share >= 1 ? 0 : Math.min(Math.max(0, cloudIce[idx]), qc[idx]);
@@ -1040,7 +1044,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           } else cloudIce[idx] = 0;
         } else if (qc[idx] > 0) {
           const temperature = theta[idx] * exnerLayer[idx], pressure = pi[i] * sigmaMid[k];
-          const share = liquidFraction(temperature, liquidTemperature, iceTemperature), ice = (1 - share) * qc[idx];
+          const share = liquidFraction(temperature, liquidTemperature, iceTemperature, phaseExponent), ice = (1 - share) * qc[idx];
           liquid = share * qc[idx];
           if (ice > 0) {
             saturation(temperature, pressure);
@@ -1090,7 +1094,9 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         }
         continue;
       }
-      const temperature = theta[idx] * exnerLayer[idx], bergeron = bergeronAutoconversion && !iceDeposition && temperature < IFS_PRECIPITATION.bergeron ? 1 + 0.5 * Math.sqrt(Math.min(IFS_PRECIPITATION.bergeron - temperature, IFS_PRECIPITATION.bergeron - IFS_PRECIPITATION.ice)) : 1;
+      const temperature = theta[idx] * exnerLayer[idx];
+      const bfScale = bergeronScaling === 'iceFraction' ? 1 - liquidFraction(temperature, liquidTemperature, iceTemperature, phaseExponent) : 1;
+      const bergeron = bergeronAutoconversion && !iceDeposition && temperature < IFS_PRECIPITATION.bergeron ? 1 + bfScale * 0.5 * Math.sqrt(Math.min(IFS_PRECIPITATION.bergeron - temperature, IFS_PRECIPITATION.bergeron - IFS_PRECIPITATION.ice)) : 1;
       const excess = Math.max(0, liquid - autoconversionThreshold / bergeron);
       let lifetime = upperCloudLifetime !== null && pi[i] * sigmaMid[k] < shallowTop ? upperCloudLifetime : cloudLifetime;
       if (stratiformLifetime !== null) lifetime += longCloudShare(i, k, pi, iced) * (stratiformLifetime - lifetime);
@@ -1133,14 +1139,15 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   function frozenPlumeState(energy, water, height, pressure, guess) {
     const dry = (energy - g * height) / cp;
     plume.ice = 0;
-    if (!(water > cloudSaturation(dry, pressure, true, liquidTemperature, iceTemperature, plumeSaturated).qs)) { plume.T = dry; plume.liquid = 0; return; }
+    if (!(water > cloudSaturation(dry, pressure, true, liquidTemperature, iceTemperature, plumeSaturated, phaseExponent).qs)) { plume.T = dry; plume.liquid = 0; return; }
     const target = energy - g * height + latentHeat * water, span = 1 / (liquidTemperature - iceTemperature);
     let t = Math.max(dry, guess);
     for (let n = 0; n < 4; n++) {
-      const { qs, slope, liquid } = cloudSaturation(t, pressure, true, liquidTemperature, iceTemperature, plumeSaturated), held = water - qs, frozen = 1 - liquid;
-      t -= (cp * t + latentHeat * qs - FUSION_HEAT * frozen * held - target) / (cp + (latentHeat + FUSION_HEAT * frozen) * slope + (liquid > 0 && liquid < 1 ? FUSION_HEAT * span * held : 0));
+      const { qs, slope, liquid } = cloudSaturation(t, pressure, true, liquidTemperature, iceTemperature, plumeSaturated, phaseExponent), held = water - qs, frozen = 1 - liquid;
+      const dAlpha = phaseExponent === 1 ? span : phaseExponent * Math.pow(Math.max(0, 1 - Math.min(1, Math.max(0, (t - iceTemperature) * span))), phaseExponent - 1) * span;
+      t -= (cp * t + latentHeat * qs - FUSION_HEAT * frozen * held - target) / (cp + (latentHeat + FUSION_HEAT * frozen) * slope + (liquid > 0 && liquid < 1 ? FUSION_HEAT * dAlpha * held : 0));
     }
-    cloudSaturation(t, pressure, true, liquidTemperature, iceTemperature, plumeSaturated);
+    cloudSaturation(t, pressure, true, liquidTemperature, iceTemperature, plumeSaturated, phaseExponent);
     plume.T = t;
     plume.liquid = Math.max(0, water - plumeSaturated.qs);
     plume.ice = (1 - plumeSaturated.liquid) * plume.liquid;
@@ -1635,7 +1642,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         plumeInterfaceT[k] = plume.T;
         if (plume.liquid > 0) deep.conversionMargin = Math.min(deep.conversionMargin, Math.abs(plume.liquid - threshold) / threshold);
         if (plume.liquid > threshold) {
-          const alpha = liquidFraction(plume.T, liquidTemperature, iceTemperature), P = IFS_PRECIPITATION;
+          const alpha = liquidFraction(plume.T, liquidTemperature, iceTemperature, phaseExponent), P = IFS_PRECIPITATION;
           const bergeron = plume.T < P.bergeron ? 1 + 0.5 * Math.sqrt(Math.min(P.bergeron - plume.T, P.bergeron - P.ice)) : 1;
           const speed = Math.min(P.speed, Math.max(plumeVelocity, Math.sqrt(w2))), critical = P.critical / bergeron;
           const rate = P.conversion * (P.liquidFactor * alpha + 1 - alpha) * bergeron / (P.velocityScale * speed) * -Math.expm1(-((plume.liquid / critical) ** 2));
@@ -2055,7 +2062,7 @@ export function placeCloudIce(model, saved) {
     core.diagnoseColumn(i, pi, theta, q, qc);
     for (let k = 0; k < K; k++) {
       const idx = k * C + i;
-      share[idx] = qc[idx] > CLEAR_AIR ? 1 - liquidFraction(theta[idx] * core.diagnostics.exnerLayer[idx], liquidTemperature, iceTemperature) : 0;
+      share[idx] = qc[idx] > CLEAR_AIR ? 1 - liquidFraction(theta[idx] * core.diagnostics.exnerLayer[idx], liquidTemperature, iceTemperature, phaseExponent) : 0;
     }
   }
 }
