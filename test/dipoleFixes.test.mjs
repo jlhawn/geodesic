@@ -6,7 +6,7 @@ import { createSigmaCore, sigmaInterfaces } from '../js/dynamics/sigmaCore.modul
 import { createMoistPhysics, saturationHumidity, liquidFraction } from '../js/physics/moist.module.js';
 import { liquidShare, cloudOptics, CLOUD_OPTICS } from '../js/physics/radiation.module.js';
 import { physicsFunctions, PHYSICS_KERNELS, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels } from '../js/gpu/physics.gpu.js';
-import { convectiveAdjustment, columnScratch } from '../js/ocean/column.module.js';
+import { convectiveAdjustment, columnScratch, HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, labelBoundaries, targetInterfaces } from '../js/ocean/column.module.js';
 import { createOcean } from '../js/ocean/layered.module.js';
 import { seawaterDensity } from '../js/ocean/seawater.module.js';
 
@@ -148,4 +148,119 @@ test('marineStratiform keeps open-ocean BL clouds on stratiformLifetime without 
   rain = marineStratiformRain(rain);
   const patched = phaseCurveKernels({ adjustRain: rain, adjustPlume: PHYSICS_KERNELS.adjustPlume });
   assert.ok(patched.adjustRain.includes('phaseLiquid(') && patched.adjustPlume.includes('phaseSlope(t)'));
+});
+
+test('deepLayerMinima compact reduces Southern Ocean z-clamping depth while keeping K=58 and tropical stratification', () => {
+  assert.equal(COMPACT_HYBRID_LAYERS.K, HYBRID_LAYERS.K);
+  assert.equal(COMPACT_HYBRID_LAYERS.fixed, HYBRID_LAYERS.fixed);
+  assert.deepEqual(Array.from(COMPACT_HYBRID_LAYERS.densities), Array.from(HYBRID_LAYERS.densities));
+  const measureFirstFree = (table) => {
+    const K = table.K, D = 4000, h = new Float64Array(K), rho = new Float64Array(K), out = new Float64Array(K + 1), weight = new Float64Array(K + 1);
+    const boundaries = labelBoundaries(table.densities), scratch = columnScratch(K);
+    const profileRho = (z) => {
+      const T = z < 120 ? 272.2 : z < 500 ? 272.2 + (z - 120) / 380 * 1.4 : 273.6 - Math.min(1, (z - 500) / 3500) * 1.6;
+      const S = z < 120 ? 33.4 : z < 500 ? 33.4 + (z - 120) / 380 * 0.95 : 34.35 + Math.min(1, (z - 500) / 3500) * 0.45;
+      return seawaterDensity(T, S);
+    };
+    for (let k = 0; k < K; k++) h[k] = D / K;
+    for (let it = 0; it < 20; it++) {
+      let z = 0;
+      for (let k = 0; k < K; k++) { rho[k] = profileRho(z + 0.5 * h[k]); z += h[k]; }
+      targetInterfaces('hybrid', { h, rho, K, depth: D, table, boundaries }, out, weight, scratch);
+      for (let k = 0; k < K; k++) h[k] = out[k + 1] - out[k];
+    }
+    let firstFree = K, zFirstFree = D;
+    for (let k = table.fixed + 1; k < K; k++) if (weight[k] > 0.5) { firstFree = k; zFirstFree = out[k]; break; }
+    return { firstFree, zFirstFree, deepestMin: table.depths[K] };
+  };
+  const def = measureFirstFree(HYBRID_LAYERS), cmp = measureFirstFree(COMPACT_HYBRID_LAYERS);
+  assert.ok(cmp.deepestMin < def.deepestMin * 0.4, `compact cumulative floor much shallower (${cmp.deepestMin} vs ${def.deepestMin})`);
+  assert.ok(cmp.zFirstFree < def.zFirstFree * 0.65, `compact unlocks SO isopycnals shallower (${cmp.zFirstFree} vs ${def.zFirstFree})`);
+});
+
+test('isoneutralLayers all activates isoneutral rotation below k=12 and conserves total heat and salt', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells, E = mesh.nEdges;
+  const runCase = (isoneutralLayers) => {
+    const oc = createOcean(mesh, { everySteps: 1, iceDrift: false, eddyDiffusivity: 0, mixedLayerRestratification: false, isoneutralDiffusion: true, isoneutralLayers, lateralDiffusionSpeed: 0.05 });
+    const surfaceT = new Float64Array(C), ice = new Float64Array(C), flux = new Float64Array(C), stress = new Float64Array(E);
+    for (let i = 0; i < C; i++) surfaceT[i] = 272.5 + 1.5 * Math.sin(mesh.latCell[i]);
+    oc.initialize(surfaceT, ice);
+    const L = oc.layers;
+    for (let i = 0; i < C; i++) {
+      const lat = mesh.latCell[i];
+      for (let k = 0; k < L; k++) {
+        const hk = oc.h[k * C + i];
+        const Tk = 280 - 0.12 * k + 1.5 * Math.sin(lat);
+        const Sk = 34.2 + 0.015 * k + 0.15 * Math.sin(lat);
+        oc.Q[k * C + i] = hk * Tk;
+        oc.W[k * C + i] = hk * Sk;
+      }
+    }
+    const totals = () => {
+      let q = 0, w = 0;
+      for (let k = 0; k < L; k++) for (let i = 0; i < C; i++) { q += mesh.areaCell[i] * oc.Q[k * C + i]; w += mesh.areaCell[i] * oc.W[k * C + i]; }
+      return { q, w };
+    };
+    const before = totals();
+    oc.phases.dynamics(1800);
+    const afterDyn = totals();
+    oc.phases.rescale();
+    oc.phases.regrid(1800);
+    const beforeCol = totals();
+    oc.phases.column(1800);
+    const afterCol = totals();
+    let maxDeepIso = 0;
+    for (let k = 12; k < Math.min(L - 1, 45); k++) {
+      const row = oc.isoKappa;
+      if (row && (k + 1) * C <= row.length) for (let i = 0; i < C; i++) maxDeepIso = Math.max(maxDeepIso, row[k * C + i]);
+    }
+    return { before, afterDyn, beforeCol, afterCol, maxDeepIso, qSlice: Float64Array.from(oc.Q.subarray(15 * C, 16 * C)) };
+  };
+  const fixed = runCase('fixed'), all = runCase('all');
+  assert.equal(fixed.maxDeepIso, 0, 'fixed has no isoKappa below k=12');
+  assert.ok(all.maxDeepIso > 0, `all populates isoKappa below k=12 (${all.maxDeepIso})`);
+  close(all.afterDyn.q, all.before.q, Math.abs(all.before.q) * 1e-13 + 1e-6, 'dynamics heat conserved under isoneutralLayers all');
+  close(all.afterDyn.w, all.before.w, Math.abs(all.before.w) * 1e-13 + 1e-6, 'dynamics salt conserved under isoneutralLayers all');
+  close(all.afterCol.q, all.beforeCol.q, Math.abs(all.beforeCol.q) * 1e-13 + 1e-6, 'column heat conserved under isoneutralLayers all');
+  close(all.afterCol.w, all.beforeCol.w, Math.abs(all.beforeCol.w) * 1e-13 + 1e-6, 'column salt conserved under isoneutralLayers all');
+  let diff = 0;
+  for (let i = 0; i < C; i++) diff = Math.max(diff, Math.abs(all.qSlice[i] - fixed.qSlice[i]));
+  assert.ok(diff > 1e-6, `layer 15 tracer tendency differs under isoneutralLayers all (${diff})`);
+});
+
+test('eddyStructure visbeck modulates GM transport by isopycnal slope and conserves water, heat, and salt', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells, E = mesh.nEdges;
+  const runCase = (eddyStructure, tilt) => {
+    const oc = createOcean(mesh, { everySteps: 1, iceDrift: false, eddyDiffusivity: 1000, eddyStructure, mixedLayerRestratification: false });
+    const surfaceT = new Float64Array(C), ice = new Float64Array(C), flux = new Float64Array(C), stress = new Float64Array(E);
+    for (let i = 0; i < C; i++) surfaceT[i] = 285 + tilt * Math.sin(mesh.latCell[i]);
+    oc.initialize(surfaceT, ice);
+    const L = oc.layers;
+    const totals = () => {
+      let h = 0, q = 0, w = 0;
+      for (let k = 0; k < L; k++) for (let i = 0; i < C; i++) {
+        h += mesh.areaCell[i] * oc.h[k * C + i];
+        q += mesh.areaCell[i] * oc.Q[k * C + i];
+        w += mesh.areaCell[i] * oc.W[k * C + i];
+      }
+      return { h, q, w };
+    };
+    oc.phases.regrid(1800);
+    const before = totals();
+    oc.phases.eddy(1800);
+    const after = totals();
+    const fluxes = new Float64Array(oc.shared.eddyFlux);
+    let maxFlux = 0;
+    for (let n = 0; n < fluxes.length; n++) maxFlux = Math.max(maxFlux, Math.abs(fluxes[n]));
+    return { before, after, maxFlux };
+  };
+  const flatUni = runCase('uniform', 0.2), flatVis = runCase('visbeck', 0.2);
+  const steepUni = runCase('uniform', 12), steepVis = runCase('visbeck', 12);
+  assert.ok(flatVis.maxFlux < flatUni.maxFlux, `visbeck damps flat-slope GM (${flatVis.maxFlux} vs ${flatUni.maxFlux})`);
+  assert.ok(steepVis.maxFlux / steepUni.maxFlux > flatVis.maxFlux / flatUni.maxFlux, 'visbeck boosts steep/flat GM ratio');
+  close(steepVis.after.h, steepVis.before.h, Math.abs(steepVis.before.h) * 1e-12 + 1e-6, 'water conserved under visbeck');
+  close(steepVis.after.q, steepVis.before.q, Math.abs(steepVis.before.q) * 1e-11 + 1e-6, 'heat conserved under visbeck');
+  close(steepVis.after.w, steepVis.before.w, Math.abs(steepVis.before.w) * 1e-11 + 1e-6, 'salt conserved under visbeck');
 });

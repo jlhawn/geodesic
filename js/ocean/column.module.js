@@ -184,6 +184,8 @@ export function hybridLayerTable({ top = 3, growth = 1.08, thermocline = 10, dee
   return { densities: Float64Array.from(densities), minimum: Float64Array.from(minimum), depths, K, fixed: 12, spacing: thermocline };
 }
 export const HYBRID_LAYERS = hybridLayerTable();
+export const COMPACT_HYBRID_LAYERS = hybridLayerTable({ thermocline: 5, deepTop: 8, deepBottom: 40 });
+export const DEEP_LAYER_MINIMA = ['default', 'compact'];
 
 export function labelBoundaries(densities) {
   const K = densities.length, out = new Float64Array(K + 1);

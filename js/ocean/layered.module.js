@@ -3,7 +3,7 @@ import { createIceDrift, coverOf } from './iceDrift.module.js';
 import { FREEZING_POINT, iceExchangeOptions, DEFAULT_ICE_EXCHANGE } from '../physics/ice.module.js';
 import { SEAWATER, seawaterDensity, thermalExpansion as expansionOf, halineContraction as contractionOf, labelTemperature, salinityForDensity } from './seawater.module.js';
 import { profileAt } from './climatology.module.js';
-import { FRICTION_PER_WIND, CALM_WIND, RETREAT_EKMAN, ROTATION_LIMITS, MSTAR_SCHEMES, LANGMUIR_SCHEMES, surfaceBuoyancy, LANGMUIR_ICE, ICE_WAVE_DAMPING, erfc, stokesSurfaceLayer, langmuirFactor, JERLOV, PENETRATION_DEPTH, transmitted, deposited, HYBRID_LAYERS, H_MIN, MODE_DEPTH, labelBoundaries, columnScratch, targetInterfaces, remapColumn, solveColumn, mixColumn, mixedLayerDepth, spaceInterfaces, layerDensities, INTERIOR_SHEARS, LMD94_VISCOSITY, CONVECTIVE_PES } from './column.module.js';
+import { FRICTION_PER_WIND, CALM_WIND, RETREAT_EKMAN, ROTATION_LIMITS, MSTAR_SCHEMES, LANGMUIR_SCHEMES, surfaceBuoyancy, LANGMUIR_ICE, ICE_WAVE_DAMPING, erfc, stokesSurfaceLayer, langmuirFactor, JERLOV, PENETRATION_DEPTH, transmitted, deposited, HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, labelBoundaries, columnScratch, targetInterfaces, remapColumn, solveColumn, mixColumn, mixedLayerDepth, spaceInterfaces, layerDensities, INTERIOR_SHEARS, LMD94_VISCOSITY, CONVECTIVE_PES } from './column.module.js';
 import { basalMelt, baseFreezing, SHELF_MELT } from './iceShelfMelt.module.js';
 import { upwellingTimescale, upwellingWeight } from '../frames.module.js';
 
@@ -204,6 +204,9 @@ export function inertialStepLimit(mesh) {
 }
 
 export const EDDY_WAVE_SPEED = 2, EDDY_BOTTOM_TAPER = 100, EDDY_SLACK = 1e-6;
+export const EDDY_STRUCTURES = ['uniform', 'visbeck'];
+export const VISBECK = { referenceSlope: 0.002, minScale: 0.15, maxScale: 2.0, slopeCap: 0.01 };
+export const ISONEUTRAL_LAYERS = ['fixed', 'all'];
 export function deformationRadii(mesh, waveSpeed = EDDY_WAVE_SPEED) {
   const { nEdges: E, latEdge, radius, omega } = mesh;
   const out = new Float64Array(E);
@@ -634,11 +637,11 @@ export function createOcean(mesh, {
   density = 1025, specificHeat = 3985, referenceS = 35, gravity = 9.81,
   vorticityCentring = 0.5, iceStressTransmission = 0.8, iceSalinity = 5, iceDensity = 917, latentHeatFusion = 3.34e5, langmuir = 2, langmuirIce = 'tanh',
   momentumDepth = 50, shearViscosity = 1e-2, interiorShear = 'pp81', lmd94Viscosity = LMD94_VISCOSITY, backgroundViscosity = 1e-4, bottomDrag = 3e-3, topDrag = 2.5e-3, closureHours = 12, closureSpacing = CLOSURE_SPACING, closureScale = 1, everySteps = 4,
-  eddyDiffusivity = 1000, eddyTaperDepth = 200, penetration = 'IB',
+  eddyDiffusivity = 1000, eddyTaperDepth = 200, eddyStructure = 'uniform', penetration = 'IB',
   geography = null, bathymetry = null, edgeSill = undefined, sillFloor = minimumDepth, buffers = null, climatology = null,
-  vertical = 'hybrid', generator = 'hybrid', layerTable = HYBRID_LAYERS, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1, convectivePe = 'raw', saltTiming = 'after',
+  vertical = 'hybrid', generator = 'hybrid', deepLayerMinima = 'default', layerTable = null, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1, convectivePe = 'raw', saltTiming = 'after',
   backgroundLatitude = 'uniform', equatorialDiffusivity = 1e-6,
-  tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = false, lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
+  tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = false, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
   edgeTransport = 'kept', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
   iceDrift = false, mixedLayerRestratification = true, eddyTracers = 'donor', iceExchange = DEFAULT_ICE_EXCHANGE,
 } = {}) {
@@ -670,14 +673,17 @@ export function createOcean(mesh, {
   if (!INTERIOR_SHEARS.includes(interiorShear)) throw new Error(`interiorShear is one of ${INTERIOR_SHEARS.join(', ')}, not ${interiorShear}`);
   if (!CONVECTIVE_PES.includes(convectivePe)) throw new Error(`convectivePe is one of ${CONVECTIVE_PES.join(', ')}, not ${convectivePe}`);
   if (!SALT_TIMINGS.includes(saltTiming)) throw new Error(`saltTiming is one of ${SALT_TIMINGS.join(', ')}, not ${saltTiming}`);
+  if (!DEEP_LAYER_MINIMA.includes(deepLayerMinima)) throw new Error(`deepLayerMinima is one of ${DEEP_LAYER_MINIMA.join(', ')}, not ${deepLayerMinima}`);
+  if (!ISONEUTRAL_LAYERS.includes(isoneutralLayers)) throw new Error(`isoneutralLayers is one of ${ISONEUTRAL_LAYERS.join(', ')}, not ${isoneutralLayers}`);
+  if (!EDDY_STRUCTURES.includes(eddyStructure)) throw new Error(`eddyStructure is one of ${EDDY_STRUCTURES.join(', ')}, not ${eddyStructure}`);
   if (!(lmd94Viscosity >= 0 && lmd94Viscosity < Infinity)) throw new Error(`lmd94Viscosity is a non-negative viscosity, not ${lmd94Viscosity}`);
   if (!BACKGROUND_LATITUDES.includes(backgroundLatitude)) throw new Error(`backgroundLatitude is one of ${BACKGROUND_LATITUDES.join(', ')}, not ${backgroundLatitude}`);
   if (!(equatorialDiffusivity >= 0)) throw new Error(`equatorialDiffusivity is a non-negative diffusivity, not ${equatorialDiffusivity}`);
   const backgroundKappa = backgroundLatitude === 'uniform' ? null : backgroundDiffusivities(mesh, backgroundLatitude, backgroundDiffusivity, equatorialDiffusivity);
   const lateralSpeed = lateralDiffusionSpeed;
   if (!(lateralSpeed >= 0)) throw new Error(`lateralDiffusionSpeed is a non-negative velocity scale, not ${lateralSpeed}`);
-  const table = layerTable;
-  const L = table.K, g = gravity, rho0 = density, rhoCp = density * specificHeat;
+  const table = layerTable ?? (deepLayerMinima === 'compact' ? COMPACT_HYBRID_LAYERS : HYBRID_LAYERS);
+  const L = table.K, isoCount = isoneutralLayers === 'all' ? L - 1 : table.fixed, g = gravity, rho0 = density, rhoCp = density * specificHeat;
   const rho = Array.from(table.densities);
   const labels = Array.from(table.densities);
   const labelS = rho.map((r) => { const j = LAYER_DENSITIES.indexOf(r); return j >= 0 ? LAYER_SALINITIES[j] : referenceS; });
@@ -744,7 +750,7 @@ export function createOcean(mesh, {
   const shelfBudget = { discharge: [0, 0], melt: [0, 0], moved: [0, 0], drawn: [0, 0], keep: [1, 1], share: [0, 0] };
   const layerRho = shared('layerRho', L * C), columnAbove = shared('columnAbove', L * C), targetZ = shared('targetZ', (L + 1) * C), viscosity = shared('viscosity', L * C), edgeBottom = shared('edgeBottom', E);
   const mixedDepths = shared('mixedDepths', C), boundaryDepths = shared('boundaryDepths', C);
-  const isoKappa = isoneutral ? shared('isoKappa', table.fixed * C) : null, isoColumn = isoneutral ? new Float64Array(table.fixed) : null;
+  const isoKappa = isoneutral ? shared('isoKappa', isoCount * C) : null, isoColumn = isoneutral ? new Float64Array(isoCount) : null;
   const isoScratch = isoneutral ? { kappa: [0, 1, 2].map(() => new Float64Array(E)), depth: new Float64Array(2 * C), triad: new Float64Array(16), top: new Float64Array(2 * C), bottom: new Float64Array(2 * C), k33: new Float64Array(C) } : null;
   const mleDepths = restrat ? shared('mleDepths', C) : null, mleThickness = restrat ? shared('mleThickness', C) : null, mleBuoyancy = restrat ? shared('mleBuoyancy', C) : null, mleUstar = restrat ? shared('mleUstar', C) : null;
   const edgeAbove = shared('edgeAbove', L * E), eddyFlux = shared('eddyFlux', L * E), eddyVolume = shared('eddyVolume', L * C), eddyHeat = shared('eddyHeat', L * C), eddySalt = shared('eddySalt', L * C);
@@ -862,7 +868,7 @@ export function createOcean(mesh, {
     }
   }
   function isoColumnAt(i) {
-    for (let k = 0; k < table.fixed; k++) isoColumn[k] = isoKappa[k * C + i];
+    for (let k = 0; k < isoCount; k++) isoColumn[k] = isoKappa[k * C + i];
     return isoColumn;
   }
   /*
@@ -873,7 +879,7 @@ export function createOcean(mesh, {
    * computed alike by the two layers it parts.
    */
   function isoneutralLayer(k, input, dQ, dW) {
-    const [hIn, uIn, QIn, WIn] = input, F = table.fixed, { slopeCap: cap, slopeWidth: width, boundaryTaper } = isoneutral, thin = 2 * minimumLayer, reach = cap + 10 * width;
+    const [hIn, uIn, QIn, WIn] = input, F = isoCount, { slopeCap: cap, slopeWidth: width, boundaryTaper } = isoneutral, thin = 2 * minimumLayer, reach = cap + 10 * width;
     const { kappa: rows, depth, triad: tri, top, bottom, k33 } = isoScratch, oc = k * C;
     const valueT = (l, c) => { const n = l * C + c, hv = hIn[n]; return hv > 1e-6 ? QIn[n] / hv : labelT[l]; };
     const valueS = (l, c) => { const n = l * C + c, hv = hIn[n]; return hv > 1e-6 ? WIn[n] / hv : labelS[l]; };
@@ -1016,7 +1022,7 @@ export function createOcean(mesh, {
         }
         divergence(mesh, tracerFlux, divScratch);
         for (let i = 0; i < C; i++) dW[oc + i] = -divScratch[i];
-        if (!(isoneutral && k < table.fixed) && ((shearDiffusion > 0 && k < table.fixed) || lateralSpeed > 0)) {
+        if (!(isoneutral && k < isoCount) && ((shearDiffusion > 0 && k < table.fixed) || lateralSpeed > 0)) {
           const sheared = shearDiffusion > 0 && k < table.fixed;
           if (sheared) curl(mesh, uIn.subarray(oe, oe + E), zeta);
           for (let e = 0; e < E; e++) {
@@ -1030,7 +1036,7 @@ export function createOcean(mesh, {
           divergence(mesh, edgeS, divScratch);
           for (let i = 0; i < C; i++) dW[oc + i] -= divScratch[i];
         }
-        if (isoneutral && k <= table.fixed) isoneutralLayer(k, input, dQ, dW);
+        if (isoneutral && k <= isoCount) isoneutralLayer(k, input, dQ, dW);
         for (let i = 0; i < C; i++) if (!cellOcean[i]) { dh[oc + i] = 0; dQ[oc + i] = 0; dW[oc + i] = 0; }
       }
       if (!momentum) continue;
@@ -1243,6 +1249,10 @@ export function createOcean(mesh, {
           const ceiling = ramp(Math.max(aboveA, aboveB), THIN);
           lower = -coefficient * top * bottom * ceiling * (zb - za);
           lower *= Math.min(interfaceWeight(k + 1, a), interfaceWeight(k + 1, b));
+          if (eddyStructure === 'visbeck') {
+            const slope = Math.abs(zb - za) / dcEdge[e];
+            lower *= Math.min(VISBECK.maxScale, Math.max(VISBECK.minScale, slope / VISBECK.referenceSlope)) * (slope > VISBECK.slopeCap ? VISBECK.slopeCap / slope : 1);
+          }
         }
         const weight = ramp(Math.max(ha, hb) - EPS, THIN);
         classFlux[k] = weight * (lower - upper);
