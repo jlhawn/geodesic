@@ -1084,7 +1084,7 @@ export async function createGpuCore(mesh, {
   if (phys.iceDeposition) kernelBodies.adjustMix = cloudIceMix(kernelBodies.adjustMix);
   if (phys.iceDeposition) kernelBodies.adjustPlume = cloudIcePlume(kernelBodies.adjustPlume, phys.detrainedPhase !== 'liquid');
   if (phys.cloudPhase === 'memory') Object.assign(kernelBodies, cloudPhaseKernels(kernelBodies));
-  if (phys.phaseExponent !== undefined && phys.phaseExponent !== 1) Object.assign(kernelBodies, phaseCurveKernels(kernelBodies));
+  if (phys.phaseExponent !== undefined && phys.phaseExponent !== 1) Object.assign(kernelBodies, phaseCurveKernels(kernelBodies, !!phys.aerosolPhase));
   if (lake) Object.assign(kernelBodies, lakeKernels(kernelBodies, { held: heldRadiation, skin: skinOn }));
   for (const [name, raw] of Object.entries(kernelBodies)) {
     const body = waveConstants(raw);

@@ -7,6 +7,7 @@ import { createMoistPhysics, saturationHumidity, liquidFraction } from '../js/ph
 import { liquidShare, cloudOptics, CLOUD_OPTICS } from '../js/physics/radiation.module.js';
 import { physicsFunctions, PHYSICS_KERNELS, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels } from '../js/gpu/physics.gpu.js';
 import { convectiveAdjustment, columnScratch, HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, labelBoundaries, targetInterfaces } from '../js/ocean/column.module.js';
+import { aerosolPhaseExponent, AEROSOL_FIELDS } from '../js/aerosol.module.js';
 import { createOcean, restratificationScale, restratificationOptions } from '../js/ocean/layered.module.js';
 import { seawaterDensity } from '../js/ocean/seawater.module.js';
 
@@ -393,4 +394,18 @@ test('mixedLayerRestratification residual mixed eliminates abyssal return-flow l
     close(r.after.q, r.before.q, Math.abs(r.before.q) * 1e-13 + 1e-6, `heat conserved under ${label}`);
     close(r.after.w, r.before.w, Math.abs(r.before.w) * 1e-13 + 1e-6, `salt conserved under ${label}`);
   }
+});
+
+test('aerosolPhase keeps pristine marine clouds supercooled while dusty air stays near linear phase ramp', () => {
+  const C = 2, fields = new Float32Array(AEROSOL_FIELDS * C);
+  fields[0] = 0.01; fields[C + 0] = 0.05; fields[3 * C + 0] = 0.003;
+  fields[1] = 0.08; fields[C + 1] = 0.08; fields[3 * C + 1] = 0.05;
+  const pClean = aerosolPhaseExponent(fields, C, 0, 2.2);
+  const pDusty = aerosolPhaseExponent(fields, C, 1, 2.2);
+  assert.ok(pClean > 1.75 && pClean < 1.95, `pristine SO exponent ~1.82 (${pClean})`);
+  assert.ok(pDusty > 1.0 && pDusty < 1.05, `dusty NH/tropical exponent ~1.02 (${pDusty})`);
+  const fns = physicsFunctions({ aerosol: 'mac', phaseExponent: 2.2, aerosolPhase: true });
+  assert.ok(fns.includes('fn setAerosolPhase(') && fns.includes('PHASE_EXP_CELL'));
+  const patched = phaseCurveKernels({ adjustPlume: PHYSICS_KERNELS.adjustPlume, adjustRain: PHYSICS_KERNELS.adjustRain }, true);
+  assert.ok(patched.adjustPlume.includes('setAerosolPhase(i);') && patched.adjustRain.includes('setAerosolPhase(i);'));
 });

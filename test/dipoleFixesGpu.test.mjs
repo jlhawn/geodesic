@@ -120,6 +120,53 @@ test('GPU parity: moist iceFallMelt freezing + phaseExponent 2 + bergeronScaling
   assert.ok(worstTheta < 2e-3 && worstQ < 2e-6 && worstQc < 2e-7, `GPU/CPU parity theta=${worstTheta} q=${worstQ} qc=${worstQc}`);
 });
 
+test('GPU parity: MACv2 aerosolPhase supercooled liquid coupling', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const levels = sigmaInterfaces('bl34');
+  const runCase = async (radExtra, moistExtra) => {
+    const radOpts = { aerosol: 'mac', stratus: true, clearSkyPass: true, ...radExtra };
+    const moistOpts = { plumeEntrainmentLaw: 'gregory', iceFallMelt: 'freezing', ...moistExtra };
+    const model = createModel(new Grid(16), { ocean: false, levels, radiation: radOpts, moist: moistOpts, surface: { exchange: 'roughness' } });
+    initializeState(model, {}).forEach((values, a) => model.state[a].set(values));
+    const { K, C, sigmaMid, exnerLayer } = model.core.diagnostics, [pi, theta, , , q, qc] = model.state;
+    for (let k = 0; k < K; k++) {
+      if (sigmaMid[k] < 0.45 || sigmaMid[k] > 0.85) continue;
+      for (let i = 0; i < C; i++) {
+        const x = k * C + i, T = theta[x] * exnerLayer[x];
+        if (T < 273.15 && T > 235.15) {
+          q[x] = cloudSaturation(T, pi[i] * sigmaMid[k], false, 273.15, 235.15, {}).qs;
+          qc[x] = 2.5e-4;
+        }
+      }
+    }
+    model.time = 300 * 86400;
+    const meanTheta = Float64Array.from({ length: K }, (_, k) => {
+      let s = 0, a = 0;
+      for (let i = 0; i < C; i++) { s += model.mesh.areaCell[i] * theta[k * C + i]; a += model.mesh.areaCell[i]; }
+      return s / a;
+    });
+    const gpu = await createGpuCore(model.mesh, { levels, nu4: model.core.nu4, nu4Theta: model.core.nu4Theta, divergenceDamping: model.core.divergenceDamping, referenceTheta: meanTheta, physics: { ...radOpts, ...moistOpts, surfaceExchange: 'roughness' } });
+    gpu.upload(model.state);
+    gpu.uploadPhysics({});
+    for (let n = 0; n < 3; n++) { const t = model.time; model.step(600); await gpu.stepModel(600, t); }
+    const after = await gpu.download(), ph = await gpu.downloadPhysics();
+    for (const buffer of Object.values(gpu.buffers)) buffer.destroy();
+    return { model, after, ph };
+  };
+  const base = await runCase({ phaseExponent: 1, aerosolPhase: false }, { phaseExponent: 1, aerosolPhase: false });
+  const aer = await runCase({ phaseExponent: 2.2, aerosolPhase: true }, { phaseExponent: 2.2, aerosolPhase: true });
+  const { C } = aer.model.core.diagnostics;
+  const thStat = stats(aer.model.state[1], aer.after[1]);
+  const qStat = stats(aer.model.state[4], aer.after[4]);
+  const qcStat = stats(aer.model.state[5], aer.after[5]);
+  const reflStat = stats(aer.model.radiation.summed.reflectedSolar, aer.ph.REFLSUM.subarray(0, C));
+  const areaMean = (arr) => { let s = 0, a = 0; for (let i = 0; i < C; i++) { s += aer.model.mesh.areaCell[i] * arr[i]; a += aer.model.mesh.areaCell[i]; } return s / a; };
+  const cpuDeltaRefl = areaMean(aer.model.radiation.summed.reflectedSolar) - areaMean(base.model.radiation.summed.reflectedSolar);
+  const gpuDeltaRefl = areaMean(aer.ph.REFLSUM) - areaMean(base.ph.REFLSUM);
+  assert.ok(Math.abs(cpuDeltaRefl) > 0.5, `aerosolPhase should move supercooled cloud reflection on CPU (deltaRefl=${cpuDeltaRefl})`);
+  assert.ok(Math.abs(gpuDeltaRefl - cpuDeltaRefl) < 0.05 * Math.abs(cpuDeltaRefl) + 0.05, `aerosolPhase deltaRefl GPU=${gpuDeltaRefl} vs CPU=${cpuDeltaRefl}`);
+  assert.ok(thStat.rmsRel < 1e-4 && qStat.rmsRel < 2e-3 && qcStat.rmsRel < 5e-3 && reflStat.rmsRel < 2e-3, `aerosolPhase parity theta=${thStat.rmsRel} q=${qStat.rmsRel} qc=${qcStat.rmsRel} refl=${reflStat.rmsRel}`);
+});
+
 test('GPU parity: Priority 1 ocean (convectivePe centered + saltTiming before)', { skip: !gpuAvailable && 'webgpu not installed' }, () => oceanParity('P1', { convectivePe: 'centered', saltTiming: 'before' }));
 
 test('GPU parity: Priority 3 ocean (deepLayerMinima compact + isoneutralLayers all + eddyStructure visbeck)', { skip: !gpuAvailable && 'webgpu not installed' }, () => oceanParity('P3', { deepLayerMinima: 'compact', isoneutralDiffusion: true, isoneutralLayers: 'all', eddyStructure: 'visbeck' }));
