@@ -1,0 +1,171 @@
+{
+ "name": "dipole128_day8395",
+ "id": "a4dac4a0b1c94a25d748616cdc073e869d196f65063d6a77a3dccf63e4def8f4",
+ "parts": [
+  {
+   "file": "dipole128_day8395.bin.gz.000",
+   "bytes": 10485760,
+   "sha256": "0483e139e284b8ff19bb4ea468c37c09e6e8f1f37f21b0271388dfe4a539d20d"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.001",
+   "bytes": 10485760,
+   "sha256": "61d7281b79bdbfb3616e2c09902df5bcd036bd3aeff6fa56a51f87d03616edbc"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.002",
+   "bytes": 10485760,
+   "sha256": "88721cdac0542e80925623a1423d6c237af9508d564184f4d327fd25d59db3dc"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.003",
+   "bytes": 10485760,
+   "sha256": "84c4390566c3334f81174d4fcbf34991f963ab8cbd9116163703c83b9fbab59c"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.004",
+   "bytes": 10485760,
+   "sha256": "0f91f6ae2b1826bf35927a6d84c3fccbfc48c11b1edc5846186fd0e41089fa30"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.005",
+   "bytes": 10485760,
+   "sha256": "dc791b3668ac0b5cdba8008f79e9e633cb444bd5d52579ab57a2e09145e71205"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.006",
+   "bytes": 10485760,
+   "sha256": "09db09fe1c668d47b8bb094d667144f45d19a795a9f49aacb66b9ea5817d4aed"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.007",
+   "bytes": 10485760,
+   "sha256": "68c63c439bcf8a25e2f5203705155564459bc1daf20f07bd34293a6a72823b83"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.008",
+   "bytes": 10485760,
+   "sha256": "60a35e7132a4ff13ceac96b8422f6cfe2c877bce29ee087835bd41bd6d0d0fc2"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.009",
+   "bytes": 10485760,
+   "sha256": "b188f86baba27db6fded474760089dc5670eb07e2a8f1cb472025e14347812d0"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.010",
+   "bytes": 10485760,
+   "sha256": "ce94289781d57f830af7f856d1e06ea4e913f4075666171e2e287f5e29b743f6"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.011",
+   "bytes": 10485760,
+   "sha256": "6183ee23c803cfd510fc0fdf97696f1b32d20acfce7de41aadbce9fa2ebfe02d"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.012",
+   "bytes": 10485760,
+   "sha256": "25c5b772255407d95e27c17af46c62111fc13717da9e6ff9ebc885f3946f6c65"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.013",
+   "bytes": 10485760,
+   "sha256": "cbace76835c145c1c1e6b9b3ae6b61dad93eca5d298f96b0c26f1405896d56b2"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.014",
+   "bytes": 10485760,
+   "sha256": "80431c7e8ecfc709c374ad409d2280222cd113038373aeba4b8816804acda1eb"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.015",
+   "bytes": 10485760,
+   "sha256": "16f4afc96c62b6935a7bdba2cf803745333ce35b108ea8213937b5e26322f78b"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.016",
+   "bytes": 10485760,
+   "sha256": "223e40597c73d5a1c8f792c6dd1067a9d1ebe01c7d49a8b24dd701a46ec958c4"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.017",
+   "bytes": 10485760,
+   "sha256": "a2df5a2de1116ecb57687a2c837321467745c80f3c9fdf4d9347ca0df977f6ea"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.018",
+   "bytes": 10485760,
+   "sha256": "f35614267638e1598aefcffa5daee67e6eaf2443a5b99521d0726c81c38fc597"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.019",
+   "bytes": 10485760,
+   "sha256": "e5e0e93916516f1e3c6289731d59a5441e45c14966b0caef6011efbae9b45fa2"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.020",
+   "bytes": 10485760,
+   "sha256": "975352a48d536e480d5486a17d7563fcd5bf3788b288906b177a3ab3c1149a48"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.021",
+   "bytes": 10485760,
+   "sha256": "9b5c68e2eaf7c01c0b6f8714b243e70cef79f552dcb1bf390fde2ee8d50a90ae"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.022",
+   "bytes": 10485760,
+   "sha256": "4cf4c3391bb1dad74b95ccac8e5c42db3e0e7a8f2fd33f0e78b94fea5eaa57cf"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.023",
+   "bytes": 10485760,
+   "sha256": "605e7260ee84c320e01477162aee4080e7465b5a5f63ff9d89574e2e58119422"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.024",
+   "bytes": 10485760,
+   "sha256": "c55f61df7b9a51e6b5d679b82296d5fda820f56dd13b6ef8f7807b045d30b36f"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.025",
+   "bytes": 10485760,
+   "sha256": "5ba548e0979e1053dcf35849b6833f4ba47410c545b9dd9bf672f82fbe12205c"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.026",
+   "bytes": 10485760,
+   "sha256": "3b65848e0c06f44f51f251fcc2f83027d8a57df32832ba3f4601cff1801a0508"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.027",
+   "bytes": 10485760,
+   "sha256": "cf385c015a1d8daa694cf5e1207f1d50d7784c095a6d77b39c5edbc476279371"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.028",
+   "bytes": 10485760,
+   "sha256": "373e8bae1c134389c989561749905dcdde78ea6cb63d8dbe2de1b25748e7b834"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.029",
+   "bytes": 10485760,
+   "sha256": "ffa3e76d5c561edd889b5d61b879a39e65b09846c666b2c04dae1353b053854e"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.030",
+   "bytes": 10485760,
+   "sha256": "435658beefb49b5af7d096b723d4f6cab00d54823d5ef0e3698b7673d6d343c8"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.031",
+   "bytes": 10485760,
+   "sha256": "5c05497b3ada81d09bdffbb158e826ffe15d7ea62eee58926cb0a956d988a065"
+  },
+  {
+   "file": "dipole128_day8395.bin.gz.032",
+   "bytes": 9969517,
+   "sha256": "cd5c8abf7a686a2df2ba22b3dd38f374bb23079a757df0206aebbb7ac2178c35"
+  }
+ ]
+}

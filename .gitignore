@@ -1,10 +1,10 @@
 .DS_Store
 
 runs/*
-!runs/combined128_day1460.parts.json
-!runs/combined128_day1460.bin.gz.*
-!runs/seventeen64_day0365.parts.json
-!runs/seventeen64_day0365.bin.gz.*
+!runs/dipole128_day8395.parts.json
+!runs/dipole128_day8395.bin.gz.*
+!runs/dipole64_day1095.parts.json
+!runs/dipole64_day1095.bin.gz.*
 !runs/twelve192_day0020.parts.json
 !runs/twelve192_day0020.bin.gz.*
 node_modules/

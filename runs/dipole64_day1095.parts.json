@@ -1,0 +1,51 @@
+{
+ "name": "dipole64_day1095",
+ "id": "ed86c435a6c1821d234bf83a7f47dae586c1423bf8015305c68e4cba4a02e4ac",
+ "parts": [
+  {
+   "file": "dipole64_day1095.bin.gz.000",
+   "bytes": 10485760,
+   "sha256": "233482d34ca4571656221cd5a7998b1fc64ea291415dc9d425e6e19bc8b42b5c"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.001",
+   "bytes": 10485760,
+   "sha256": "551f169b91e8d66b170e14c0f5e483535338084690c33eb0175e590282cfedec"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.002",
+   "bytes": 10485760,
+   "sha256": "b914e94bd438dae5f35f538d2c42b3f3b1210cee110590e65029d7855e03e39f"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.003",
+   "bytes": 10485760,
+   "sha256": "757a555d47ac817228360c72f5e33b67d43062dea3aed033a9be3f6125fd02a2"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.004",
+   "bytes": 10485760,
+   "sha256": "56151eae85e5e09c26c1aef7f93dbc31e39a26b82002967a62ed1b30fb3a5f16"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.005",
+   "bytes": 10485760,
+   "sha256": "b50a04e613fd6109b92a65d95f0230f25207dbcd63fd4310182d3568a5321fa8"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.006",
+   "bytes": 10485760,
+   "sha256": "c0f0556489ea79cafdc9c80969916048a931ee4cc31d4f1f721c7e485a7d3265"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.007",
+   "bytes": 10485760,
+   "sha256": "2e11b6e1951478f6dd13b6284afa2987c94de8bd8a6afcf598957629e22b8377"
+  },
+  {
+   "file": "dipole64_day1095.bin.gz.008",
+   "bytes": 3574518,
+   "sha256": "485ad783c87aeb8fdc3dd3db39077ca8e339b66e688f0e601230939d29c80548"
+  }
+ ]
+}
