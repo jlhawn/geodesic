@@ -13,36 +13,36 @@ const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.
 const MODES = {
   space: {
     label: 'Satellite',
-    caption: 'Real N = 128 clouds, cloud shadows, terrain relief, and sea ice from day 8395',
+    caption: 'clouds, cloud shadows, terrain relief, and sea ice from a saved run.',
     climate: (lat, lon) => `climate.html?view=space&projection=sphere&lat=${lat}&lon=${lon}&zoom=250&graticule=off&sun=1&ambient=0.004`,
   },
   wind: {
     label: 'Surface winds',
-    caption: 'Surface wind speed (0–25 m/s) with live moving airflow dots',
+    caption: 'surface wind speed (0–25 m/s) with animated airflow dots.',
     climate: (lat, lon) => `climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
     field: 'windSpeed', range: [0, 25], stops: DUSK, particles: 'wind', ref: 15,
   },
   current: {
     label: 'Ocean currents',
-    caption: '58-layer ocean surface currents (0–1 m/s): Gulf Stream, Kuroshio, and ACC',
+    caption: '58-layer ocean surface currents (0–1 m/s): Gulf Stream, Kuroshio, and ACC.',
     climate: (lat, lon) => `climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
     field: 'currSpeed', range: [0, 1], stops: DUSK, particles: 'ocean', ref: 0.5,
   },
   temp: {
     label: 'Temperature',
-    caption: 'Surface air temperature (−40 to 40 °C) with moving surface winds',
+    caption: 'surface air temperature (−40 to 40 °C) with animated surface winds.',
     climate: (lat, lon) => `climate.html?view=atmosphere&overlay=temp&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
     field: 'temp', range: [-40, 40], stops: DUSK, particles: 'wind', ref: 15,
   },
   tpw: {
     label: 'TPW',
-    caption: 'Total precipitable water (0–60 kg/m²): atmospheric rivers and tropical moisture',
+    caption: 'total precipitable water (0–60 kg/m²): atmospheric rivers and tropical moisture.',
     climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tpw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=viridis&graticule=off`,
     field: 'tpw', range: [0, 60], stops: VIRIDIS, particles: 'wind', ref: 15,
   },
   tcw: {
     label: 'TCW',
-    caption: 'Total cloud water (0–500 g/m²): frontal bands, storm tracks, and tropical convection',
+    caption: 'total cloud water (0–500 g/m²): frontal bands, storm tracks, and tropical convection.',
     climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tcw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=viridis&graticule=off`,
     field: 'tcw', range: [0, 500], stops: VIRIDIS, particles: 'wind', ref: 15,
   },
@@ -123,7 +123,7 @@ function computeSlopes(cells, centres, neighbours, elevation) {
   return slopes;
 }
 
-export function mountHeroGlobe(container, { onModeChange } = {}) {
+export function mountHeroGlobe(container, { onModeChange, onReady } = {}) {
   let mode = 'space';
   let viewer = null;
   let particles = null;
@@ -265,6 +265,7 @@ export function mountHeroGlobe(container, { onModeChange } = {}) {
     window.addEventListener('pointercancel', () => { dragging = false; });
 
     applyMode(pendingMode);
+    onReady?.({ day: snap.day, N: snap.N });
 
     let prev = performance.now();
     function spin(now) {
