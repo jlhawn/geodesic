@@ -21,7 +21,7 @@ h3 .tex { margin-left: 0.3em; font-weight: 400; }
 p { margin: 0 0 18px; }
 a { color: var(--accent); }
 .term { font-style: normal; color: var(--accent); }
-ol { padding-left: 22px; margin: 0 0 18px; }
+ol, ul { padding-left: 22px; margin: 0 0 18px; }
 li { margin-bottom: 6px; }
 .eq { font-family: ui-serif, Georgia, serif; font-size: 20px; text-align: center; margin: 6px 0 22px; color: #fff; }
 .eq sub, .eq sup { font-size: 70%; }
@@ -87,3 +87,29 @@ div.tex > math, .tex.display > math { min-width: max-content; }
 div.tex.tex-error, .tex.display.tex-error { padding: 6px 10px; border-left: 2px solid var(--tex-error); background: rgba(255, 158, 138, 0.06); }
 div.tex, .tex.display { background: linear-gradient(to right, var(--bg) 30%, transparent) left / 32px 100% no-repeat local, linear-gradient(to left, var(--bg) 30%, transparent) right / 32px 100% no-repeat local, radial-gradient(farthest-side at 0 50%, rgba(255, 255, 255, 0.22), transparent) left / 12px 100% no-repeat scroll, radial-gradient(farthest-side at 100% 50%, rgba(255, 255, 255, 0.22), transparent) right / 12px 100% no-repeat scroll; }
 @media (max-width: 600px) { div.tex, .tex.display { font-size: 1.02em; } }
+aside.toc { display: none; }
+@media (min-width: 1140px) {
+  aside.toc { display: block; position: fixed; top: 48px; left: calc(50% + 372px); width: min(230px, calc(50vw - 392px)); max-height: calc(100vh - 80px); overflow-y: auto; font-size: 13px; line-height: 1.4; }
+  aside.toc .toc-title { font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px 12px; }
+  aside.toc ul { list-style: none; padding: 0; margin: 0; border-left: 1px solid var(--line); }
+  aside.toc li { margin: 0; }
+  aside.toc a { display: block; padding: 4px 0 4px 12px; margin-left: -1px; border-left: 2px solid transparent; color: var(--muted); text-decoration: none; transition: color 0.12s, border-color 0.12s; }
+  aside.toc li.sub a { padding-left: 22px; font-size: 12.5px; }
+  aside.toc a:hover { color: #fff; }
+  aside.toc a.active { color: var(--accent); border-left-color: var(--accent); }
+  details.toc-inline { display: none; }
+}
+details.toc-inline { margin: 0 0 28px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); font-size: 14px; }
+details.toc-inline summary { cursor: pointer; color: #fff; font-weight: 500; }
+details.toc-inline ul { list-style: none; padding: 0; margin: 10px 0 0; }
+details.toc-inline li { margin: 0; }
+details.toc-inline li.sub { padding-left: 14px; font-size: 13.5px; }
+details.toc-inline a { display: block; padding: 3px 0; color: var(--muted); text-decoration: none; }
+details.toc-inline a:hover { color: var(--accent); }
+.part-list { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 14px; }
+.part-card { display: block; padding: 18px 20px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: inherit; text-decoration: none; transition: background 0.15s, border-color 0.15s; }
+.part-card:hover { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 232, 160, 0.45); }
+.part-card .part-num { font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--accent); margin-bottom: 4px; }
+.part-card h2 { font-size: 19px; margin: 0 0 6px; color: #fff; }
+.part-card p { margin: 0; font-size: 15px; line-height: 1.5; color: #ccc; }
+.part-card .topics { margin-top: 8px; font-size: 13px; color: var(--muted); }

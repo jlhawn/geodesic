@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How WebGCM works</title>
+  <meta name="description" content="An eight-part interactive guide to WebGCM: atmospheric thermodynamics, Coriolis rotation, geodesic grids, primitive equations, radiation, moisture, clouds, ocean circulation, and sea ice.">
+  <link rel="canonical" href="https://webgcm.app/explain/">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#151515">
+  <meta property="og:site_name" content="WebGCM">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="How WebGCM works">
+  <meta property="og:description" content="An eight-part interactive guide to WebGCM: atmospheric thermodynamics, Coriolis rotation, geodesic grids, primitive equations, radiation, moisture, clouds, ocean circulation, and sea ice.">
+  <meta property="og:url" content="https://webgcm.app/explain/">
+  <meta property="og:image" content="https://webgcm.app/screenshots/share.jpg">
+  <meta property="og:image:type" content="image/jpeg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="WebGCM's simulated Earth seen from space: Africa and Europe under the model's own clouds">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image:alt" content="WebGCM's simulated Earth seen from space: Africa and Europe under the model's own clouds">
+  <link rel="stylesheet" href="explain.css">
+</head>
+
+<body>
+  <article>
+    <h1>How WebGCM works</h1>
+    <p class="kicker">An eight-part guide to building a global climate model in your browser.</p>
+    <nav class="parts"><a href="../index.html">Home</a><span class="here">Overview</span><a href="air.html">1 · Air</a><a href="spin.html">2 · A spinning planet</a><a href="grid.html">3 · The grid</a><a href="primitive.html">4 · The primitive equations</a><a href="sphere.html">5 · A dry sphere</a><a href="radiation.html">6 · A sunlit planet</a><a href="water.html">7 · A wet planet</a><a href="ocean.html">8 · A moving sea</a></nav>
+
+    <p><a href="../climate.html">WebGCM</a> simulates Earth's atmosphere, ocean, sea ice, and land surface directly on your GPU using WebGPU. This guide walks through the physics and numerical methods behind the model from first principles, building up from a single parcel of air to a coupled global climate.</p>
+    <p>Every part includes interactive figures that run WebGCM's own physics and dynamical kernels live in your browser. Read the parts in order to build the full picture, or jump directly to any subsystem below.</p>
+
+    <ul class="part-list">
+      <li>
+        <a class="part-card" href="air.html">
+          <div class="part-num">Part 1</div>
+          <h2>Air</h2>
+          <p>Start with a single parcel of air and build up to a row of interacting atmospheric columns.</p>
+          <div class="topics">Ideal gas law · Adiabatic cooling · Potential temperature · Hydrostatic balance · Buoyancy · Pressure gradient force · Thermal cells</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="spin.html">
+          <div class="part-num">Part 2</div>
+          <h2>A spinning planet</h2>
+          <p>See how Earth's rotation deflects moving air and turns pressure gradients into swirling weather systems.</p>
+          <div class="topics">Coriolis force in 3D · Traditional approximation · Inertial circles · Beta drift · Geostrophic and gradient wind</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="grid.html">
+          <div class="part-num">Part 3</div>
+          <h2>The grid</h2>
+          <p>Learn how WebGCM tiles the sphere horizontally and slices the atmosphere vertically without polar singularities.</p>
+          <div class="topics">Geodesic icosahedral mesh · Lloyd relaxation · C-grid staggering · Gradient, divergence, and curl · TRiSK · Sigma layers</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="primitive.html">
+          <div class="part-num">Part 4</div>
+          <h2>The primitive equations</h2>
+          <p>Inspect the four equations that govern atmospheric motion, term by term, and see how WebGCM discretizes and steps them in time.</p>
+          <div class="topics">Continuity · Hydrostatic Exner balance · Momentum and vector-invariant advection · Thermodynamic equation · RK4 and CFL · Lorenz energy cycle</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="sphere.html">
+          <div class="part-num">Part 5</div>
+          <h2>A dry sphere</h2>
+          <p>Run the dynamical core live on a rotating globe, from single-layer shallow water to a turbulent dry climate.</p>
+          <div class="topics">Shallow-water geostrophic adjustment · Rossby waves · Barotropic and baroclinic instability · Held–Suarez dry climate</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="radiation.html">
+          <div class="part-num">Part 6</div>
+          <h2>A sunlit planet</h2>
+          <p>Replace idealized temperature nudging with solar geometry and correlated-k radiative transfer in dry air.</p>
+          <div class="topics">Solar zenith angle and seasons · Shortwave absorption and Rayleigh scattering · Correlated-k infrared · Radiative–convective equilibrium · Poleward heat transport</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="water.html">
+          <div class="part-num">Part 7</div>
+          <h2>A wet planet</h2>
+          <p>Add water vapor, ocean evaporation, cumulus convection, and clouds to see how water drives Earth's energy and rain cycles.</p>
+          <div class="topics">Moist adiabats · Water-vapor greenhouse and feedback · COARE evaporation · Convective plumes · Cloud radiative forcing · Latent heat transport</div>
+        </a>
+      </li>
+      <li>
+        <a class="part-card" href="ocean.html">
+          <div class="part-num">Part 8</div>
+          <h2>A moving sea</h2>
+          <p>Replace a stagnant slab ocean with WebGCM's 58-layer hybrid ocean and sea ice model.</p>
+          <div class="topics">Ocean heat storage and ePBL · Seawater density and hybrid layers · Ekman drift · Geostrophic currents and gyres · Sea ice and brine rejection · Ocean heat transport</div>
+        </a>
+      </li>
+    </ul>
+
+    <footer>Ready to explore the full model? Open <a href="../climate.html">WebGCM</a> to run the coupled atmosphere, ocean, sea ice, and land simulation live.</footer>
+  </article>
+</body>
+
+</html>

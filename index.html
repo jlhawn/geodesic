@@ -112,18 +112,18 @@
       </div>
       <div class="body">
         <h2>Climate model</h2>
-        <p>A global climate model running live: a 48-layer hydrostatic atmosphere on a geodesic C-grid with moist convection, clouds, and MACv2 aerosols; a 58-layer hybrid-coordinate ocean with moving sea ice; and real continents with terrain, snow, soil, lakes, and vegetation. Every kernel runs on your GPU through WebGPU. Desktops pick up from day 8395 (a 23-year spin-up at N = 128, ~164,000 cells 56 km across) and phones and tablets from day 1095 (a 3-year spin-up at N = 64, ~41,000 cells 112 km across); a quick startup benchmark chooses the best engine and resolution for your device. Inspect wind, temperature, pressure, rain, clouds, ice, or ocean currents, toggle isobars and particle trails, view the planet from space, and save snapshots.</p>
-        <p class="note">Best in a browser with WebGPU (Chrome, Edge, or Safari 26); falls back automatically to a slower CPU engine otherwise. The initial state is a 330 MiB download on desktop and 83 MiB on phones and tablets, cached in your browser after the first visit.</p>
+        <p>Run a global climate model directly on your GPU with WebGPU. WebGCM couples a 48-layer hydrostatic atmosphere on a geodesic C-grid (with moist convection, clouds, and MACv2 aerosols), a 58-layer hybrid-coordinate ocean with moving sea ice, and real continents with terrain, snow, soil, lakes, and vegetation. Desktop browsers start at day 8395 (a 23-year spin-up at N = 128, ~164,000 cells 56 km across) and phones and tablets start at day 1095 (a 3-year spin-up at N = 64, ~41,000 cells 112 km across) after a brief startup benchmark selects the best engine and resolution for your device. Inspect wind, temperature, pressure, rain, clouds, sea ice, or ocean currents, toggle isobars and particle trails, view Earth from space, and export snapshots.</p>
+        <p class="note">Works best in a browser with WebGPU (Chrome, Edge, or Safari 26) and falls back automatically to a slower CPU engine otherwise. The initial state downloads 330 MiB on desktop or 83 MiB on mobile and caches locally after your first visit.</p>
         <a class="go" href="climate.html?view=space&lat=15&lon=-95&zoom=230&graticule=off&sun=1&ambient=0.004">Open the climate model →</a>
       </div>
     </section>
 
-    <a class="card wide" href="explain/air.html">
+    <a class="card wide" href="explain/index.html">
       <img src="screenshots/explainer.jpg" width="960" height="600" alt="The model's state drawn in 3D: six layers of hexagonal cells, warmer in potential temperature higher up, with an arrow across every edge for the wind">
       <div class="body">
         <h2>How WebGCM works</h2>
-        <p>An eight-part interactive guide building the model from the ground up: starting from a single parcel of air, adding planetary rotation, tiling the sphere with a geodesic C-grid, unpacking the primitive equations term by term, running a dry atmosphere, adding solar and infrared radiation, introducing moisture, convection, and clouds, and coupling a 58-layer moving ocean and sea ice.</p>
-        <span class="go">Start with part 1 →</span>
+        <p>Read an eight-part interactive guide that builds the climate model from first principles: atmospheric thermodynamics, Coriolis rotation, the geodesic C-grid, the primitive equations, dry circulation, solar and infrared radiation, water and clouds, and the 58-layer moving ocean and sea ice.</p>
+        <span class="go">Browse the guide →</span>
       </div>
     </a>
 

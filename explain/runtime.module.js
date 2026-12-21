@@ -1,4 +1,5 @@
 import { R, CP, KAPPA, G, P0 } from './physics.module.js';
+import { mountToc } from './toc.module.js';
 export { R, CP, KAPPA, G, P0 };
 
 export const ACCENT = '#ffe8a0', INK = '#ddd', MUTED = '#8a8a8a', GRID = 'rgba(255,255,255,0.1)', LINE = 'rgba(255,255,255,0.35)';
@@ -233,6 +234,7 @@ export function paletteControl(parent) {
   if (!(saved in PALETTES)) saved = 'standard';
   if (saved !== 'standard') setPalette(saved);
   choice(parent, { label: 'Colors', options: [['standard', 'standard'], ['color-blind safe', 'safe']], value: saved, onChange: setPalette });
+  mountToc(document);
 }
 
 export function thermometer(ctx, x, top, height, value, { min, max, label, unit = '°C', color = ACCENT, width = 10 }) {
