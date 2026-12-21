@@ -1,6 +1,10 @@
 import { R, CP, KAPPA, G, P0 } from './physics.module.js';
 import { mountToc } from './toc.module.js';
 export { R, CP, KAPPA, G, P0 };
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => mountToc(document), { once: true });
+  else mountToc(document);
+}
 
 export const ACCENT = '#ffe8a0', INK = '#ddd', MUTED = '#8a8a8a', GRID = 'rgba(255,255,255,0.1)', LINE = 'rgba(255,255,255,0.35)';
 export const VAPOR = 'rgb(105, 155, 215)', CLOUD = '#e6ebf2';
