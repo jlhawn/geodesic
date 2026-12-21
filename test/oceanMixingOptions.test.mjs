@@ -194,7 +194,7 @@ test('across a front uniform with depth the donor-cell eddy fluxes carry heat fr
 
 test('under eddyTracers third and centered the eddy phase keeps water, heat and salt to rounding, the limited values every layer\'s temperature within its start\'s range and the centered ones within a kelvin of it, with the coefficient far too large', () => {
   for (const eddyTracers of ['third', 'centered']) {
-    const ocean = uniformFront({ eddyTracers, eddyDiffusivity: 1000, mixedLayerRestratification: { coefficient: 4000 } }), L = ocean.layers;
+    const ocean = uniformFront({ eddyTracers, eddyDiffusivity: 1000, mixedLayerRestratification: eddyTracers === 'centered' ? { coefficient: 4000, residual: 'column' } : { coefficient: 4000 } }), L = ocean.layers;
     const sums = () => { let v = 0, q = 0, w = 0; for (let n = 0; n < L * C; n++) { const a = areaCell[n % C]; v += a * ocean.h[n]; q += a * ocean.Q[n]; w += a * ocean.W[n]; } return { v, q, w }; };
     const before = sums();
     let low = Infinity, high = -Infinity;

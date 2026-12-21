@@ -80,7 +80,7 @@ test('the timescale is a sixteenth of an inertial period over 2π without wind a
   const exact = 0.0625 * (f + 2 * mixing) / (f * f + mixing * mixing);
   assert.ok(Math.abs(restratificationTimescale(f, 0.01, 100) / exact - 1) < 1e-8);
   assert.ok(restratificationTimescale(f, 0.01, 100) > quiet && Number.isFinite(restratificationTimescale(0, 0.01, 100)));
-  assert.deepEqual(restratificationOptions(true), { coefficient: 1, frontLength: 500, decayDays: 30 });
+  assert.deepEqual(restratificationOptions(true), { coefficient: 1, frontLength: 500, decayDays: 30, residual: 'mixed' });
   assert.equal(restratificationOptions(false), null);
   assert.throws(() => restratificationOptions({ frontLength: 0 }), /frontLength/);
 });

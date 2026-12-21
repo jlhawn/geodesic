@@ -363,7 +363,7 @@ export function backgroundDiffusivities(mesh, shape, kappa, equatorial) {
  * instead of holding at Lf. MOM6's OM4 form has no taper: its τ tends to
  * H/(2κπ²u*) as f → 0.
  */
-export const RESTRATIFICATION = { coefficient: 1, frontLength: 500, decayDays: 30 };
+export const RESTRATIFICATION = { coefficient: 1, frontLength: 500, decayDays: 30, residual: 'mixed' };
 export const RESTRATIFICATION_VON_KARMAN = 0.41, RESTRATIFICATION_PI_SQUARED = 9.8696, RESTRATIFICATION_USTAR_MIN = 1e-6, RESTRATIFICATION_NEGLECT = 1e-9;
 export function restratificationOptions(option) {
   if (!option) return null;
@@ -770,7 +770,7 @@ export function createOcean(mesh, {
   const isoScratch = isoneutral ? { kappa: [0, 1, 2].map(() => new Float64Array(E)), depth: new Float64Array(2 * C), triad: new Float64Array(16), top: new Float64Array(2 * C), bottom: new Float64Array(2 * C), k33: new Float64Array(C) } : null;
   const mleDepths = restrat ? shared('mleDepths', C) : null, mleThickness = restrat ? shared('mleThickness', C) : null, mleBuoyancy = restrat ? shared('mleBuoyancy', C) : null, mleUstar = restrat ? shared('mleUstar', C) : null;
   const edgeAbove = shared('edgeAbove', L * E), eddyFlux = shared('eddyFlux', L * E), eddyVolume = shared('eddyVolume', L * C), eddyHeat = shared('eddyHeat', L * C), eddySalt = shared('eddySalt', L * C);
-  const pvFloor = Float64Array.from(table.minimum, (m) => Math.min(PV_FLOOR, m)), tokenEdge = Float64Array.from(table.minimum, (m) => 2 * Math.min(m, table.spacing ?? m)), pinned = new Uint8Array(E);
+  const pvFloor = Float64Array.from(table.minimum, (m) => Math.min(PV_FLOOR, m)), thinEdge = 2 * minimumLayer, tokenEdge = Float64Array.from(table.minimum, (m) => 2 * Math.min(m, table.spacing ?? m)), pinned = new Uint8Array(E);
   const boundaries = labelBoundaries(rho), cs = columnScratch(L);
   const cols = Object.fromEntries(['h', 'T', 'S', 'rho', 'shear', 'kappa', 'nu', 'hNew', 'amount', 'hOld', 'hEdgeNew', 'uCol', 'nuEdge'].map((name) => [name, new Float64Array(L)]));
   cols.z = new Float64Array(L + 1); cols.w = new Float64Array(L + 1); cols.vector = new Float64Array(3 * L);
@@ -856,11 +856,18 @@ export function createOcean(mesh, {
   function prepareEdges(from, to, input) {
     const [hIn] = input;
     for (let e = from; e < to; e++) {
-      gradEta[e] = (eta[cellsOnEdge[2 * e + 1]] - eta[cellsOnEdge[2 * e]]) / dcEdge[e];
+      const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1];
+      gradEta[e] = (eta[b] - eta[a]) / dcEdge[e];
       edgeColumn(hIn, e, hEdge, e, E);
-      let sum = 0;
-      for (let k = 0; k < L; k++) { edgeAbove[ae(k, e)] = sum; sum += hEdge[ae(k, e)]; }
-      edgeBottom[e] = sum;
+      let sum = 0, floor = 0;
+      for (let k = 0; k < L; k++) {
+        const he = hEdge[ae(k, e)], na = at(k, a), nb = at(k, b);
+        edgeAbove[ae(k, e)] = sum;
+        sum += he;
+        const ra = columnAbove[na] - draft[a], rb = columnAbove[nb] - draft[b];
+        if (k === 0 || !(he <= thinEdge || (he <= tokenEdge[k] && !(Math.min(ra + hIn[na], rb + hIn[nb]) > Math.max(ra, rb))))) floor = sum;
+      }
+      edgeBottom[e] = floor;
     }
   }
   function prepare(input) {
@@ -1006,7 +1013,7 @@ export function createOcean(mesh, {
   function tendencyLayers(input, out, kFrom, kTo, part = 'all') {
     const [hIn, uIn, QIn, WIn] = input;
     const [dh, du, dQ, dW] = out;
-    const relax = relaxRate(), tracers = part !== 'momentum', momentum = part !== 'tracers', thinEdge = 2 * minimumLayer;
+    const relax = relaxRate(), tracers = part !== 'momentum', momentum = part !== 'tracers';
     for (let k = kFrom; k < kTo; k++) {
       const oc = k * C, oe = k * E;
       for (let e = 0; e < E; e++) {
@@ -1089,9 +1096,9 @@ export function createOcean(mesh, {
         const ra = Ha - draft[a], rb = Hb - draft[b];
         pinned[e] = he <= thinEdge || (he <= tokenEdge[k] && !(Math.min(ra + hIn[na], rb + hIn[nb]) > Math.max(ra, rb))) ? 1 : 0;
         if (k === 0) du[e] += stress[e] / rho0 / Math.max(he, minimumLayer) - topDrag * shelfEdge[e] * Math.abs(uIn[e]) * uIn[e] / Math.max(he, minimumLayer);
-        const layerTop = edgeAbove[oe + e], floor = edgeBottom[e];
-        const overlap = Math.min(layerTop + he, floor) - Math.max(layerTop, floor - momentumDepth);
-        if (overlap > 0) du[oe + e] -= bottomDrag * Math.abs(uIn[oe + e]) * uIn[oe + e] * (overlap / momentumDepth) / Math.max(he, minimumLayer);
+        const layerTop = edgeAbove[oe + e], floor = edgeBottom[e], dragDepth = Math.min(floor, momentumDepth);
+        const overlap = Math.min(layerTop + he, floor) - Math.max(layerTop, floor - dragDepth);
+        if (overlap > 0 && dragDepth > 0) du[oe + e] -= bottomDrag * Math.abs(uIn[oe + e]) * uIn[oe + e] * (overlap / dragDepth) / Math.max(he, minimumLayer);
       }
       if (nu4 > 0) {
         laplacianVelocity(mesh, uIn.subarray(oe, oe + E), lap, divScratch, curlScratch);
@@ -1111,11 +1118,20 @@ export function createOcean(mesh, {
   }
 
   function baroPrep(from, to) {
-    const [, du] = stages[0];
+    const [, du] = stages[0], activeU = bTrial[1];
     for (let e = from; e < to; e++) {
-      let sumH = 0, transport = 0, forcing = 0;
-      for (let k = 0; k < L; k++) { const he = hEdge[ae(k, e)]; sumH += he; transport += he * u[ae(k, e)]; forcing += he * (du[ae(k, e)] + g * gradEta[e]); }
+      const a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1];
+      let sumH = 0, transport = 0, active = 0, forcing = 0;
+      for (let k = 0; k < L; k++) {
+        const he = hEdge[ae(k, e)], uk = u[ae(k, e)], na = at(k, a), nb = at(k, b);
+        const ra = columnAbove[na] - draft[a], rb = columnAbove[nb] - draft[b];
+        const isPinned = k > 0 && (he <= thinEdge || (he <= tokenEdge[k] && !(Math.min(ra + h[na], rb + h[nb]) > Math.max(ra, rb))));
+        sumH += he; transport += he * uk;
+        if (isPinned) forcing += he * du[ae(k, e)];
+        else { active += he * uk; forcing += he * (du[ae(k, e)] + g * gradEta[e]); }
+      }
       U[e] = edgeOcean[e] ? transport : 0;
+      activeU[e] = edgeOcean[e] ? active : 0;
       slow[e] = edgeOcean[e] ? forcing : 0;
       depthEdge[e] = sumH;
     }
@@ -1129,7 +1145,7 @@ export function createOcean(mesh, {
     return sum / dcEdge[e];
   }
   function baroCoriolis(from, to) {
-    for (let e = from; e < to; e++) slow[e] -= edgeCoriolis(U, e);
+    for (let e = from; e < to; e++) slow[e] -= edgeCoriolis(bTrial[1], e);
   }
   const STAGE_FACTOR = [0.5, 0.5, 1, 0];
   const baroInput = (s) => (s === 0 ? [etaB, U] : s === 2 ? bTrialB : bTrial);
@@ -1641,10 +1657,9 @@ export function createOcean(mesh, {
   function surfaceSalt() {
     for (let i = 0; i < C; i++) {
       if (!cellOpen[i]) continue;
-      const s = W[i] / h[i];
-      W[i] += s * fresh[i] / 1000;
+      W[i] += SALT_REFERENCE * fresh[i] / 1000;
       const grown = (iceVolume[i] - previousVolume[i]) * iceDensity / 1000;
-      W[i] += (s - iceSalinity) * grown;
+      W[i] += (SALT_REFERENCE - iceSalinity) * grown;
       W[i] = Math.max(0, W[i]);
       fresh[i] = 0;
       previousVolume[i] = iceVolume[i];
@@ -1654,7 +1669,7 @@ export function createOcean(mesh, {
     if (meltOn) budgetShelves();
     for (let i = 0; i < C; i++) {
       if (!cellOpen[i] || fresh[i] === 0) continue;
-      W[i] = Math.max(0, W[i] + (W[i] / h[i]) * fresh[i] / 1000);
+      W[i] = Math.max(0, W[i] + SALT_REFERENCE * fresh[i] / 1000);
       fresh[i] = 0;
     }
     meltCalved();
@@ -1667,9 +1682,9 @@ export function createOcean(mesh, {
     if (mstarScheme !== 'rh18') return;
     for (let i = 0; i < C; i++) {
       if (!cellOpen[i]) { heatIn[i] = 0; saltIn[i] = 0; continue; }
-      const s = W[i] / h[i], grown = (iceVolume[i] - previousVolume[i]) * iceDensity / 1000;
+      const grown = (iceVolume[i] - previousVolume[i]) * iceDensity / 1000;
       heatIn[i] = h[i] * (surfaceIn[i] - previousT0[i]) + lightIn[i] / rhoCp;
-      saltIn[i] = s * fresh[i] / 1000 + (s - iceSalinity) * grown;
+      saltIn[i] = SALT_REFERENCE * fresh[i] / 1000 + (SALT_REFERENCE - iceSalinity) * grown;
     }
   }
   function iceConductance() {

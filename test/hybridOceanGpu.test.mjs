@@ -292,12 +292,12 @@ test(`${OPTION_CHANGE}: interiorShear lmd94 with no shear term, whose change is 
   assertTracks(change, { T: [2e-4, 0.02], S: [1.5e-5, 0.02] });
 });
 for (const eddyTracers of ['third', 'centered']) test(`${OPTION_CHANGE}: eddyTracers ${eddyTracers}, under a strengthened restratification, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, mixedLayerRestratification: { coefficient: 1000 } }, { eddyTracers }, { still: true });
-  assertTracks(change, { T: [1e-3, 0.02], S: [4e-4, 0.02] });
+  const change = await optionChange({ ...FIXED_ENERGY, mixedLayerRestratification: { coefficient: 1000 } }, { eddyTracers }, { still: true });
+  assertTracks(change, { T: [4e-4, 0.02], S: [5e-5, 0.02] });
 });
 test(`${OPTION_CHANGE}: mixedLayerRestratification taperLatitude, under a strengthened restratification, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, mixedLayerRestratification: { coefficient: 1000 } }, { mixedLayerRestratification: { coefficient: 1000, taperLatitude: 15 } }, { still: true });
-  assertTracks(change, { T: [2e-3, 0.02], S: [5e-4, 0.02] });
+  const change = await optionChange({ ...FIXED_ENERGY, mixedLayerRestratification: { coefficient: 1000 } }, { mixedLayerRestratification: { coefficient: 1000, taperLatitude: 15 } }, { still: true });
+  assertTracks(change, { T: [2e-4, 0.02], S: [5e-5, 0.02] });
 });
 
 test('the GPU hybrid ocean uploads a state that carries the restart arrays with the current the CPU\'s load keeps, none on a coastal edge in any layer', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
@@ -464,7 +464,7 @@ function edgeTransports(fields, ocean, mesh) {
     const a = mesh.cellsOnEdge[2 * e], b = mesh.cellsOnEdge[2 * e + 1], sill = Math.max(1e-9, ocean.sillEdge[e] + 0.5 * (fields.eta[a] + fields.eta[b]));
     let above = 0;
     for (let k = 0; k < L; k++) {
-      const hk = k === 0 ? 0.5 * (fields.h[a] + fields.h[b]) : Math.min(fields.h[k * C + a], fields.h[k * C + b]);
+      const hk = 0.5 * (fields.h[k * C + a] + fields.h[k * C + b]);
       out[e] += Math.min(hk, Math.max(0, sill - above)) * fields.u[k * E + e]; above += hk;
     }
   }
