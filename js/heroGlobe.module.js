@@ -1,6 +1,7 @@
 import { Grid } from './grid.module.js';
 import { initUnifiedViewer } from './unifiedViewer.module.js';
 import { createWindParticles } from './windParticles.module.js';
+import { isMobileBrowser } from './deviceChoice.module.js';
 
 const DEG = Math.PI / 180;
 const EARTH_RADIUS = 6.371e6, SLOPE_EXAGGERATION = 20;
@@ -12,7 +13,7 @@ const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.
 const MODES = {
   space: {
     label: 'Satellite',
-    caption: 'Real N = 64 clouds, cloud shadows, terrain relief, and sea ice from day 1095',
+    caption: 'Real N = 128 clouds, cloud shadows, terrain relief, and sea ice from day 8395',
     climate: (lat, lon) => `climate.html?view=space&projection=sphere&lat=${lat}&lon=${lon}&zoom=250&graticule=off&sun=1&ambient=0.004`,
   },
   wind: {
@@ -162,7 +163,9 @@ export function mountHeroGlobe(container, { onModeChange } = {}) {
     }
   }
 
-  fetchSnapshot('screenshots/hero/snapshot64.bin.gz').then((snap) => {
+  const snapUrl = isMobileBrowser(navigator) ? 'screenshots/hero/snapshot64.bin.gz' : 'screenshots/hero/snapshot128.bin.gz';
+  fetchSnapshot(snapUrl).then((snap) => {
+    MODES.space.caption = `Real N = ${snap.N} clouds, cloud shadows, terrain relief, and sea ice from day ${snap.day}`;
     const grid = new Grid(snap.N, { relax: snap.relax });
     const C = grid.size;
     if (C !== snap.C) throw new Error(`Grid size mismatch ${C} != ${snap.C}`);
