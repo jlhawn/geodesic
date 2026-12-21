@@ -24,209 +24,295 @@
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:image:alt" content="WebGCM's simulated Earth seen from space: Africa and Europe under the model's own clouds">
   <style>
-    :root { color-scheme: dark; }
-    body { margin: 0; background: #151515; color: #ddd; font: 16px/1.5 system-ui, sans-serif; }
-    main { max-width: 960px; margin: 0 auto; padding: 48px 24px 64px; }
-    h1 { font-size: 30px; font-weight: 600; margin: 0 0 4px; color: #fff; }
-    .tagline { color: #999; margin: 0 0 32px; }
-    a { color: #ffe8a0; }
-    .card { display: block; overflow: hidden; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 12px; color: inherit; text-decoration: none; transition: background 0.15s, border-color 0.15s; }
-    a.card:hover { background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 232, 160, 0.5); }
-    .card img { display: block; width: 100%; height: auto; }
-    .card .body { padding: 22px 26px 24px; }
-    .card h2 { margin: 0 0 8px; font-size: 20px; font-weight: 600; color: #fff; }
-    .card p { margin: 0; color: #ccc; }
-    .card .go { display: inline-block; margin-top: 14px; color: #ffe8a0; font-weight: 500; }
-    .hero { margin-bottom: 36px; }
-    .hero .body { padding: 28px 36px 32px; }
-    .hero h2 { font-size: 28px; }
-    .hero p { font-size: 17px; color: #ddd; }
-    .hero .note { margin-top: 12px; font-size: 14px; color: #999; }
-    .hero .go { font-size: 18px; margin-top: 18px; }
-    .frame { position: relative; aspect-ratio: 1920 / 1110; background: #000; overflow: hidden; touch-action: pan-y; }
-    .slide { position: absolute; inset: 0; opacity: 0; transition: opacity 0.7s ease; }
-    .slide.current { opacity: 1; z-index: 1; }
-    .frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
-    .controls { display: flex; align-items: center; gap: 8px; padding: 14px 36px 0; }
-    .carousel:not(.ready) .controls { visibility: hidden; }
-    .controls button { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 50%; background: rgba(255, 255, 255, 0.06); color: #ddd; cursor: pointer; }
-    .controls button:hover { border-color: rgba(255, 232, 160, 0.5); color: #fff; }
-    .controls button:focus-visible, .caption:focus-visible { outline: 2px solid #ffe8a0; outline-offset: 2px; }
-    .slide:focus-visible { outline: 2px solid #ffe8a0; outline-offset: -4px; }
-    .controls svg { width: 16px; height: 16px; fill: currentColor; }
+    :root { color-scheme: dark; --bg: #121316; --surface: rgba(255, 255, 255, 0.045); --border: rgba(255, 255, 255, 0.09); --accent: #ffe8a0; --muted: #9aa0a8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: #ddd; font: 16px/1.55 system-ui, -apple-system, sans-serif; }
+    main { max-width: 1020px; margin: 0 auto; padding: 40px 24px 72px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 0 0 24px; }
+    h1 { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 0; color: #fff; }
+    .tagline { color: var(--muted); margin: 4px 0 0; font-size: 16px; }
+    a { color: var(--accent); }
+    .card { overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+
+    .hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr); margin-bottom: 24px; background: radial-gradient(circle at 28% 50%, rgba(44, 86, 152, 0.22), transparent 62%), var(--surface); }
+    .globe-stage { position: relative; min-height: 440px; background: radial-gradient(circle at 50% 50%, #0d1424 0%, #06080d 78%); touch-action: none; }
+    .globe-stage img.fallback { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .globe-modes { position: absolute; left: 16px; right: 16px; bottom: 16px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 2; }
+    .globe-modes button { padding: 5px 12px; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 999px; background: rgba(12, 14, 18, 0.72); backdrop-filter: blur(8px); color: #ccc; font: inherit; font-size: 13px; cursor: pointer; transition: border-color 0.15s, color 0.15s, background 0.15s; }
+    .globe-modes button:hover { border-color: rgba(255, 232, 160, 0.5); color: #fff; }
+    .globe-modes button[aria-pressed="true"] { background: rgba(255, 232, 160, 0.16); border-color: rgba(255, 232, 160, 0.7); color: #fff; }
+    .drag-hint { position: absolute; top: 14px; left: 16px; padding: 3px 10px; border-radius: 999px; background: rgba(12, 14, 18, 0.65); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--muted); font-size: 12px; pointer-events: none; transition: opacity 0.4s; z-index: 2; }
+    .drag-hint.hidden { opacity: 0; }
+    .hero-body { padding: 34px 34px 30px; display: flex; flex-direction: column; justify-content: center; }
+    .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); margin: 0 0 8px; }
+    .hero-body h2 { margin: 0 0 12px; font-size: 27px; line-height: 1.2; font-weight: 650; color: #fff; }
+    .hero-body p { margin: 0 0 14px; font-size: 15.5px; color: #d0d4dc; }
+    .hero-caption { font-size: 13.5px !important; color: var(--muted) !important; min-height: 2.8em; }
+    .specs { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 22px; padding: 0; list-style: none; }
+    .specs li { padding: 4px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.07); font-size: 12.5px; color: #c8cdd6; }
+    .cta-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+    .cta { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 10px; background: var(--accent); color: #141414; font-weight: 600; font-size: 15.5px; text-decoration: none; transition: transform 0.12s, background 0.15s; }
+    .cta:hover { background: #fff0bd; transform: translateY(-1px); }
+    .note { margin: 14px 0 0 !important; font-size: 13px !important; color: var(--muted) !important; }
+
+    .clips-section { margin-bottom: 24px; padding: 20px 24px 22px; }
+    .clips-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+    .clips-head h2 { margin: 0; font-size: 18px; font-weight: 600; color: #fff; }
+    .clip-controls { display: flex; align-items: center; gap: 8px; }
+    .clip-controls button { flex: none; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 50%; background: rgba(255, 255, 255, 0.05); color: #ddd; cursor: pointer; }
+    .clip-controls button:hover { border-color: rgba(255, 232, 160, 0.55); color: #fff; }
+    .clip-controls svg { width: 14px; height: 14px; fill: currentColor; }
     .play .resume, .play.paused .pause { display: none; }
     .play.paused .resume { display: block; }
-    .caption { flex: 1; min-width: 0; margin-left: 6px; color: #ccc; text-decoration: none; font-size: 15px; line-height: 1.35; }
-    .caption:hover { color: #ffe8a0; }
-    .count { flex: none; color: #888; font-size: 13px; font-variant-numeric: tabular-nums; }
-    @media (prefers-reduced-motion: reduce) { .slide { transition: none; } }
-    .wide { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); margin-bottom: 20px; }
-    .wide img { height: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
-    .wide .body { align-self: center; }
-    .row { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
-    .row img { aspect-ratio: 16 / 10; object-fit: cover; }
-    .row img.chart { object-fit: contain; background: #fff; }
-    footer { margin-top: 40px; color: #888; font-size: 14px; }
-    @media (max-width: 700px) { .wide { grid-template-columns: 1fr; } }
-    @media (max-width: 600px) { main { padding: 32px 16px 48px; } .hero .body, .card .body { padding: 20px; } .controls { flex-wrap: wrap; padding: 12px 20px 0; } .caption { order: 1; flex-basis: 100%; margin: 4px 0 0; } .count { margin-left: auto; } }
+    .clip-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr); gap: 18px; align-items: center; }
+    .clip-frame { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000; border: 1px solid rgba(255, 255, 255, 0.08); }
+    .clip-slide { position: absolute; inset: 0; opacity: 0; pointer-events: none; transition: opacity 0.45s ease; }
+    .clip-slide.current { opacity: 1; pointer-events: auto; z-index: 1; }
+    .clip-slide video { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .clip-slide .clip-open { position: absolute; right: 12px; bottom: 12px; padding: 5px 11px; border-radius: 999px; background: rgba(12, 14, 18, 0.78); border: 1px solid rgba(255, 255, 255, 0.18); color: var(--accent); font-size: 12.5px; font-weight: 500; text-decoration: none; backdrop-filter: blur(6px); }
+    .clip-slide .clip-open:hover { border-color: rgba(255, 232, 160, 0.65); color: #fff; }
+    .clip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+    .clip-list button { width: 100%; text-align: left; padding: 9px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #b8bec8; font: inherit; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+    .clip-list button:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
+    .clip-list button[aria-current="true"] { background: rgba(255, 232, 160, 0.1); border-color: rgba(255, 232, 160, 0.35); color: #fff; }
+    .clip-list .clip-title { display: block; font-size: 14px; font-weight: 550; }
+    .clip-list .clip-sub { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+    .explainer-card { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); }
+    .stack-stage { position: relative; min-height: 310px; background: radial-gradient(circle at 50% 52%, #1d2026 0%, #111215 80%); touch-action: none; }
+    .stack-stage img.fallback { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .explainer-body { padding: 30px 34px; display: flex; flex-direction: column; justify-content: center; }
+    .explainer-body h2 { margin: 0 0 10px; font-size: 23px; font-weight: 600; color: #fff; }
+    .explainer-body h2 a { color: inherit; text-decoration: none; }
+    .explainer-body h2 a:hover { color: var(--accent); }
+    .explainer-body p { margin: 0 0 16px; color: #ccc; font-size: 15.5px; }
+    .go { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 550; text-decoration: none; }
+    .go:hover { color: #fff0bd; text-decoration: underline; text-underline-offset: 4px; }
+
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    footer { margin-top: 36px; color: #888; font-size: 14px; }
+
+    @media (prefers-reduced-motion: reduce) { .clip-slide { transition: none; } }
+    @media (max-width: 860px) {
+      .hero, .clip-grid, .explainer-card { grid-template-columns: 1fr; }
+      .globe-stage { min-height: 360px; }
+      .stack-stage { min-height: 270px; }
+      .clip-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 560px) {
+      main { padding: 26px 14px 48px; }
+      .hero-body, .explainer-body { padding: 22px 20px; }
+      .clips-section { padding: 16px; }
+      .clip-list { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 
 <body>
   <main>
-    <h1>WebGCM</h1>
-    <p class="tagline">A global climate model that runs in your browser.</p>
+    <header>
+      <div>
+        <h1>WebGCM</h1>
+        <p class="tagline">A global climate model that runs live in your browser.</p>
+      </div>
+    </header>
 
-    <section class="card hero">
-      <div class="carousel" role="region" aria-roledescription="carousel" aria-label="Views of the model">
-        <div class="frame">
-          <a class="slide" href="climate.html?view=space&projection=sphere&lat=8&lon=-91&zoom=307&panel=closed&stats=off&graticule=off" data-caption="Satellite view of the Americas"><img data-src="screenshots/carousel_1.png" width="1920" height="1131" alt="The Americas seen from space, with cloud over the Caribbean and the Amazon and the sunglint in the eastern Pacific"></a>
-          <a class="slide" href="climate.html?view=space&projection=sphere&lat=8&lon=11&zoom=307&panel=closed&stats=off&graticule=off" data-caption="Satellite view of Europe and Africa"><img data-src="screenshots/carousel_2.png" width="1920" height="1131" alt="Europe and Africa seen from space, with the Sahara, the Mediterranean and the rain clouds of the Congo basin"></a>
-          <a class="slide" href="climate.html?view=space&projection=sphere&lat=16&lon=103&zoom=336&panel=closed&stats=off&graticule=off" data-caption="Satellite view of Asia and Australia"><img data-src="screenshots/carousel_3.png" width="1920" height="1131" alt="Asia seen from space, from Siberia to the cloud over the Maritime Continent and northern Australia"></a>
-          <a class="slide" href="climate.html?view=space&projection=sphere&lat=12&lon=170&zoom=520&panel=closed&stats=off&graticule=off" data-caption="Sunset over the Pacific: the terminator and the twilight at the limb"><img data-src="screenshots/carousel_4.png" width="1920" height="1131" alt="A close view of the day–night terminator crossing the Pacific, the sunlit clouds reddening toward the night side and the blue twilight along the limb"></a>
-          <a class="slide" href="climate.html?view=space&projection=sphere&lat=-72&lon=0&zoom=340&panel=closed&stats=off&graticule=off" data-caption="Antarctica at the March equinox, with the sun on the horizon"><img data-src="screenshots/carousel_5.png" width="1920" height="1131" alt="Antarctica and the Southern Ocean seen from above the pole, half lit by a sun on the horizon, with the sea ice and the storms around the continent"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&isobars=off&projection=map&lat=0.9&lon=4.6&zoom=136&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="Surface wind speed on the Equal Earth projection, with wind particles"><img data-src="screenshots/carousel_6.png" width="1920" height="1131" alt="A world map of surface wind speed, with the storm tracks of both hemispheres in green and red and the trade winds in blue"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=wind&level=250&isobars=on&heightStep=30&animate=none&projection=sphere&lat=50&lon=-15&zoom=560&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="The jet stream at 250 hPa over the North Atlantic and Europe, with height contours"><img data-src="screenshots/carousel_7.png" width="1920" height="1131" alt="Wind speed at 250 hPa with height contours, the polar jet crossing the Atlantic into Europe"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=wind&level=surface&isobars=on&isobarStep=5&animate=arrows&projection=sphere&lat=54&lon=-155&zoom=1000&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="A storm in the Gulf of Alaska: surface wind, isobars and wind vectors"><img data-src="screenshots/carousel_8.png" width="1920" height="1131" alt="A close view of surface wind speed, isobars and wind arrows circling a storm in the Gulf of Alaska"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=temp&level=surface&isobars=on&isobarStep=10&animate=particles&projection=map&lat=0.1&lon=150.4&zoom=140&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="Global surface temperature with sea-level pressure isobars and wind particles"><img data-src="screenshots/carousel_9.png" width="1920" height="1131" alt="A world map of surface temperature centered on the Pacific, with isobars and wind particles"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=tpw&animate=particles&isobars=off&projection=map&lat=1.8&lon=-0.2&zoom=140&palette=viridis&panel=closed&stats=off&graticule=off" data-caption="Total precipitable water, with surface wind particles"><img data-src="screenshots/carousel_10.png" width="1920" height="1131" alt="A world map of total precipitable water, with the moist tropics in yellow and plumes of moisture reaching into the midlatitudes"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=vertical&level=500&animate=none&isobars=off&projection=sphere&lat=50&lon=-35&zoom=560&palette=blue-gray-red&panel=closed&stats=off&graticule=off" data-caption="Vertical motion at 500 hPa through a North Atlantic storm"><img data-src="screenshots/carousel_11.png" width="1920" height="1131" alt="Rising and sinking air at 500 hPa over the North Atlantic, red where the fronts of a storm south of Greenland lift the air and blue where it sinks behind them"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=olr&animate=none&isobars=off&projection=map&lat=0&lon=140&zoom=140&palette=magma&panel=closed&stats=off&graticule=off" data-caption="Outgoing longwave radiation: cold cloud tops dark, warm deserts bright"><img data-src="screenshots/carousel_12.png" width="1920" height="1131" alt="A world map of outgoing longwave radiation, dark where tall cloud reaches the cold upper troposphere and bright over the deserts"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=snow&animate=none&isobars=off&projection=sphere&lat=62&lon=-50&zoom=360&palette=cividis&panel=closed&stats=off&graticule=off" data-caption="Snow cover across the Northern Hemisphere in March"><img data-src="screenshots/carousel_13.png" width="1920" height="1131" alt="Snow on land across Canada, Greenland and Siberia at the end of winter, seen from above the North Atlantic"></a>
-          <a class="slide" href="climate.html?view=atmosphere&overlay=veg&animate=none&isobars=off&projection=map&lat=10&lon=10&zoom=140&palette=viridis&panel=closed&stats=off&graticule=off" data-caption="Vegetation cover, grown by the land model"><img data-src="screenshots/carousel_14.png" width="1920" height="1131" alt="A world map of vegetation cover, dense in the rainforests and the temperate forests and bare in the deserts"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=32&lon=-71&zoom=950&roll=-2.3&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="The Gulf Stream: current speed with particles"><img data-src="screenshots/carousel_15.png" width="1920" height="1131" alt="Ocean current speed off North America, with the Gulf Stream leaving the Gulf of Mexico and meandering out into the Atlantic"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=31&lon=137&zoom=1250&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="The Kuroshio Current"><img data-src="screenshots/carousel_16.png" width="1920" height="1131" alt="Ocean current speed south of Japan, with the Kuroshio running from Taiwan along the Japanese coast and out into the Pacific"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=seatemp&depth=surface&animate=particles&projection=map&lat=0&lon=150&zoom=140&palette=inferno&panel=closed&stats=off&graticule=off" data-caption="Sea surface temperature, with current particles"><img data-src="screenshots/carousel_17.png" width="1920" height="1131" alt="A world map of sea surface temperature, warm across the tropics and cold around the poles, with particles tracing the surface currents"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=current&depth=150&animate=particles&projection=sphere&lat=0&lon=-160&zoom=420&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="The Equatorial Undercurrent at 150 m depth"><img data-src="screenshots/carousel_18.png" width="1920" height="1131" alt="Current speed at 150 m depth along the equatorial Pacific, with the undercurrent flowing east beneath the trade winds"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=layer&depth=surface&animate=none&projection=sphere&lat=58&lon=-40&zoom=520&palette=cividis&panel=closed&stats=off&graticule=off" data-caption="Winter deep mixing in the Labrador and Irminger Seas: mixed layer depth"><img data-src="screenshots/carousel_19.png" width="1920" height="1131" alt="Mixed layer depth over the North Atlantic in March, with the deep mixing of the Labrador and Irminger Seas"></a>
-          <a class="slide" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=8&lon=-52&zoom=650&palette=dusk&panel=closed&stats=off&graticule=off" data-caption="The North Brazil Current and the equatorial Atlantic"><img data-src="screenshots/carousel_20.png" width="1920" height="1131" alt="Ocean current speed off the coast of Brazil and the Guianas, with the North Brazil Current running northwest along the coast toward the Caribbean"></a>
-          <noscript><img src="screenshots/carousel_1.png" width="1920" height="1131" alt="Satellite view of the Americas"></noscript>
+    <section class="card hero" aria-label="Interactive 3D climate globe">
+      <div class="globe-stage">
+        <div id="heroGlobe" style="position:absolute;inset:0;">
+          <img class="fallback" src="screenshots/clips/space_globe.jpg" alt="WebGCM simulated Earth from space">
         </div>
-        <div class="controls">
-          <button type="button" class="prev" aria-label="Previous view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5 5 8l5.5 5.5 1.1-1.1L7.2 8l4.4-4.4z"/></svg></button>
-          <button type="button" class="play" aria-label="Pause the slideshow"><svg class="pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z"/></svg><svg class="resume" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5v11l9-5.5z"/></svg></button>
-          <button type="button" class="next" aria-label="Next view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5 11 8l-5.5 5.5-1.1-1.1L8.8 8 4.4 3.6z"/></svg></button>
-          <a class="caption" href="climate.html" aria-live="off"></a>
-          <span class="count"></span>
+        <span class="drag-hint" id="globeHint">Drag to spin</span>
+        <div class="globe-modes" role="group" aria-label="Globe overlay">
+          <button type="button" data-mode="space" aria-pressed="true">Satellite</button>
+          <button type="button" data-mode="wind" aria-pressed="false">Surface winds</button>
+          <button type="button" data-mode="current" aria-pressed="false">Ocean currents</button>
+          <button type="button" data-mode="temp" aria-pressed="false">Temperature</button>
         </div>
       </div>
-      <div class="body">
-        <h2>Climate model</h2>
-        <p>Run a global climate model directly on your GPU with WebGPU. WebGCM couples a 48-layer hydrostatic atmosphere on a geodesic C-grid (with moist convection, clouds, and MACv2 aerosols), a 58-layer hybrid-coordinate ocean with moving sea ice, and real continents with terrain, snow, soil, lakes, and vegetation. Desktop browsers start at day 8395 (a 23-year spin-up at N = 128, ~164,000 cells 56 km across) and phones and tablets start at day 1095 (a 3-year spin-up at N = 64, ~41,000 cells 112 km across) after a brief startup benchmark selects the best engine and resolution for your device. Inspect wind, temperature, pressure, rain, clouds, sea ice, or ocean currents, toggle isobars and particle trails, view Earth from space, and export snapshots.</p>
-        <p class="note">Works best in a browser with WebGPU (Chrome, Edge, or Safari 26) and falls back automatically to a slower CPU engine otherwise. The initial state downloads 330 MiB on desktop or 83 MiB on mobile and caches locally after your first visit.</p>
-        <a class="go" href="climate.html?view=space&lat=15&lon=-95&zoom=230&graticule=off&sun=1&ambient=0.004">Open the climate model →</a>
+      <div class="hero-body">
+        <p class="eyebrow">Live WebGPU simulation</p>
+        <h2>Atmosphere, ocean, sea ice, and land, computed on your GPU</h2>
+        <p class="hero-caption" id="heroCaption">Real N = 128 clouds, continents, snow, and sea ice from day 8395</p>
+        <p>WebGCM runs a 48-layer hydrostatic atmosphere on a geodesic C-grid coupled to a 58-layer hybrid ocean, moving sea ice, and interactive continents with terrain, snow, soil, lakes, and vegetation.</p>
+        <ul class="specs">
+          <li>48-layer atmosphere</li>
+          <li>58-layer hybrid ocean</li>
+          <li>163,842 cells (56 km)</li>
+          <li>WebGPU + CPU fallback</li>
+        </ul>
+        <div class="cta-row">
+          <a class="cta" id="launchBtn" href="climate.html?view=space&projection=sphere&lat=14&lon=-47&zoom=250&graticule=off&sun=1&ambient=0.004">Launch live simulation →</a>
+        </div>
+        <p class="note">Best in Chrome, Edge, or Safari 26 with WebGPU. Starts from day 8395 on desktop (330 MiB) or day 1095 on mobile (83 MiB), cached locally after your first visit.</p>
       </div>
     </section>
 
-    <a class="card wide" href="explain/index.html">
-      <img src="screenshots/explainer.jpg" width="960" height="600" alt="The model's state drawn in 3D: six layers of hexagonal cells, warmer in potential temperature higher up, with an arrow across every edge for the wind">
-      <div class="body">
-        <h2>How WebGCM works</h2>
-        <p>Read an eight-part interactive guide that builds the climate model from first principles: atmospheric thermodynamics, Coriolis rotation, the geodesic C-grid, the primitive equations, dry circulation, solar and infrared radiation, water and clouds, and the 58-layer moving ocean and sea ice.</p>
-        <span class="go">Browse the guide →</span>
+    <section class="card clips-section" aria-roledescription="carousel" aria-label="Live model video clips">
+      <div class="clips-head">
+        <h2>Recorded live from the N = 128 model</h2>
+        <div class="clip-controls">
+          <button type="button" class="prev" aria-label="Previous clip"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5 5 8l5.5 5.5 1.1-1.1L7.2 8l4.4-4.4z"/></svg></button>
+          <button type="button" class="play" aria-label="Pause carousel"><svg class="pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 3h3v10H4zm5 0h3v10H9z"/></svg><svg class="resume" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5v11l9-5.5z"/></svg></button>
+          <button type="button" class="next" aria-label="Next clip"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 2.5 11 8l-5.5 5.5-1.1-1.1L8.8 8 4.4 3.6z"/></svg></button>
+        </div>
       </div>
-    </a>
+      <div class="clip-grid">
+        <div class="clip-frame">
+          <div class="clip-slide current">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/space_globe.jpg" data-src="screenshots/clips/space_globe.mp4"></video>
+            <a class="clip-open" href="climate.html?view=space&projection=sphere&lat=15&lon=-15&zoom=320&panel=closed&stats=off&graticule=off&sun=1&ambient=0.004">Open this view →</a>
+          </div>
+          <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/surface_wind.jpg" data-src="screenshots/clips/surface_wind.mp4"></video>
+            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&isobars=off&projection=map&lat=2&lon=-10&zoom=145&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+          <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/atlantic_storm.jpg" data-src="screenshots/clips/atlantic_storm.mp4"></video>
+            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&isobars=on&isobarStep=5&animate=particles&projection=sphere&lat=58&lon=-18&zoom=820&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+          <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/gulf_stream.jpg" data-src="screenshots/clips/gulf_stream.mp4"></video>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=34&lon=-68&zoom=950&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+          <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/kuroshio.jpg" data-src="screenshots/clips/kuroshio.mp4"></video>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=31&lon=139&zoom=1150&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+          <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/sea_temp.jpg" data-src="screenshots/clips/sea_temp.mp4"></video>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=seatemp&depth=surface&animate=particles&projection=map&lat=0&lon=155&zoom=145&palette=inferno&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+        </div>
+        <ul class="clip-list">
+          <li><button type="button" aria-current="true"><span class="clip-title">Earth from space</span><span class="clip-sub">Simulated clouds, terminator, and Rayleigh limb glow</span></button></li>
+          <li><button type="button"><span class="clip-title">Global surface winds</span><span class="clip-sub">Trade winds and storm tracks on an Equal Earth map</span></button></li>
+          <li><button type="button"><span class="clip-title">North Atlantic cyclone</span><span class="clip-sub">Surface winds, isobars, and swirling flow around a deep low</span></button></li>
+          <li><button type="button"><span class="clip-title">The Gulf Stream</span><span class="clip-sub">Western boundary current separating off North America</span></button></li>
+          <li><button type="button"><span class="clip-title">The Kuroshio Current</span><span class="clip-sub">Fast ocean jet sweeping past Taiwan and Japan</span></button></li>
+          <li><button type="button"><span class="clip-title">Sea surface temperature</span><span class="clip-sub">Tropical warm pool, cold tongues, and ocean currents</span></button></li>
+        </ul>
+      </div>
+    </section>
 
-    <div class="row">
-      <a class="card" href="grid.html">
-        <img src="screenshots/grid.jpg" width="960" height="600" alt="A geodesic polyhedron shaded by procedural terrain">
-        <div class="body">
-          <h2>Geodesic grid</h2>
-          <p>Where the project began, and where its repository got its name: an icosahedron subdivided into 100,002 cells, all hexagons but twelve pentagons, shaded by procedural terrain and rendered with Three.js. Drag to rotate, scroll to zoom.</p>
-          <span class="go">View the grid →</span>
+    <section class="card explainer-card">
+      <div class="stack-stage">
+        <div id="heroStack" style="position:absolute;inset:0;">
+          <img class="fallback" src="screenshots/explainer.jpg" width="960" height="600" alt="Six stacked layers of hexagonal cells colored by potential temperature, with wind arrows across every edge">
         </div>
-      </a>
-      <a class="card" href="charts.html?level=500">
-        <img class="chart" src="screenshots/chart.jpg" width="1200" height="689" alt="A 500 hPa chart with geopotential height contours over wind speed">
-        <div class="body">
-          <h2>Synoptic charts</h2>
-          <p>Weather-map plots drawn from saved model states: geopotential height contours and wind speed at standard pressure levels on an Equal Earth projection, downloadable as SVG or PNG.</p>
-          <span class="go">Draw a chart →</span>
-        </div>
-      </a>
-    </div>
+        <span class="drag-hint" id="stackHint">Drag to rotate</span>
+      </div>
+      <div class="explainer-body">
+        <p class="eyebrow">Interactive 8-part guide</p>
+        <h2><a href="explain/index.html">How WebGCM works</a></h2>
+        <p>Build the climate model from first principles: atmospheric thermodynamics, Coriolis rotation, the geodesic C-grid, the primitive equations, dry circulation, solar and infrared radiation, water and clouds, and the 58-layer moving ocean and sea ice.</p>
+        <p><a class="go" href="explain/index.html">Browse the guide →</a></p>
+      </div>
+    </section>
 
     <footer>Source and design notes on <a href="https://github.com/jlhawn/geodesic">GitHub</a>.</footer>
   </main>
-  <script>
-    /*
-     * The carousel shows the slides in a fresh random order, moving on every
-     * INTERVAL ms while playing. Only the shown slide and the one after it
-     * are fetched, and a slide is shown once its image has decoded, so the
-     * frame never fades to an empty picture. Visitors who prefer reduced
-     * motion start paused.
-     */
-    (() => {
-      const INTERVAL = 5000;
-      const carousel = document.querySelector('.carousel'), frame = carousel.querySelector('.frame');
-      const caption = carousel.querySelector('.caption'), count = carousel.querySelector('.count'), play = carousel.querySelector('.play');
-      const slides = [...frame.querySelectorAll('.slide')];
-      for (let i = slides.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [slides[i], slides[j]] = [slides[j], slides[i]];
-      }
-      let index = 0, shown = 0, timer = null, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-      const image = (slide) => {
-        const img = slide.querySelector('img');
-        if (!img.getAttribute('src')) img.src = img.dataset.src;
-        return img;
-      };
+  <script type="module">
+    import { mountHeroGlobe } from './js/heroGlobe.module.js';
+    import { mountHeroStack } from './js/heroStack.module.js';
+
+    const globeBox = document.getElementById('heroGlobe');
+    const globeHint = document.getElementById('globeHint');
+    const captionEl = document.getElementById('heroCaption');
+    const launchBtn = document.getElementById('launchBtn');
+    const modeBtns = [...document.querySelectorAll('.globe-modes button')];
+
+    const globe = mountHeroGlobe(globeBox, {
+      onModeChange(mode, info) {
+        captionEl.textContent = info.caption;
+        for (const b of modeBtns) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
+      },
+    });
+    if (globe) {
+      globeBox.addEventListener('pointerdown', () => globeHint.classList.add('hidden'), { once: true });
+      for (const b of modeBtns) b.addEventListener('click', () => globe.setMode(b.dataset.mode));
+      launchBtn.addEventListener('click', () => { launchBtn.href = globe.climateUrl(); });
+    } else {
+      globeHint.classList.add('hidden');
+      document.querySelector('.globe-modes').hidden = true;
+    }
+
+    const stackBox = document.getElementById('heroStack');
+    const stackHint = document.getElementById('stackHint');
+    if (mountHeroStack(stackBox)) {
+      stackBox.addEventListener('pointerdown', () => stackHint.classList.add('hidden'), { once: true });
+    } else {
+      stackHint.classList.add('hidden');
+    }
+
+    (() => {
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const slides = [...document.querySelectorAll('.clip-slide')];
+      const buttons = [...document.querySelectorAll('.clip-list button')];
+      const playBtn = document.querySelector('.clip-controls .play');
+      let index = 0, playing = !reduced, timer = null;
+
+      function ensureLoaded(i) {
+        const v = slides[i].querySelector('video');
+        if (!v.getAttribute('src')) {
+          v.src = v.dataset.src;
+          v.load();
+        }
+        return v;
+      }
+
       function schedule() {
         clearTimeout(timer);
-        if (playing && !document.hidden) timer = setTimeout(() => show(index + 1), INTERVAL);
+        if (playing && !document.hidden) timer = setTimeout(() => show(index + 1), 8000);
       }
-      async function show(next) {
+
+      function show(next) {
         index = (next + slides.length) % slides.length;
-        const slide = slides[index], ticket = ++shown;
-        clearTimeout(timer);
-        try { await image(slide).decode(); } catch { /* shown as it arrives */ }
-        if (ticket !== shown) return;
-        for (const other of slides) {
-          other.classList.toggle('current', other === slide);
-          other.inert = other !== slide;
-        }
-        caption.textContent = slide.dataset.caption;
-        caption.href = slide.href;
-        count.textContent = `${index + 1} / ${slides.length}`;
-        image(slides[(index + 1) % slides.length]);
-        schedule();
-      }
-      function setPlaying(value) {
-        playing = value;
-        play.classList.toggle('paused', !playing);
-        play.setAttribute('aria-label', playing ? 'Pause the slideshow' : 'Play the slideshow');
-        caption.setAttribute('aria-live', playing ? 'off' : 'polite');
+        slides.forEach((slide, i) => {
+          const active = i === index;
+          slide.classList.toggle('current', active);
+          const v = slide.querySelector('video');
+          if (active) {
+            ensureLoaded(i);
+            if (playing) {
+              v.currentTime = 0;
+              v.play().catch(() => {});
+            }
+          } else {
+            v.pause();
+          }
+        });
+        buttons.forEach((btn, i) => {
+          if (i === index) btn.setAttribute('aria-current', 'true');
+          else btn.removeAttribute('aria-current');
+        });
+        ensureLoaded((index + 1) % slides.length);
         schedule();
       }
 
-      carousel.querySelector('.prev').addEventListener('click', () => show(index - 1));
-      carousel.querySelector('.next').addEventListener('click', () => show(index + 1));
-      play.addEventListener('click', () => setPlaying(!playing));
-      carousel.addEventListener('keydown', (event) => {
-        if (event.key === 'ArrowLeft') show(index - 1);
-        else if (event.key === 'ArrowRight') show(index + 1);
+      function setPlaying(val) {
+        playing = val;
+        playBtn.classList.toggle('paused', !playing);
+        playBtn.setAttribute('aria-label', playing ? 'Pause carousel' : 'Play carousel');
+        const v = slides[index].querySelector('video');
+        if (playing) v.play().catch(() => {});
+        else v.pause();
+        schedule();
+      }
+
+      document.querySelector('.clip-controls .prev').addEventListener('click', () => show(index - 1));
+      document.querySelector('.clip-controls .next').addEventListener('click', () => show(index + 1));
+      playBtn.addEventListener('click', () => setPlaying(!playing));
+      buttons.forEach((btn, i) => btn.addEventListener('click', () => show(i)));
+      document.addEventListener('visibilitychange', () => {
+        const v = slides[index].querySelector('video');
+        if (document.hidden) v.pause();
+        else if (playing) v.play().catch(() => {});
+        schedule();
       });
-      let start = null, swiped = false;
-      frame.addEventListener('pointerdown', (event) => {
-        swiped = false;
-        start = event.pointerType === 'mouse' ? null : { x: event.clientX, y: event.clientY };
-      });
-      frame.addEventListener('pointerup', (event) => {
-        if (!start) return;
-        const dx = event.clientX - start.x, dy = event.clientY - start.y;
-        start = null;
-        if (Math.abs(dx) > 40 && Math.abs(dx) > 1.5 * Math.abs(dy)) {
-          swiped = true;
-          show(index + (dx < 0 ? 1 : -1));
-        }
-      });
-      frame.addEventListener('pointercancel', () => { start = null; });
-      frame.addEventListener('click', (event) => { if (swiped) event.preventDefault(); }, true);
-      document.addEventListener('visibilitychange', schedule);
 
       setPlaying(playing);
-      carousel.classList.add('ready');
       show(0);
     })();
   </script>
