@@ -246,55 +246,74 @@ async function gather(chunks, wanted, head = new Uint8Array(0)) {
   return bytes;
 }
 
-/*
- * A state's parts are fetched in turn as one stream of bytes, inflated on
- * the way when they are gzipped. A binary state goes into one buffer of
- * the size its header gives, which decodeBinary reads in place; any other
- * state is gathered and decoded as decodeState decodes it. With a store
- * (runStore in snapshots.module.js, or anything with its methods), a part
- * that names its hash comes from the store when it is there and otherwise
- * from the network, checked against the hash and put in the store, and a
- * run whose every part did so is recorded there once it has decoded, so
- * the next load has it without the network; a store that fails only
- * leaves the parts on the network. `progress` gets the bytes so far, the
- * total and whether the part came from the 'store' or the 'network'.
- */
-export async function fetchState(url, progress = null, { store = null } = {}) {
+export async function fetchState(url, progress = null, { store = null, concurrency = 3 } = {}) {
   const { parts, run } = await manifestOf(url, store);
   let total = parts.reduce((sum, part) => sum + part.bytes, 0), received = 0, keeping = !!(store && run);
+  const limit = Math.max(1, Math.floor(concurrency));
+  const loadPart = async (part, signal) => {
+    const kept = store && part.sha256 ? await store.getChunk(part.sha256).catch(() => null) : null;
+    if (kept) {
+      received += kept.length;
+      progress?.(received, total, 'store');
+      return kept;
+    }
+    const response = await fetch(part.url, { signal });
+    if (!response.ok) throw new Error(`${part.url}: ${response.status}`);
+    if (!total) total = Number(response.headers.get('content-length')) || 0;
+    const body = response.body ? chunksOf(response.body.getReader()) : [new Uint8Array(await response.arrayBuffer())];
+    const pieces = [];
+    let length = 0;
+    for await (const value of body) {
+      pieces.push(value);
+      length += value.length;
+      received += value.length;
+      progress?.(received, total, 'network');
+    }
+    const bytes = joined(pieces, length);
+    if (part.sha256) {
+      const digest = await sha256Hex(bytes);
+      if (digest !== part.sha256) throw new Error(`${part.file}: the part's SHA-256 is ${digest.slice(0, 12)}…, not the ${part.sha256.slice(0, 12)}… its manifest names`);
+      if (keeping && !(await store.putChunk(part.sha256, bytes).then(() => true, () => false))) keeping = false;
+    }
+    return bytes;
+  };
   async function* fetched() {
-    for (const part of parts) {
-      const kept = store && part.sha256 ? await store.getChunk(part.sha256).catch(() => null) : null;
-      if (kept) {
-        received += kept.length;
-        progress?.(received, total, 'store');
-        yield kept;
-        continue;
-      }
-      const response = await fetch(part.url);
-      if (!response.ok) throw new Error(`${part.url}: ${response.status}`);
-      if (!total) total = Number(response.headers.get('content-length')) || 0;
-      const body = response.body ? chunksOf(response.body.getReader()) : [new Uint8Array(await response.arrayBuffer())];
-      if (!part.sha256) {
+    if (parts.length <= 1 || limit === 1) {
+      for (const part of parts) {
+        if (part.sha256) { yield await loadPart(part); continue; }
+        const response = await fetch(part.url);
+        if (!response.ok) throw new Error(`${part.url}: ${response.status}`);
+        if (!total) total = Number(response.headers.get('content-length')) || 0;
+        const body = response.body ? chunksOf(response.body.getReader()) : [new Uint8Array(await response.arrayBuffer())];
         for await (const value of body) {
           received += value.length;
           progress?.(received, total, 'network');
           yield value;
         }
-        continue;
       }
-      const pieces = [];
-      let length = 0;
-      for await (const value of body) {
-        pieces.push(value);
-        length += value.length;
-        received += value.length;
-        progress?.(received, total, 'network');
+      return;
+    }
+    const controller = new AbortController();
+    const inFlight = new Map();
+    let next = 0;
+    const launch = () => {
+      while (next < parts.length && inFlight.size < limit) {
+        const index = next++;
+        inFlight.set(index, loadPart(parts[index], controller.signal).then((bytes) => ({ bytes }), (error) => ({ error })));
       }
-      const bytes = joined(pieces, length), digest = await sha256Hex(bytes);
-      if (digest !== part.sha256) throw new Error(`${part.file}: the part's SHA-256 is ${digest.slice(0, 12)}…, not the ${part.sha256.slice(0, 12)}… its manifest names`);
-      if (keeping) keeping = await store.putChunk(part.sha256, bytes).then(() => true, () => false);
-      yield bytes;
+    };
+    try {
+      launch();
+      for (let i = 0; i < parts.length; i++) {
+        const result = await inFlight.get(i);
+        inFlight.delete(i);
+        if (result.error) throw result.error;
+        launch();
+        yield result.bytes;
+      }
+    } finally {
+      controller.abort();
+      await Promise.allSettled(inFlight.values());
     }
   }
   const state = await decoded(url, fetched());

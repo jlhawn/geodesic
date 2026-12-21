@@ -360,3 +360,36 @@ test("a run's id is the SHA-256 of its parts' hashes, one per line", async () =>
   const parts = [{ sha256: 'a'.repeat(64) }, { sha256: 'b'.repeat(64) }];
   assert.equal(await runId(parts), hex(`${'a'.repeat(64)}\n${'b'.repeat(64)}`));
 });
+
+test('fetchState downloads up to three parts concurrently and reassembles them in order', async () => {
+  const gz = gzipSync(text);
+  const count = 6, step = Math.ceil(gz.length / count), parts = [], files = {};
+  for (let k = 0; k < count; k++) {
+    const slice = gz.subarray(k * step, Math.min((k + 1) * step, gz.length));
+    const file = `conc_state_day9.json.gz.${String(k).padStart(3, '0')}`;
+    parts.push({ file, bytes: slice.length, sha256: hex(slice) });
+    files[`http://h/runs/${file}`] = slice;
+  }
+  const url = 'http://h/runs/conc_state_day9.parts.json';
+  files[url] = new TextEncoder().encode(JSON.stringify({ name: 'conc_state_day9', parts }));
+  const realFetch = globalThis.fetch;
+  let active = 0, peak = 0;
+  const delays = [40, 10, 5, 30, 15, 5];
+  globalThis.fetch = async (u) => {
+    if (u === url) return new Response(files[u]);
+    const idx = parts.findIndex((p) => `http://h/runs/${p.file}` === u);
+    active++;
+    peak = Math.max(peak, active);
+    await new Promise((r) => setTimeout(r, delays[idx] ?? 5));
+    active--;
+    return new Response(files[u]);
+  };
+  try {
+    const seen = [];
+    const got = await fetchState(url, (received, total) => seen.push([received, total]));
+    assert.deepEqual(got, state);
+    assert.equal(peak, 3);
+    assert.ok(seen.length >= count && seen.at(-1)[0] === gz.length && seen.at(-1)[1] === gz.length);
+    for (let i = 1; i < seen.length; i++) assert.ok(seen[i][0] >= seen[i - 1][0]);
+  } finally { globalThis.fetch = realFetch; }
+});
