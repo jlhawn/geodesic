@@ -386,6 +386,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
     backgroundColor = 0x111111,
     getColor = (cell) => cell.color,
     controls = true,
+    wheelZoom = true,
   } = config;
 
   // --- 1. Geometry Generation ---
@@ -1457,7 +1458,7 @@ ${shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragme
   const canvas = renderer.domElement;
   on(canvas, 'contextmenu', (e) => e.preventDefault());
 
-  on(canvas, 'wheel', (e) => {
+  if (wheelZoom) on(canvas, 'wheel', (e) => {
     e.preventDefault();
     const zoomSpeed = 0.001;
     state.zoom += -e.deltaY * zoomSpeed * state.zoom; 
