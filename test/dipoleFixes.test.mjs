@@ -40,7 +40,7 @@ test('iceFallMelt freezing keeps falling cloud ice as condensate in sub-freezing
   const core = createSigmaCore(mesh, { interfaces: sigmaInterfaces('bl48') });
   const C = mesh.nCells, E = mesh.nEdges, K = core.K;
   const runCase = (iceFallMelt) => {
-    const moist = createMoistPhysics(mesh, core, { iceFallMelt, bergeronAutoconversion: false, autoconversionRate: 0, cloudLifetime: 1e12, stratiformLifetime: null, autoconversionFloor: 'none', rainEvaporation: 0, stratocumulusInversion: null, condensation: 'saturation', boundaryCondensation: 'saturation', iceSaturation: false });
+    const moist = createMoistPhysics(mesh, core, { iceFallMelt, phaseExponent: 1, aerosolPhase: false, bergeronAutoconversion: false, autoconversionRate: 0, cloudLifetime: 1e12, stratiformLifetime: null, autoconversionFloor: 'none', rainEvaporation: 0, stratocumulusInversion: null, condensation: 'saturation', boundaryCondensation: 'saturation', iceSaturation: false });
     const pi = new Float64Array(C).fill(100000), u = new Float64Array(K * E);
     const theta = new Float64Array(K * C), q = new Float64Array(K * C), qc = new Float64Array(K * C);
     for (let k = 0; k < K; k++) {
@@ -93,7 +93,7 @@ test('phaseExponent 2 keeps supercooled liquid high at -10 to -15 C and brighten
   assert.ok(fSup10 > 0.92 && fSup10 > fLin10 + 0.15, `supercooled at -10C: ${fSup10} vs ${fLin10}`);
   close(fSup38, 0, 1e-12, '0 at -38 C');
   close(liquidShare(263.15, { ...CLOUD_OPTICS, phaseExponent: 2 }), fSup10, 1e-12, 'radiation liquidShare matches moist');
-  const oLin = cloudOptics(258.15, false, CLOUD_OPTICS);
+  const oLin = cloudOptics(258.15, false, { ...CLOUD_OPTICS, phaseExponent: 1 });
   const oSup = cloudOptics(258.15, false, { ...CLOUD_OPTICS, phaseExponent: 2 });
   assert.ok(oSup.solar > oLin.solar * 1.15, `supercooled optics brighter at -15C (${oSup.solar} vs ${oLin.solar})`);
 });

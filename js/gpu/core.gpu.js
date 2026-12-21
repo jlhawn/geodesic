@@ -939,6 +939,7 @@ export async function createGpuCore(mesh, {
   if (!THETA_FACES.includes(thetaFace)) throw new Error(`thetaFace is ${THETA_FACES.join(' or ')}, not ${thetaFace}`);
   const hybrid = divergenceSurfaces === 'hybrid' && (divergenceDamping > 0 || divergenceViscosity > 0);
   const phys = { ...PHYSICS_DEFAULTS, ...physicsOptions, R };
+  if (phys.aerosolPhase === undefined) phys.aerosolPhase = phys.aerosol === 'mac';
   Object.assign(phys, skinOptions(physicsOptions, phys.surfaceExchange), { relativeWind: relativeWindOf(physicsOptions, phys.surfaceExchange === 'roughness' && !!phys.implicitDrag) });
   if (phys.brineReservoir && !phys.iceLight) throw new Error('brineReservoir holds the light iceLight lets through the surface');
   phys.deckResolved ??= phys.mixedLayerDeck && phys.prognosticHeight ? 'above' : 'added';

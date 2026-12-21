@@ -4,9 +4,9 @@
  "dt": 1350,
  "hours": 6,
  "node": "v22.22.2",
- "commit": "919dfe91444f",
+ "commit": "d69cad250bb9 with changes",
  "data": "7fa47236d624",
- "stateHash": "7ea40988ce2ecab2d90580c999215d57",
+ "stateHash": "f061dc6cac565df71a6067eda6f3f86c",
  "hashed": [
   "atmosphere 7",
   "sea ice 6",
@@ -18,195 +18,195 @@
   "decks 3"
  ],
  "groupHashes": {
-  "atmosphere": "24d0e2ef07040a10",
-  "sea ice": "21ddd7182955f2b7",
-  "land": "347f6f9faeda06f6",
-  "ocean": "976acdd3f8920cb0",
+  "atmosphere": "33c4fc24b02fa5d1",
+  "sea ice": "ab35e1877dd0b80a",
+  "land": "6922266b69c069f3",
+  "ocean": "a9ac8ac9de3bba0e",
   "lakes": "1a6b96286b1c15fc",
-  "boundary layer": "9c427cc24f9ec6fe",
-  "sea skin": "ede949d68b5f6ab5",
+  "boundary layer": "8048db57e6aee4c1",
+  "sea skin": "1ebb3f7ec008415a",
   "decks": "df7bbed83d95d407"
  },
  "rows": [
   {
    "name": "global surface temperature",
    "units": "°C",
-   "value": 12.508599021586065
+   "value": 12.500572762927447
   },
   {
    "name": "global absorbed solar",
    "units": "W/m²",
-   "value": 261.2949670108159
+   "value": 260.68015958620026
   },
   {
    "name": "global outgoing longwave",
    "units": "W/m²",
-   "value": 222.74484650319735
+   "value": 223.0915841848914
   },
   {
    "name": "global shortwave cloud effect",
    "units": "W/m²",
-   "value": -29.078016333476892
+   "value": -29.692807211763746
   },
   {
    "name": "global longwave cloud effect",
    "units": "W/m²",
-   "value": 26.710397604779207
+   "value": 26.346175202093047
   },
   {
    "name": "global precipitation",
    "units": "mm/day",
-   "value": 0.94118948189474
+   "value": 0.9064686972806393
   },
   {
    "name": "global convective precipitation",
    "units": "mm/day",
-   "value": 0.9379509405761293
+   "value": 0.9032715406859712
   },
   {
    "name": "global evaporation",
    "units": "mm/day",
-   "value": 6.427743498880368
+   "value": 6.434666823812341
   },
   {
    "name": "global sensible heat",
    "units": "W/m²",
-   "value": 104.56739238917723
+   "value": 104.30220671244899
   },
   {
    "name": "global water vapor path",
    "units": "kg/m²",
-   "value": 6.473515911265972
+   "value": 6.4771639065230575
   },
   {
    "name": "global cloud water path",
    "units": "g/m²",
-   "value": 25.75651680868049
+   "value": 26.31220735324923
   },
   {
    "name": "global low cloud cover",
    "units": "fraction",
-   "value": 0.12099654785489077
+   "value": 0.11978512067399251
   },
   {
    "name": "global surface wind speed",
    "units": "m/s",
-   "value": 3.8819841607487264
+   "value": 3.88120726715972
   },
   {
    "name": "30S-30N surface temperature",
    "units": "°C",
-   "value": 23.439715626202087
+   "value": 23.42645752618722
   },
   {
    "name": "30S-30N absorbed solar",
    "units": "W/m²",
-   "value": 307.65969784512225
+   "value": 306.23129781411205
   },
   {
    "name": "30S-30N outgoing longwave",
    "units": "W/m²",
-   "value": 217.75217226823713
+   "value": 218.22300521699336
   },
   {
    "name": "30S-30N shortwave cloud effect",
    "units": "W/m²",
-   "value": -54.47523692511086
+   "value": -55.90337878017533
   },
   {
    "name": "30S-30N longwave cloud effect",
    "units": "W/m²",
-   "value": 50.55257844133854
+   "value": 50.042330561841275
   },
   {
    "name": "30S-30N precipitation",
    "units": "mm/day",
-   "value": 1.5635188836157983
+   "value": 1.518435955584904
   },
   {
    "name": "30S-30N convective precipitation",
    "units": "mm/day",
-   "value": 1.563518876633805
+   "value": 1.5184344451917051
   },
   {
    "name": "30S-30N evaporation",
    "units": "mm/day",
-   "value": 9.29698681642312
+   "value": 9.305662577812027
   },
   {
    "name": "30S-30N sensible heat",
    "units": "W/m²",
-   "value": 121.22168568038293
+   "value": 120.72255788530784
   },
   {
    "name": "30S-30N water vapor path",
    "units": "kg/m²",
-   "value": 9.243053012411721
+   "value": 9.247245749979205
   },
   {
    "name": "30S-30N cloud water path",
    "units": "g/m²",
-   "value": 47.2762955621218
+   "value": 48.63058422772726
   },
   {
    "name": "30S-30N low cloud cover",
    "units": "fraction",
-   "value": 0.19763201835627325
+   "value": 0.19874020962407143
   },
   {
    "name": "30S-30N surface wind speed",
    "units": "m/s",
-   "value": 2.452771849565512
+   "value": 2.451433957767855
   },
   {
    "name": "land surface temperature",
    "units": "°C",
-   "value": 0.48813566260804464
+   "value": 0.4638253331380042
   },
   {
    "name": "sea-cell surface temperature",
    "units": "°C",
-   "value": 17.31471190406637
+   "value": 17.313196466178226
   },
   {
    "name": "30S-30N land precipitation",
    "units": "mm/day",
-   "value": 0.6005983795309126
+   "value": 0.5876170319474934
   },
   {
    "name": "30S-30N sea precipitation",
    "units": "mm/day",
-   "value": 1.8905632754452173
+   "value": 1.8345774309122167
   },
   {
    "name": "Arctic sea-ice area",
    "units": "Mkm²",
-   "value": 13.146003449542947
+   "value": 13.146557286175128
   },
   {
    "name": "Antarctic sea-ice area",
    "units": "Mkm²",
-   "value": 3.0964557252025737
+   "value": 3.0962814662394673
   },
   {
    "name": "open-land soil fill",
    "units": "fraction",
-   "value": 0.3310484398015053
+   "value": 0.33103762619508925
   },
   {
    "name": "global net TOA",
    "units": "W/m²",
-   "value": 38.55012050761857
+   "value": 37.58857540130887
   },
   {
    "name": "global planetary albedo",
    "units": "fraction",
-   "value": 0.23867322385015985
+   "value": 0.240464568551094
   },
   {
    "name": "largest wind",
    "units": "m/s",
-   "value": 40.42711818956784
+   "value": 40.43263962309036
   }
  ]
 }

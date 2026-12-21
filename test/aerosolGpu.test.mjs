@@ -28,7 +28,7 @@ const MAC_TEXT = /mac[A-Z]|MAC_|PH_AER|light: vec4/;
  */
 
 test('the engine\'s default aerosol is \'mac\'; without it no WGSL of the aerosol is generated and the physics buffer and the stash are the previous engine\'s, and with it they grow by the eight fields and an array', () => {
-  const base = { ...PHYSICS_DEFAULTS, ...PREVIOUS_AEROSOL, R: 287 }, mac = { ...base, aerosol: 'mac' };
+  const base = { ...PHYSICS_DEFAULTS, ...PREVIOUS_AEROSOL, phaseExponent: 1, R: 287 }, mac = { ...base, aerosol: 'mac' };
   assert.equal(DEFAULT_AEROSOL, 'mac');
   assert.equal(PHYSICS_DEFAULTS.aerosol, DEFAULT_AEROSOL);
   assert.equal(base.aerosol, 'flat');
@@ -104,7 +104,7 @@ function stats(cpu, gpu) {
  */
 const CAPPED = { boundaryLayer: { velocityScale: 'capped' } };
 async function pair(aerosol, radiation, { steps = 3, time = 200 * DAY - 2 * DT, thickness = 1, data = syntheticAerosol().bytes, model: modelOptions = {} } = {}) {
-  const options = { stratus: true, clearSkyPass: true, ...radiation, ...(aerosol ? { aerosol: 'mac', aerosolData: data } : PREVIOUS_AEROSOL) };
+  const options = { stratus: true, clearSkyPass: true, phaseExponent: 1, aerosolPhase: false, ...radiation, ...(aerosol ? { aerosol: 'mac', aerosolData: data } : PREVIOUS_AEROSOL) };
   const model = createModel(new Grid(N), { ocean: false, radiation: options, surface: { exchange: 'roughness' }, ...modelOptions });
   initializeState(model, {}).forEach((values, a) => model.state[a].set(values));
   cloudier(model, thickness);

@@ -61,6 +61,7 @@ import { createModel, STATE_NAMES } from '../js/model.module.js';
 import { decodeState, savedLevels, stateTerrain } from '../js/stateFile.module.js';
 import { savedDeckField, DECK_FIELDS } from '../js/physics/regrid.module.js';
 import { createMoistPhysics, placeCloudIce, MOIST_DEFAULTS, SOURCE_EXCESS, FUSION_HEAT, IFS_PRECIPITATION, surfaceLayerVelocity, LATENT_HEAT, R_VAPOR, CLEAR_AIR, DECK_OPEN, DECK_CLOSED, COUPLED_REGIME, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, saturationHumidity, saturationVaporPressure, cloudSaturation, criticalHumidityAt, uniformCover, fogConstants, liquidFraction, liftingCondensationLevel, stratiformRainEvaporation, rainShareBelow, RAIN_COVER_FLOOR } from '../js/physics/moist.module.js';
+import { aerosolPhaseExponent } from '../js/aerosol.module.js';
 import { VIRTUAL_FACTOR } from '../js/dynamics/sigmaCore.module.js';
 import { SEA_DRAG, LAND_DRAG } from '../js/physics/surface.module.js';
 import { FREEZING_POINT } from '../js/physics/ice.module.js';
@@ -112,7 +113,8 @@ const twinOptions = (extra) => ({
   boundaryDepth: bl.depth, boundaryRegime: bl.regime, deckGate: radiation.mlmGate, stabilityLayer: radiation.stabilityLayer,
   boundaryTop: bl.turbulence === 'moist' ? bl.mixingTop : null, boundaryCloudLayer: bl.turbulence === 'moist' ? bl.cloudLayer : null, stratiform: radiation.stratiform,
   surfaceBuoyancy: bl.buoyancyFlux, frictionVelocity: bl.friction, land: model.geography.land, iceSheet: model.geography.iceSheet ?? null, surfaceDrag: bl.implicitDrag ? bl.surfaceDrag : null, surfaceSensible: radiation.sensibleHeat, surfaceEvaporation: radiation.evaporation, buffers: { subcloudVirtual: moist.shared.subcloudVirtual },
-  ...Object.fromEntries(['liquidTemperature', 'iceTemperature'].filter((key) => key in RADIATION).map((key) => [key, RADIATION[key]])),
+  ...(model.aerosol ? { aerosolFields: model.aerosol.fields } : {}),
+  ...Object.fromEntries(['liquidTemperature', 'iceTemperature', 'phaseExponent', 'aerosolPhase'].filter((key) => key in RADIATION).map((key) => [key, RADIATION[key]])),
   ...MOIST, ...extra,
 });
 const replica = createMoistPhysics(mesh, core, twinOptions({}));
@@ -234,7 +236,11 @@ function heated(i, s, n, term) {
   }
 }
 const saturated = { qs: 0, slope: 0, liquid: 1 };
-const saturation = (T, p) => cloudSaturation(T, p, O.iceSaturation, O.liquidTemperature, O.iceTemperature, saturated);
+const basePhaseExp = MOIST.phaseExponent ?? RADIATION.phaseExponent ?? O.phaseExponent;
+const useAerPhase = (MOIST.aerosolPhase ?? RADIATION.aerosolPhase ?? O.aerosolPhase) ?? (model.aerosol !== null);
+const cellPhaseExp = (i) => (useAerPhase && model.aerosol && basePhaseExp !== 1 ? aerosolPhaseExponent(model.aerosol.fields, C, i, basePhaseExp) : basePhaseExp);
+let curPhaseExp = basePhaseExp;
+const saturation = (T, p) => cloudSaturation(T, p, O.iceSaturation, O.liquidTemperature, O.iceTemperature, saturated, curPhaseExp);
 const halfWidth = (p, ps) => (1 - criticalHumidityAt(p, ps, O.surfaceCriticalHumidity, O.topCriticalHumidity, O.criticalExponent)) * saturated.qs / (1 + L * saturated.slope / cp);
 const rainShares = O.rainCover === 'overlap' && (O.rainEvaporationLaw !== 'deficit' || O.rainEvaporationCeiling !== null);
 const upperInterface = (i, k) => (geopotential[k * C + i] + cp * thetaV[k * C + i] * (exnerLayer[k * C + i] - exnerLower[(k - 1) * C + i])) / g;
@@ -250,6 +256,7 @@ function longCloudShare(twin, i, k, iced) {
 const fall = { evaporated: new Float64Array(K), convective: new Float64Array(K), sublimated: new Float64Array(K), refunded: new Float64Array(K), converted: new Float64Array(K), melted: new Float64Array(K), tags: { low: 0, high: 0, ice: 0 }, ground: 0, rain: 0, streamed: 0, convectiveLeft: 0 };
 const reserve = new Float64Array(K);
 function shadowFall(twin, i, s, stream, iced, frozenStream = null) {
+  curPhaseExp = cellPhaseExp(i);
   const th = s.theta, qq = s.q, cc = s.qc;
   fall.evaporated.fill(0); fall.convective.fill(0); fall.converted.fill(0); fall.melted.fill(0); fall.sublimated.fill(0); fall.refunded.fill(0);
   let frozen = 0;
@@ -321,7 +328,8 @@ function shadowFall(twin, i, s, stream, iced, frozenStream = null) {
     if (O.iceFall !== null) {
       const mass = pi[i] * dSigma[k] / g;
       if (descending > 0) {
-        const melted = descending * liquidFraction(th[idx] * exnerLayer[idx], O.liquidTemperature, O.iceTemperature);
+        const temperature = th[idx] * exnerLayer[idx];
+        const melted = O.iceFallMelt === 'freezing' ? (temperature >= O.liquidTemperature ? descending : 0) : descending * liquidFraction(temperature, O.liquidTemperature, O.iceTemperature, curPhaseExp);
         cc[idx] += (descending - melted) / mass;
         rain += melted;
         tags.ice += melted;
@@ -331,7 +339,7 @@ function shadowFall(twin, i, s, stream, iced, frozenStream = null) {
       liquid = cc[idx];
       if (cc[idx] > 0) {
         const temperature = th[idx] * exnerLayer[idx], pressure = pi[i] * sigmaMid[k];
-        const share = liquidFraction(temperature, O.liquidTemperature, O.iceTemperature), iceWater = (1 - share) * cc[idx];
+        const share = liquidFraction(temperature, O.liquidTemperature, O.iceTemperature, curPhaseExp), iceWater = (1 - share) * cc[idx];
         liquid = share * cc[idx];
         if (iceWater > 0) {
           saturation(temperature, pressure);
@@ -414,14 +422,16 @@ function plumeState(energy, water, height, pressure, guess) {
   if (mixedPlume) {
     const liquidT = RADIATION.liquidTemperature ?? O.liquidTemperature, iceT = RADIATION.iceTemperature ?? O.iceTemperature;
     plumeAir.ice = 0;
-    if (!(water > cloudSaturation(dry, pressure, true, liquidT, iceT, plumeSaturated).qs)) { plumeAir.T = dry; plumeAir.liquid = 0; return; }
+    if (!(water > cloudSaturation(dry, pressure, true, liquidT, iceT, plumeSaturated, curPhaseExp).qs)) { plumeAir.T = dry; plumeAir.liquid = 0; return; }
     const target = energy - g * height + L * water, span = 1 / (liquidT - iceT);
     let t = Math.max(dry, guess);
     for (let n = 0; n < 4; n++) {
-      const { qs, slope, liquid } = cloudSaturation(t, pressure, true, liquidT, iceT, plumeSaturated), held = water - qs, frozen = 1 - liquid;
-      t -= (cp * t + L * qs - FUSION_HEAT * frozen * held - target) / (cp + (L + FUSION_HEAT * frozen) * slope + (liquid > 0 && liquid < 1 ? FUSION_HEAT * span * held : 0));
+      const { qs, slope, liquid } = cloudSaturation(t, pressure, true, liquidT, iceT, plumeSaturated, curPhaseExp), held = water - qs, frozen = 1 - liquid;
+      const u = Math.min(1, Math.max(0, (t - iceT) * span));
+      const dAlpha = curPhaseExp === 1 ? span : curPhaseExp * Math.pow(Math.max(0, 1 - u), curPhaseExp - 1) * span;
+      t -= (cp * t + L * qs - FUSION_HEAT * frozen * held - target) / (cp + (L + FUSION_HEAT * frozen) * slope + (liquid > 0 && liquid < 1 ? FUSION_HEAT * dAlpha * held : 0));
     }
-    cloudSaturation(t, pressure, true, liquidT, iceT, plumeSaturated);
+    cloudSaturation(t, pressure, true, liquidT, iceT, plumeSaturated, curPhaseExp);
     plumeAir.T = t; plumeAir.liquid = Math.max(0, water - plumeSaturated.qs); plumeAir.ice = (1 - plumeSaturated.liquid) * plumeAir.liquid;
     return;
   }
@@ -432,6 +442,7 @@ function plumeState(energy, water, height, pressure, guess) {
 }
 const ramp = (x) => Math.min(1, Math.max(0, x));
 function ascend(i, s, entraining) {
+  curPhaseExp = cellPhaseExp(i);
   const { T, p, dp, z } = env, envS = env.s, envQ = env.q;
   const bottomK = K - 1, depthBL = bl.depth[i];
   let mass = 0, energy = 0, water = 0, source = bottomK;
@@ -459,10 +470,10 @@ function ascend(i, s, entraining) {
   for (let k = source - 1; k >= 0; k--) {
     const lower = upperInterface(i, k + 1), upper = k > 0 ? upperInterface(i, k) : Infinity, depth = upper - lower;
     const mixes = pi[i] * levels[k + 1] <= lcl.pressure;
-    if (mixes && !started) { started = true; base = k + 1; w2 = O.plumeVelocity * O.plumeVelocity; if (ifs) baseSaturation = cloudSaturation(T[k], p[k], O.iceSaturation, liquidT, iceT, sat).qs; }
+    if (mixes && !started) { started = true; base = k + 1; w2 = O.plumeVelocity * O.plumeVelocity; if (ifs) baseSaturation = cloudSaturation(T[k], p[k], O.iceSaturation, liquidT, iceT, sat, curPhaseExp).qs; }
     let epsilon = 0, mixing = 0;
     if (ifs) {
-      const humidity = Math.min(1, Math.max(0, s.q[k * C + i]) / cloudSaturation(T[k], p[k], O.iceSaturation, liquidT, iceT, sat).qs);
+      const humidity = Math.min(1, Math.max(0, s.q[k * C + i]) / cloudSaturation(T[k], p[k], O.iceSaturation, liquidT, iceT, sat, curPhaseExp).qs);
       const detrained = mixes ? IFS_ENTRAINMENT.detrainment * (IFS_ENTRAINMENT.detrainmentHumidity - humidity) : 0;
       epsilon = entraining && mixes && below > 0 ? IFS_ENTRAINMENT.entrainment * (IFS_ENTRAINMENT.humidity - humidity) * (sat.qs / baseSaturation) ** IFS_ENTRAINMENT.scaleExponent : 0;
       mixing = entraining ? IFS_ENTRAINMENT.drag * (epsilon > 0 ? epsilon : detrained) : 0;
@@ -499,7 +510,7 @@ function ascend(i, s, entraining) {
     if (mixes && O.plumeConversion === 'sundqvist') {
       plumeState(sp, wq, upper, pi[i] * levels[k], guess);
       if (plumeAir.liquid > (landMask[i] ? IFS_PRECIPITATION.landThreshold : IFS_PRECIPITATION.seaThreshold)) {
-        const alpha = liquidFraction(plumeAir.T, liquidT, iceT), P = IFS_PRECIPITATION;
+        const alpha = liquidFraction(plumeAir.T, liquidT, iceT, curPhaseExp), P = IFS_PRECIPITATION;
         const bergeron = plumeAir.T < P.bergeron ? 1 + 0.5 * Math.sqrt(Math.min(P.bergeron - plumeAir.T, P.bergeron - P.ice)) : 1;
         const speed = Math.min(P.speed, Math.max(O.plumeVelocity, Math.sqrt(w2))), critical = P.critical / bergeron;
         const rate = P.conversion * (P.liquidFactor * alpha + 1 - alpha) * bergeron / (P.velocityScale * speed) * -Math.expm1(-((plumeAir.liquid / critical) ** 2));

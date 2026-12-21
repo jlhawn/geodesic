@@ -8,7 +8,7 @@ import { DT, DEG, FLAT, mesh, C, E, maxSpeed } from './helpers/layered.mjs';
 test('a class held at its floor on one side of an edge, with no depth in common with the layer across it, follows the layer above while the front between two stratifications adjusts', () => {
   const deep = (i) => Math.cos(mesh.lonCell[i]) > 0;
   const bathymetry = Float64Array.from({ length: C }, (_, i) => (deep(i) ? 4000 : 1500));
-  const ocean = createOcean(mesh, { ...FLAT, bathymetry });
+  const ocean = createOcean(mesh, { ...FLAT, bathymetry, edgeThickness: 'min' });
   const surfaceT = Float64Array.from({ length: C }, (_, i) => (deep(i) ? 300 : 280)), ice = new Float64Array(C), flux = new Float64Array(C), calm = new Float64Array(E);
   ocean.initialize(surfaceT, ice);
   const L = ocean.layers, { cellsOnEdge } = mesh, tokenEdge = Array.from(HYBRID_LAYERS.minimum, (m) => 2 * Math.min(m, HYBRID_LAYERS.spacing));

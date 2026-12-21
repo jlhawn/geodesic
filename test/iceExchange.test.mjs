@@ -194,7 +194,7 @@ test('the ocean and the sea ice agree on the exchange: the model builds the ice 
 
 test('with the instant exchange the coupled model over 48 steps and a 200-day ice column keep their pinned hashes', () => {
   const sha = (arrays) => { const h = createHash('sha256'); for (const a of arrays) h.update(Buffer.from(Float64Array.from(a).buffer)); return h.digest('hex').slice(0, 16); };
-  const m = createModel(new Grid(16), { ocean: { everySteps: 4, iceExchange: 'instant' } });
+  const m = createModel(new Grid(16), { ocean: { everySteps: 4, iceExchange: 'instant', convectivePe: 'raw', saltTiming: 'after', edgeThickness: 'min' }, radiation: { phaseExponent: 1, aerosolPhase: false }, moist: { iceFallMelt: 'ramp', phaseExponent: 1, aerosolPhase: false } });
   initializeState(m, {}).forEach((v, a) => m.state[a].set(v));
   m.ocean.initialize(m.state[3], m.state[6]);
   for (let n = 0; n < 48; n++) m.step(1350);

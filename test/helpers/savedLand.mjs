@@ -7,7 +7,7 @@ import { createLandSurface } from '../../js/physics/land.module.js';
 import { PREVIOUS_LEVELS, PREVIOUS_AEROSOL, PREVIOUS_PCAPE_MINIMUM, PREVIOUS_BOUNDARY_LAYER, PREVIOUS_AIR_SEA } from './previousDefaults.mjs';
 
 export const topography = syntheticTopography(90, 180, (lat, lon) => ((Math.cos(lon) > 0 && Math.abs(lat) < 1.2) || lat < -1.15 ? 300 : -4000));
-export const options = { topography, ocean: false, levels: PREVIOUS_LEVELS, land: { soil: 'slab', coverGoal: 'water', deepCapacity: 0 }, boundaryLayer: { ...PREVIOUS_BOUNDARY_LAYER, velocityScale: 'capped' }, radiation: PREVIOUS_AEROSOL, moist: PREVIOUS_PCAPE_MINIMUM, surface: PREVIOUS_AIR_SEA };
+export const options = { topography, ocean: false, levels: PREVIOUS_LEVELS, land: { soil: 'slab', coverGoal: 'water', deepCapacity: 0 }, boundaryLayer: { ...PREVIOUS_BOUNDARY_LAYER, velocityScale: 'capped' }, radiation: { ...PREVIOUS_AEROSOL, phaseExponent: 1, aerosolPhase: false }, moist: { ...PREVIOUS_PCAPE_MINIMUM, iceFallMelt: 'ramp', phaseExponent: 1, aerosolPhase: false }, surface: PREVIOUS_AIR_SEA };
 
 export const digest = (arrays) => {
   const hash = createHash('sha256');

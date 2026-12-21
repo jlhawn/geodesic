@@ -249,7 +249,7 @@ test('the mixed-layer depth interpolates the first excess over the surface densi
 test('convective adjustment merges unstable neighbors into uniform slabs, conserves heat and salt, and returns the potential energy the surface slab released', () => {
   const K = 5, scratch = columnScratch(K), h = Float64Array.from([5, 5, 10, 20, 40]), T = Float64Array.from([10, 15, 15, 14, 12], (t) => t + 273.15), S = new Float64Array(K).fill(35);
   const heat = sum(Float64Array.from(h, (x, k) => x * T[k])), before = potentialEnergy(h, T, S, K);
-  const result = convectiveAdjustment(h, T, S, K, scratch);
+  const result = convectiveAdjustment(h, T, S, K, scratch, { convectivePe: 'raw' });
   close(sum(Float64Array.from(h, (x, k) => x * T[k])), heat, 1e-9, 'heat');
   for (let k = 0; k < 4; k++) close(T[k], 13.875 + 273.15, 1e-12, `layer ${k}`);
   close(T[4], 12 + 273.15, 1e-12, 'the bottom layer');

@@ -57,10 +57,10 @@ export const OCEAN_DEFAULTS = {
   momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'pp81', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
   eddyDiffusivity: 1000, eddyTaperDepth: 200, eddyStructure: 'uniform', penetration: 'IB', mixedLayerRestratification: true, eddyTracers: 'donor', recordEddyFluxes: false,
   gustiness: 3,
-  generator: 'hybrid', deepLayerMinima: 'default', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'raw', saltTiming: 'after',
+  generator: 'hybrid', deepLayerMinima: 'default', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'centered', saltTiming: 'before',
   backgroundLatitude: 'uniform', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: false, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
-  edgeTransport: 'kept', edgeThickness: 'min', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
+  edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
 
@@ -1366,6 +1366,30 @@ ${K}  let t = i32(id.x);
     }
   }
 }`,
+    oSurfaceSalt: `${K}  let i = ${idx}; if (i >= C) { return; }
+  if (OD[O_CMASK + i] < 0.5 || OD[O_SHELF + i] > 0.5) { return; }
+  let s = IN[wOff(0) + i] / IN[hOff(0) + i] + SREF;
+  var w = IN[wOff(0) + i] + s * OD[O_FRESH + i] / 1000.0;
+  let volume = iceVolume(i);
+  let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
+  w += (s - ICESAL) * grown;
+  IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], w);
+  OD[O_FRESH + i] = 0.0;
+  OD[O_PREVVOL + i] = volume;
+}`,
+    oShelfCalving: `${K}  let i = ${idx}; if (i >= C) { return; }
+  if (OD[O_CMASK + i] < 0.5) { return; }
+  let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
+  if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
+  let calved = OD[O_CALVED + i];
+  if (calved != 0.0) {
+    let keep = OD[O_POOLS + 8 + pool];
+    let s = IN[wOff(0) + i] / IN[hOff(0) + i] + SREF;
+    IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], IN[wOff(0) + i] + s * (1.0 - keep) * calved / 1000.0);
+    IN[qOff(0) + i] -= OLFUS * keep * calved / RHOCP;
+    OD[O_CALVED + i] = 0.0;
+  }
+}`,
     oSalt: `${K}  let i = ${idx}; if (i >= C) { return; }
   if (OD[O_CMASK + i] < 0.5) { return; }
   let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
@@ -1377,9 +1401,7 @@ ${K}  let t = i32(id.x);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
   w += (s - ICESAL) * grown;
   w = max(-SREF * IN[hOff(0) + i], w);
-${o.saltTiming === 'before' && o.mstarScheme === 'rh18' ? `  OD[O_SALTIN + i] = s * (OD[O_FRESH + i] + (1.0 - keep) * calved) / 1000.0 + (s - ICESAL) * grown;
-  OD[O_HEATIN + i] -= OLFUS * keep * calved / RHOCP;
-` : ''}  IN[wOff(0) + i] = w;
+  IN[wOff(0) + i] = w;
   OD[O_FRESH + i] = 0.0;
   OD[O_PREVVOL + i] = volume;
   IN[qOff(0) + i] -= OLFUS * keep * calved / RHOCP;
@@ -1949,6 +1971,14 @@ ${core.fieldConstants}
     for (let e = 0; e < E; e++) masked[e] = edgeOcean[e] ? total[e] * (1 - 0.5 * (cover(mesh.cellsOnEdge[2 * e]) + cover(mesh.cellsOnEdge[2 * e + 1])) * (1 - o.iceStressTransmission)) * (1 - 0.5 * (shelf[mesh.cellsOnEdge[2 * e]] + shelf[mesh.cellsOnEdge[2 * e + 1]])) : 0;
     putSection('STRESS', masked);
   }
+  function surfaceSalt(dt) {
+    setParams([0, 0, 0, 0, 0, 0, dt]);
+    compute((pass) => dispatch(pass, 'oSurfaceSalt', group(ob.S, ob.T), nC));
+  }
+  function shelfCalving(dt) {
+    setParams([0, 0, 0, 0, 0, 0, dt]);
+    compute((pass) => { if (meltOn) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oShelfCalving', group(ob.S, ob.T), nC); });
+  }
   function salt(dt) {
     setParams([0, 0, 0, 0, 0, 0, dt]);
     compute((pass) => { if (meltOn) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oSalt', group(ob.S, ob.T), nC); });
@@ -1981,7 +2011,7 @@ ${core.fieldConstants}
     setStress(typeof totalStress === 'function' ? totalStress() : totalStress, ice, concentration);
     step(dt);
     regrid(dt);
-    if (o.saltTiming === 'before') { salt(dt); columnPhysics(dt); }
+    if (o.saltTiming === 'before') { surfaceSalt(dt); columnPhysics(dt); shelfCalving(dt); }
     else { columnPhysics(dt); salt(dt); }
     writeSurface(dt);
     await device.queue.onSubmittedWorkDone();
@@ -2025,7 +2055,7 @@ ${core.fieldConstants}
     stressFromAtmosphere();
     step(dt);
     regrid(dt);
-    if (o.saltTiming === 'before') { salt(dt); columnPhysics(dt); }
+    if (o.saltTiming === 'before') { surfaceSalt(dt); columnPhysics(dt); shelfCalving(dt); }
     else { columnPhysics(dt); salt(dt); }
     writeSurface(dt);
   }

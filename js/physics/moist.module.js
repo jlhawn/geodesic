@@ -709,8 +709,8 @@ export const MOIST_DEFAULTS = {
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
   plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
-  condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'ramp', iceDeposition: false, detrainedPhase: 'ramp',
-  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 1, aerosolPhase: false, aerosolFields: null, plumeTrace: false,
+  condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', iceDeposition: false, detrainedPhase: 'ramp',
+  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, plumeTrace: false,
 };
 export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep', 'relaxationTime', 'referenceHumidity', 'parcelDepth', 'entrainmentRate', 'capeThreshold', 'activityMemory', 'detrainment', 'anvilDepth',
   'downdraftEvaporation', 'downdraftSpread', 'shallowHumidity', 'shallowCape', 'shallowInhibition', 'shallowStability', 'shallowReference', 'shallowRain', 'boundaryParcel', 'adjustFrom'];
@@ -730,12 +730,14 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   if (bergeronScaling !== 'temperature' && bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${bergeronScaling}`);
   if (typeof marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${marineStratiform}`);
   if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
-  if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
+  const useAerosolPhase = aerosolPhase === undefined ? aerosolFields !== null : aerosolPhase;
+  if (typeof useAerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${useAerosolPhase}`);
+  if (useAerosolPhase && !aerosolFields) throw new Error("aerosolPhase needs aerosol 'mac'");
   if (boundaryCondensation !== 'cloudLayer' && boundaryCondensation !== 'uniform' && boundaryCondensation !== 'saturation') throw new Error(`boundaryCondensation must be 'cloudLayer', 'uniform' or 'saturation', not ${boundaryCondensation}`);
   const uniform = condensation === 'uniform', boundaryUniform = boundaryCondensation === 'uniform', cloudLayered = boundaryCondensation === 'cloudLayer' && boundaryCloudLayer !== null, nucleating = iceNucleation && iceSaturation;
   const saturated = { qs: 0, slope: 0, liquid: 1 };
   let cellPhaseExponent = phaseExponent;
-  const setCellPhase = (i) => { cellPhaseExponent = aerosolPhase && aerosolFields && phaseExponent !== 1 ? aerosolPhaseExponent(aerosolFields, C, i, phaseExponent) : phaseExponent; };
+  const setCellPhase = (i) => { cellPhaseExponent = useAerosolPhase && aerosolFields && phaseExponent !== 1 ? aerosolPhaseExponent(aerosolFields, C, i, phaseExponent) : phaseExponent; };
   const saturation = (T, p) => cloudSaturation(T, p, iceSaturation, liquidTemperature, iceTemperature, saturated, cellPhaseExponent);
   const halfWidth = (p, ps) => (1 - criticalHumidityAt(p, ps, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent)) * saturated.qs / (1 + latentHeat * saturated.slope / cp);
   if (plumeConsumption !== 'all' && plumeConsumption !== 'buoyant') throw new Error(`plumeConsumption must be 'all' or 'buoyant', not ${plumeConsumption}`);

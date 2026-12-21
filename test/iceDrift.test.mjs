@@ -190,7 +190,7 @@ const icePatch = (lat, lon, degrees, { A = 0.8, h = 0.6, s = 15, T = FREEZING_PO
 };
 
 test('transport shifts the ocean\'s stored ice volume with it, so only freezing and melting reach the salt', () => {
-  const setup = icePatch(-68, 30, 22), X = oceanRig({ rheology: 'frozen' }, setup), Y = oceanRig(false, setup), m = X.m, drift = X.ocean.iceDrift;
+  const setup = icePatch(-68, 30, 22), X = oceanRig({ rheology: 'frozen' }, setup, { saltTiming: 'after' }), Y = oceanRig(false, setup, { saltTiming: 'after' }), m = X.m, drift = X.ocean.iceDrift;
   for (const o of [X, Y]) for (let i = 0; i < o.C; i++) if (!(o.ice[i] > 0)) o.surfaceT[i] = FREEZING_POINT;
   X.step(); Y.step();
   assert.ok(bits(X.ocean.W, Y.ocean.W) && bits(X.ocean.Q, Y.ocean.Q), 'the same ocean without motion');
@@ -225,7 +225,7 @@ test('transport shifts the ocean\'s stored ice volume with it, so only freezing 
 
 test('freezing in one cell, drift into another and melting there move salt from the one to the other by exactly the brine of the ice', () => {
   const m = meshOf(16), A = nearestCell(m, -62 * DEG, 0), B = m.cellsOnCell[m.maxEdges * A], edge = m.edgesOnCell[m.maxEdges * A];
-  const o = oceanRig({ rheology: 'frozen' }, icePatch(-62, 0, 7, { A: 0.9, h: 1 })), { ocean } = o, drift = ocean.iceDrift;
+  const o = oceanRig({ rheology: 'frozen' }, icePatch(-62, 0, 7, { A: 0.9, h: 1 }), { saltTiming: 'after' }), { ocean } = o, drift = ocean.iceDrift;
   assert.ok(o.ice[A] > 0 && o.ice[B] > 0);
   o.step();
   const salt = () => Float64Array.from(ocean.W), W0 = salt(), brine = (i, dV) => (ocean.W[i] / ocean.h[i] - 5) * 917 / 1000 * dV;

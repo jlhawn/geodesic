@@ -460,7 +460,7 @@ export function mixedLayerDepth(h, rho, K, excess = 0.03) {
 }
 
 export const CONVECTIVE_PES = ['raw', 'centered'];
-export function convectiveAdjustment(h, T, S, K, scratch, { gravity = GRAVITY, convectivePe = 'raw' } = {}) {
+export function convectiveAdjustment(h, T, S, K, scratch, { gravity = GRAVITY, convectivePe = 'centered' } = {}) {
   const { start, thick, heat, salt, slabRho, rho, centers } = scratch;
   let z = 0;
   for (let k = 0; k < K; k++) { centers[k] = z + 0.5 * h[k]; z += h[k]; rho[k] = seawaterDensity(T[k], S[k]); }

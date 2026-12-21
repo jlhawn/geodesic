@@ -70,7 +70,7 @@ async function oceanParity(label, extraOptions, limits = { h: 2e-2, u: 2e-2, T: 
 
 test('GPU parity: moist iceFallMelt freezing + phaseExponent 2 + bergeronScaling iceFraction + marineStratiform', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   const levels = sigmaInterfaces('bl34');
-  const moistOpts = { plumeEntrainmentLaw: 'gregory', iceFallMelt: 'freezing', phaseExponent: 2, bergeronAutoconversion: true, bergeronScaling: 'iceFraction', marineStratiform: true };
+  const moistOpts = { plumeEntrainmentLaw: 'gregory', iceFallMelt: 'freezing', phaseExponent: 2, aerosolPhase: false, bergeronAutoconversion: true, bergeronScaling: 'iceFraction', marineStratiform: true };
   const model = createModel(new Grid(16), { ocean: false, levels, moist: moistOpts });
   const { mesh, core } = model, { K, C, sigmaMid, dSigma, g, cp, exnerLayer } = core.diagnostics;
   const [pi, theta, , surfaceT, q, qc] = model.state;

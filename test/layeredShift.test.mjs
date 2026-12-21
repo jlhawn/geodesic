@@ -72,7 +72,7 @@ const largestChange = (from, to) => { let worst = 0, scale = 0; for (let e = 0; 
 test('with edgeTransport kept the regrid and the vertical viscosity leave every edge\'s transport where the shift put it; remapped, they move it', () => {
   const changes = {};
   for (const edgeTransport of ['kept', 'remapped']) {
-    const ocean = spunUp(8, { edgeTransport });
+    const ocean = spunUp(8, { edgeTransport, edgeThickness: 'min' });
     ocean.phases.dynamics(DT); ocean.phases.rescale(); ocean.phases.eddy(DT); ocean.phases.shift();
     const shifted = edgeTransports(ocean);
     ocean.phases.regrid(DT);

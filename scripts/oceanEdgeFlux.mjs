@@ -23,6 +23,7 @@ export function edgeLayerFluxes(mesh, { layers: L, fixed, options, cellOcean, de
   const { nCells: C, nEdges: E, nVertices: V, cellsOnEdge, dcEdge, dvEdge, verticesOnEdge } = mesh;
   const beyond = options.tracerAdvection === 'third' ? beyondCells(mesh) : null;
   const lateral = options.lateralDiffusionSpeed ?? 0, shear = options.shearDiffusivity ?? 0, cap = options.shearDiffusivityCap ?? Infinity;
+  const upwindEdge = (options.edgeThickness ?? 'upwind') === 'upwind';
   const resolve = shearResolutionOptions(options.shearDiffusivityResolution), scaled = resolve ? shearResolution(mesh, resolve) : null;
   const zeta = Array.from({ length: shear > 0 ? fixed : 0 }, () => new Float64Array(V)), column = new Float64Array(L);
   let state = null;
@@ -34,7 +35,10 @@ export function edgeLayerFluxes(mesh, { layers: L, fixed, options, cellOcean, de
     edge(e, out) {
       const { h, u, T, eta } = state, a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], dc = dcEdge[e], dv = dvEdge[e];
       column[0] = 0.5 * (h[a] + h[b]);
-      for (let k = 1; k < L; k++) column[k] = Math.min(h[k * C + a], h[k * C + b]);
+      for (let k = 1; k < L; k++) {
+        const ha = h[k * C + a], hb = h[k * C + b], ue = u[k * E + e];
+        column[k] = upwindEdge ? (ue > 0 ? ha : ue < 0 ? hb : 0.5 * (ha + hb)) : Math.min(ha, hb);
+      }
       const floor = Math.max(EPS, (sill ? sill[e] : Math.min(depth[a], depth[b])) + 0.5 * (eta[a] + eta[b]));
       let above = 0;
       for (let k = 0; k < L; k++) { const hk = column[k]; column[k] = Math.min(hk, Math.max(0, floor - above)); above += hk; }

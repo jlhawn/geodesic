@@ -236,7 +236,9 @@ export function physicsConstants(o) {
   if (o.bergeronScaling !== undefined && o.bergeronScaling !== 'temperature' && o.bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${o.bergeronScaling}`);
   if (o.marineStratiform !== undefined && typeof o.marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${o.marineStratiform}`);
   if (o.phaseExponent !== undefined && !(o.phaseExponent > 0 && Number.isFinite(o.phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${o.phaseExponent}`);
-  if (o.aerosolPhase && o.aerosol !== 'mac') throw new Error("aerosolPhase needs aerosol 'mac'");
+  const aerosolPhase = o.aerosolPhase === undefined ? o.aerosol === 'mac' : o.aerosolPhase;
+  if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
+  if (aerosolPhase && o.aerosol !== 'mac') throw new Error("aerosolPhase needs aerosol 'mac'");
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
   if (o.cloudPhase === 'memory' && !o.iceDeposition) throw new Error("cloudPhase 'memory' needs iceDeposition: the memory is the share of each layer's cloud that is ice");
   if (o.plumeEntrainmentLaw !== 'ifs' && o.plumeEntrainmentLaw !== 'gregory') throw new Error(`plumeEntrainmentLaw must be 'ifs' or 'gregory', not ${o.plumeEntrainmentLaw}`);
@@ -449,7 +451,8 @@ export const physicsFunctions = (o) => {
   if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
   if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
     const p = wgslFloat(o.phaseExponent);
-    if (o.aerosolPhase) {
+    const aerosolPhase = o.aerosolPhase === undefined ? o.aerosol === 'mac' : o.aerosolPhase;
+    if (aerosolPhase) {
       const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(AEROSOL_PHASE_SCALE);
       text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = macField(0, i) + 10.0 * macField(1, i) * macField(3, i); PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return PHASE_EXP_CELL * pow(max(0.0, 1.0 - u), PHASE_EXP_CELL - 1.0) * span; }\n` + applyPhaseCurve(text);
     } else {

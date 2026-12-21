@@ -81,7 +81,7 @@ test('zeroCrossings interpolates in the logarithm of the water path and skips ro
 });
 
 test('uniformCloud is the model\'s own condensation and the radiation\'s own cover, layer by layer', () => {
-  const model = createModel(new Grid(16), { ocean: false, levels: sigmaInterfaces('bl36') });
+  const model = createModel(new Grid(16), { ocean: false, levels: sigmaInterfaces('bl36'), radiation: PUBLISHED_RADIATION, moist: { phaseExponent: 1, aerosolPhase: false } });
   const { C, sigmaMid, exnerLayer, dSigma, g } = model.core.diagnostics, [pi, theta, , , q, qc] = model.state;
   for (const k of [26, 22, 17, HIGHEST]) for (const humidity of [0.8, 0.95, 1, 1.1, 1.3]) {
     pi.fill(MLS.surfacePressure);

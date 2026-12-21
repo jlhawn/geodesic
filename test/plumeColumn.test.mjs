@@ -6,6 +6,7 @@ import { createModel } from '../js/model.module.js';
 import { LATENT_HEAT } from '../js/physics/moist.module.js';
 import { CP_DRY } from '../js/dynamics/sigmaCore.module.js';
 import { plumeColumn, sounding, jordan, LEVELS, SPACING, SPACINGS, STEP, SURFACE, SURFACE_PRESSURE } from '../explain/plumeColumn.module.js';
+import { PUBLISHED_RADIATION, PUBLISHED_MOIST } from '../explain/published.module.js';
 
 const close = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 const hPa = (p) => p / 100;
@@ -18,7 +19,7 @@ const describe = (r) => `${r.type}, top ${r.top === null ? '-' : hPa(r.top).toFi
 
 function fresh({ humidity = 1, warming = 0, spacing = SPACING, ice = true, dt = STEP * spacing / SPACING }) {
   const grid = new Grid(2), probe = buildMesh(grid), mean = Math.sqrt(probe.areaCell.reduce((a, b) => a + b, 0) / probe.nCells);
-  const model = createModel(buildMesh(grid, { radius: 6.371e6 * spacing / mean }), { ocean: false, levels: LEVELS, moist: ice ? {} : { plumePhase: 'liquid' } });
+  const model = createModel(buildMesh(grid, { radius: 6.371e6 * spacing / mean }), { ocean: false, levels: LEVELS, radiation: PUBLISHED_RADIATION, moist: { ...PUBLISHED_MOIST, ...(ice ? {} : { plumePhase: 'liquid' }) } });
   const { K, C, sigmaMid, exnerLayer, geopotential, g } = model.core.diagnostics, [pi, theta, , , q, qc] = model.state, profile = sounding({ humidity, warming });
   pi[0] = SURFACE_PRESSURE;
   for (let k = 0; k < K; k++) theta[k * C] = 300;
