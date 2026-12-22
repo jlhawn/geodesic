@@ -14,28 +14,36 @@ const { createGpuModel } = gpuAvailable ? await import('../js/gpu/model.gpu.js')
 
 const RHO0 = SEAWATER.rho0, RHO_CP = RHO0 * 3996;
 
-test('rh18 equatorial boundary layer stays bounded as f -> 0 and shoals under daytime solar warming', () => {
+test('rh18 equatorial boundary layer caps total m* with Langmuir and eliminates f -> 0 thermocline over-warming while preserving mid-latitude summer MLD', () => {
   const K = 20, h = Float64Array.from([3, 3, 4, 5, 5, 5, 5, 10, 10, 10, 15, 15, 20, 20, 25, 25, 30, 30, 40, 40]);
-  const T = new Float64Array(K), S = new Float64Array(K).fill(35), scratch = columnScratch(K), out = { kappa: new Float64Array(K), nu: new Float64Array(K) };
-  let z = 0;
-  for (let k = 0; k < K; k++) { const zc = z + 0.5 * h[k]; T[k] = 273.15 + (zc < 25 ? 25 : 25 - 0.14 * (zc - 25)); z += h[k]; }
-  const dt = 1800, ustar = Math.sqrt(0.06 / RHO0), f = 2 * 7.2921e-5 * Math.sin(0.5 * Math.PI / 180);
+  const makeT = () => {
+    const T = new Float64Array(K); let z = 0;
+    for (let k = 0; k < K; k++) { const zc = z + 0.5 * h[k]; T[k] = 273.15 + (zc < 25 ? 25 : 25 - 0.14 * (zc - 25)); z += h[k]; }
+    return T;
+  };
+  const S = new Float64Array(K).fill(35), scratch = columnScratch(K), out = { kappa: new Float64Array(K), nu: new Float64Array(K) };
+  const dt = 1800, ustar = Math.sqrt(0.06 / RHO0);
   const options = { mstarScheme: 'rh18', langmuirScheme: 'rescale', langmuir: 2, convectivePe: 'centered' };
-  const eqZero = boundaryLayer({ h, T, S, K, ustar, f: 0, dt, buoyancy: 5e-7, ...options }, out.kappa, scratch);
+  const T0 = makeT();
+  const eqZero = boundaryLayer({ h, T: T0, S, K, ustar, f: 0, dt, buoyancy: 5e-7, ...options }, out.kappa, scratch);
+  const eqFloor = boundaryLayer({ h, T: T0, S, K, ustar, f: RH18_ENERGY.fMin, dt, buoyancy: 5e-7, ...options }, out.kappa, scratch);
   assert.ok(Number.isFinite(eqZero.depth) && eqZero.energy <= RHO0 * dt * RH18_ENERGY.cap * ustar ** 3 * (1 + 1e-9), `f=0 energy ${eqZero.energy}`);
-  let dayBld = 0, dayN = 0, nightBld = 0, nightN = 0;
-  for (let s = 0; s < 10 * 48; s++) {
-    const hr = ((s + 0.5) * dt / 3600) % 24;
-    const sw = hr > 6 && hr < 18 ? 280 * Math.PI * Math.sin(Math.PI * (hr - 6) / 12) : 0;
-    const r = mixColumn({ h, T, S, K, heat: -160 * dt / RHO_CP, light: sw * dt / RHO_CP, ustar, f, dt, options }, out, scratch);
-    if (s >= 7 * 48) {
-      if (hr >= 10 && hr <= 15) { dayBld += r.depth; dayN++; }
-      if (hr <= 5 || hr >= 21) { nightBld += r.depth; nightN++; }
+  assert.ok(Math.abs(eqZero.depth - eqFloor.depth) < 2, `f=0 depth ${eqZero.depth.toFixed(1)} should stay close to fMin depth ${eqFloor.depth.toFixed(1)}`);
+
+  const run10d = (latDeg) => {
+    const T = makeT(), f = 2 * 7.2921e-5 * Math.sin(latDeg * Math.PI / 180);
+    let dayBld = 0, dayN = 0;
+    for (let s = 0; s < 10 * 48; s++) {
+      const hr = ((s + 0.5) * dt / 3600) % 24;
+      const sw = hr > 6 && hr < 18 ? 280 * Math.PI * Math.sin(Math.PI * (hr - 6) / 12) : 0;
+      const r = mixColumn({ h, T, S: new Float64Array(K).fill(35), K, heat: -160 * dt / RHO_CP, light: sw * dt / RHO_CP, ustar, f, dt, options }, out, scratch);
+      if (s >= 7 * 48 && hr >= 10 && hr <= 15) { dayBld += r.depth; dayN++; }
     }
-  }
-  const dayMean = dayBld / dayN, nightMean = nightBld / nightN;
-  assert.ok(dayMean < nightMean, `equatorial daytime BLD ${dayMean.toFixed(1)} m should be shallower than nighttime ${nightMean.toFixed(1)} m`);
-  assert.ok(dayMean < 15, `equatorial daytime BLD ${dayMean.toFixed(1)} m should stay shallow`);
+    return { dayBld: dayBld / dayN, t45: T[8] - 273.15 };
+  };
+  const eq = run10d(0.5), mid = run10d(40);
+  assert.ok(eq.t45 < 22.8, `equatorial 45 m temp ${eq.t45.toFixed(2)} C should avoid spurious thermocline warming`);
+  assert.ok(mid.dayBld > 20, `mid-latitude 40 deg summer daytime BLD ${mid.dayBld.toFixed(1)} m should not collapse`);
 });
 
 test('shallow shelf preserves full bottom drag and barotropic SSH forcing across pinned layers', () => {

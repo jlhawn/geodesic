@@ -195,8 +195,8 @@ ${o.mstarScheme === 'rh18' ? `  let factor = ${o.langmuir > 0 ? (o.langmuirSchem
   let decay = RHcN2 * exp(RHcN3 * depth * absf / ustar); let neutral = RHcN1 * decay / (1.0 + decay);
   let loss = max(0.0, -buoyancy); let gain = max(0.0, buoyancy); let convecting = loss + 2.0 * neutral * u3 / depth;
   let reduction = select(1.0, 1.0 - RHcC * loss / convecting, convecting > 0.0);
-  let stable = select(0.0, RHcS1 * pow(max(gain * gain * depth / (u3 * ustar * ustar * max(absf, ustar / depth)), 1.0e-30), RHcS2), gain > 0.0);
-  return RHO0 * dt * min(RHcap, neutral * reduction * factor + stable) * u3 + RHnstar * convective;` : o.rotationLimit === 'rh18' ? `  let decay = select(0.0, exp(RH18C3 * depth * abs(f) / max(ustar, 1.0e-12)), ustar > 0.0);
+  let stable = select(0.0, RHcS1 * pow(max(gain * gain * depth / (u3 * ustar * ustar * max(absf, RHfMin)), 1.0e-30), RHcS2), gain > 0.0);
+  return RHO0 * dt * min(RHcap, (neutral * reduction + stable) * factor) * u3 + RHnstar * convective;` : o.rotationLimit === 'rh18' ? `  let decay = select(0.0, exp(RH18C3 * depth * abs(f) / max(ustar, 1.0e-12)), ustar > 0.0);
   let factor = ${o.langmuir > 0 ? waveFactor(o) : '1.0'};
   return RHO0 * dt * MSTAR * factor * ustar * ustar * ustar * (1.0 + RH18C2) * decay / (1.0 + RH18C2 * decay) + NSTAR * convective;` : `  let rotation = select(1.0e30, 1.0 + (depth * f / (EKMANF * ustar)) * (depth * f / (EKMANF * ustar)), ustar > 0.0);
   let factor = ${o.langmuir > 0 ? waveFactor(o) : '1.0'};
