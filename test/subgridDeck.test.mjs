@@ -141,9 +141,53 @@ test('with deckResolved \'above\' the deck replaces the resolved cloud of the la
   }
 });
 
+test('with deckReentry a closed deck tests re-entry at its resting ceiling instead of a collapsed height, while an open deck is bit-identical', () => {
+  const sigma = sigmaInterfaces('bl48');
+  const setup = (deckReentry, gate0, height, steps = 1) => {
+    const model = createModel(new Grid(N), { ocean: false, levels: sigma, radiation: { mixedLayerDeck: true, deckRest: 'inversion', deckReentry, minimumInversion: 4, gateMemory: 1800 }, moist: MOIST, boundaryLayer: { turbulence: 'moist' }, surface: { exchange: 'roughness' } });
+    const { K, sigmaMid } = model.core, C = model.mesh.nCells;
+    deckProfile(model, { height });
+    const theta = model.state[1], q = model.state[4];
+    let inv = K - 1;
+    while (inv > 0 && sigmaMid[inv - 1] >= 0.80) inv--;
+    for (let i = 0; i < C; i++) {
+      const bottom = (K - 1) * C + i;
+      for (let k = 0; k < K - 1; k++) {
+        const idx = k * C + i;
+        if (sigmaMid[k] >= 0.93) { theta[idx] = theta[bottom]; q[idx] = q[bottom]; }
+        else if (k >= inv) { theta[idx] = theta[bottom] + 1.5 * (0.93 - sigmaMid[k]) / 0.13; q[idx] = q[bottom]; }
+        else theta[idx] = theta[bottom] + 12 + 0.004 * (inv - k) * 400;
+      }
+    }
+    const saved = model.state.map((a) => Float64Array.from(a));
+    model.radiation.mlmGate.fill(gate0);
+    model.step(900);
+    model.state.forEach((a, n) => a.set(saved[n]));
+    model.radiation.mlmGate.fill(gate0);
+    model.radiation.mlmHeight.fill(height);
+    for (let s = 0; s < steps; s++) model.step(900);
+    return model;
+  };
+  const closedOff = setup(false, 0, 400, 2), closedOn = setup(true, 0, 400, 2);
+  const C = closedOff.mesh.nCells;
+  let offOpen = 0, onOpen = 0;
+  for (let i = 0; i < C; i++) {
+    if (closedOff.radiation.mlmGate[i] > 0.5) offOpen++;
+    if (closedOn.radiation.mlmGate[i] > 0.5) onOpen++;
+  }
+  assert.ok(onOpen > 0.5 * C && offOpen === 0, `reentry opened ${onOpen} of ${C} cells against ${offOpen} without it`);
+  const openOff = setup(false, 1, 5000, 1), openOn = setup(true, 1, 5000, 1);
+  for (let i = 0; i < C; i++) {
+    assert.equal(openOn.radiation.mlmGate[i], openOff.radiation.mlmGate[i], `cell ${i} gate`);
+    assert.equal(openOn.radiation.mlmHeight[i], openOff.radiation.mlmHeight[i], `cell ${i} height`);
+    assert.equal(openOn.radiation.mlmWater[i], openOff.radiation.mlmWater[i], `cell ${i} water`);
+    assert.equal(openOn.radiation.surfaceShortwave[i], openOff.radiation.surfaceShortwave[i], `cell ${i} sw`);
+  }
+});
+
 test('the deck options refuse other values and need the mixed-layer deck, in both engines', async () => {
   const { PHYSICS_DEFAULTS } = await import('../js/gpu/core.gpu.js');
-  for (const [options, message] of [[{ deckInversion: 'cell' }, /deckInversion must be/], [{ deckCloud: 'layer' }, /deckCloud must be/], [{ deckResolved: 'twice' }, /deckResolved must be/], [{ deckInversion: 'subgrid', prognosticHeight: false }, /needs the mixed-layer deck/], [{ deckCloud: 'top', mixedLayerDeck: false }, /needs the mixed-layer deck/], [{ deckResolved: 'above', prognosticHeight: false }, /needs the mixed-layer deck/]]) {
+  for (const [options, message] of [[{ deckInversion: 'cell' }, /deckInversion must be/], [{ deckCloud: 'layer' }, /deckCloud must be/], [{ deckResolved: 'twice' }, /deckResolved must be/], [{ deckReentry: 'yes' }, /deckReentry is true or false/], [{ deckInversion: 'subgrid', prognosticHeight: false }, /needs the mixed-layer deck/], [{ deckCloud: 'top', mixedLayerDeck: false }, /needs the mixed-layer deck/], [{ deckResolved: 'above', prognosticHeight: false }, /needs the mixed-layer deck/]]) {
     assert.throws(() => createModel(new Grid(N), { ocean: false, radiation: options }), message, `CPU: ${JSON.stringify(options)}`);
     assert.throws(() => physicsConstants({ ...PHYSICS_DEFAULTS, R: 287, ...options }), message, `GPU: ${JSON.stringify(options)}`);
   }

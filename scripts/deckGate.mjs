@@ -154,7 +154,7 @@ function column(i) {
   if (capping >= 0) { v.ceilingHeight = interfaceHeight(capping + 1); v.ceilingJump = thetaV[capping * C + i] - thetaV[(capping + 1) * C + i]; }
   const standDown = lifted && !(capping >= 0 && interfaceHeight(capping + 1) <= gates.cumulusCeiling);
   const resting = gates.deckRest !== 'depth' && regime !== REGIME.COUPLED && !standDown && ceiling < shadow.maximumHeight ? ceiling : depth;
-  const h = prognosticHeight && radiation.mlmHeight[i] > 0 ? shadow.bound(radiation.mlmHeight[i], depth, ceiling) : prognosticHeight ? resting : depth;
+  const h = prognosticHeight && radiation.mlmHeight[i] > 0 && !(gates.deckReentry && !(radiation.mlmGate[i] > 0.5)) ? shadow.bound(radiation.mlmHeight[i], depth, ceiling) : prognosticHeight ? resting : depth;
   out.standDown = standDown; out.capping = capping;
   let weight = 0, heat = 0, water = 0, k = K - 1;
   for (; k >= 0 && geopotential[k * C + i] - surface < g * h; k--) {

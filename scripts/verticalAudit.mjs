@@ -181,7 +181,7 @@ function deckGeometry(i, mixedDepth) {
   const regime = gates.deckRest === 'regime' ? bl.regime[i] : -1;
   const standDown = (regime === REGIME.SURFACE || regime === REGIME.DECOUPLED) && !(capping >= 0 && interfaceHeight(capping + 1) <= gates.cumulusCeiling);
   const resting = gates.deckRest !== 'depth' && regime !== REGIME.COUPLED && !standDown && ceiling < shadow.maximumHeight ? ceiling : depth;
-  const h = radiation.mlmHeight[i] > 0 ? shadow.bound(radiation.mlmHeight[i], depth, ceiling) : resting;
+  const h = radiation.mlmHeight[i] > 0 && !(gates.deckReentry && !(radiation.mlmGate[i] > 0.5)) ? shadow.bound(radiation.mlmHeight[i], depth, ceiling) : resting;
   let k = K - 1;
   for (; k >= 0 && geopotential[k * C + i] - surface < g * h; k--);
   if (k < 1) return null;

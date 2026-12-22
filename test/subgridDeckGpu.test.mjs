@@ -215,3 +215,47 @@ test('at the default order the deck matches between the engines on bl60 under th
   console.log(`at the default order over ${cells} cells the option moves the deck's water by ${rms(move).toExponential(2)} rms (the water ${scale.toExponential(2)}); the engines' moves differ by ${rms(gap).toExponential(2)}`);
   assert.ok(rms(move) > 1e-4 * scale && gap < 0.01 * move, `the deck water's move ${rms(move)}, its gap between the engines ${rms(gap)}`);
 });
+
+test('with deckReentry a closed deck from a collapsed height re-opens identically on CPU and GPU', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const sigma = sigmaInterfaces('bl48');
+  async function runReentry(deckReentry) {
+    const physics = { ...PREVIOUS_RADIATION, mixedLayerDeck: true, deckRest: 'inversion', deckReentry, cumulusCeiling: 2800, minimumInversion: 4, gateMemory: 1800 };
+    const model = createModel(new Grid(N), { ocean: false, levels: sigma, radiation: physics, moist: MOIST, boundaryLayer: { turbulence: 'moist', velocityScale: 'capped' }, surface: { exchange: 'roughness', ...PREVIOUS_SURFACE } });
+    const { K, sigmaMid } = model.core, C = model.mesh.nCells;
+    deckProfile(model, { height: 400 });
+    const theta = model.state[1], q = model.state[4];
+    let inv = K - 1;
+    while (inv > 0 && sigmaMid[inv - 1] >= 0.80) inv--;
+    for (let i = 0; i < C; i++) {
+      const bottom = (K - 1) * C + i;
+      for (let k = 0; k < K - 1; k++) {
+        const idx = k * C + i;
+        if (sigmaMid[k] >= 0.93) { theta[idx] = theta[bottom]; q[idx] = q[bottom]; }
+        else if (k >= inv) { theta[idx] = theta[bottom] + 1.5 * (0.93 - sigmaMid[k]) / 0.13; q[idx] = q[bottom]; }
+        else theta[idx] = theta[bottom] + 12 + 0.004 * (inv - k) * 400;
+      }
+    }
+    model.radiation.mlmGate.fill(0);
+    const gpu = await createGpuCore(model.mesh, { levels: sigma, nu4: model.core.nu4, nu4Theta: model.core.nu4Theta, divergenceDamping: model.core.divergenceDamping, referenceTheta: meanTheta(model), physics: { ...physics, ...MOIST, ...PREVIOUS_AIR_SEA, turbulence: 'moist', velocityScale: 'capped', surfaceExchange: 'roughness', exchangeOptions: PREVIOUS_SURFACE } });
+    gpu.upload(model.state);
+    gpu.uploadPhysics({ mlmSubsidence: model.radiation.mlmSubsidence, mlmHeight: model.radiation.mlmHeight, mlmGate: model.radiation.mlmGate });
+    for (let n = 0; n < 3; n++) {
+      const time = model.time;
+      model.step(900);
+      await gpu.stepModel(900, time);
+    }
+    return { model, after: await gpu.downloadPhysics(), C };
+  }
+  const off = await runReentry(false), on = await runReentry(true);
+  const { C } = on, r = on.model.radiation, g = on.after;
+  let offOpen = 0, cpuOpen = 0, gpuOpen = 0;
+  for (let i = 0; i < C; i++) {
+    if (off.model.radiation.mlmGate[i] > 0.5) offOpen++;
+    if (r.mlmGate[i] > 0.5) cpuOpen++;
+    if (g.MLMGATE[i] > 0.5) gpuOpen++;
+  }
+  const gateStats = stats(r.mlmGate, g.MLMGATE), heightStats = stats(r.mlmHeight, g.MLMH), waterStats = stats(r.mlmWater, g.MLMWATER), olrStats = stats(r.outgoing, g.OLR);
+  console.log(`deckReentry: open cells off=${offOpen}, on CPU=${cpuOpen} GPU=${gpuOpen} of ${C}; rmsRel gate=${gateStats.rmsRel.toExponential(2)} height=${heightStats.rmsRel.toExponential(2)} water=${waterStats.rmsRel.toExponential(2)} OLR=${olrStats.rmsRel.toExponential(2)}`);
+  assert.ok(cpuOpen > 0.5 * C && offOpen === 0 && Math.abs(cpuOpen - gpuOpen) <= 2, `open cells off=${offOpen} CPU=${cpuOpen} GPU=${gpuOpen}`);
+  assert.ok(gateStats.rmsRel < 1e-3 && heightStats.rmsRel < 1e-3 && waterStats.rmsRel < 2e-3 && olrStats.rmsRel < 1e-3, `parity gate=${gateStats.rmsRel} height=${heightStats.rmsRel} water=${waterStats.rmsRel} OLR=${olrStats.rmsRel}`);
+});
