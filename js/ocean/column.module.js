@@ -75,12 +75,12 @@ import { SEAWATER, seawaterDensity, thermalExpansion, halineContraction } from '
  * the rotational decay of Reichl and Hallberg's (2018) neutral m* fit to
  * large-eddy simulations (c₂ 8, c₃ −5, MOM6's RH18_MSTAR_CN2 and CN3)
  * scaled to mstar at x = 0. With mstarScheme 'rh18' the energy is instead
- * ρ₀ dt Λ (m*_N C + m*_S) u*³ + n* E_c in the form of Reichl and Li's
+ * ρ₀ dt Λ min(10, m*_N C + m*_S) u*³ + n* E_c in the form of Reichl and Li's
  * (2019) equations 14 and 15: m*_N = c_N1 c_N2 e^(c_N3x) / (1 + c_N2 e^(c_N3x))
  * (RH18_ENERGY, MOM6's RH18_MSTAR_CN1 to CN3), C = 1 − c_C B⁻ / (B⁻ + 2 m*_N u*³/h)
  * under a destabilizing surface buoyancy flux B⁻ (MSTAR_CONV_ADJ), and
- * m*_S = c_S1 (B⁺² h / (u*⁵ |f|))^c_S2 under a stabilizing one B⁺, m* no more
- * than 10 (MSTAR_CAP of the OM4 configuration) and n* 0.06. With langmuirScheme
+ * m*_S = c_S1 (B⁺² h / (u*⁵ max(|f|, f_min)))^c_S2 under a stabilizing one B⁺,
+ * m* no more than 10 (MSTAR_CAP of the OM4 configuration) and n* 0.06. With langmuirScheme
  * 'rescale' the factor on m* is min(5, 1 + waves · 0.447 La^(−1.33)), La the
  * surface-layer Langmuir number over the depth h (MOM6's EPBL_LANGMUIR_SCHEME
  * RESCALE with LT_ENHANCE_COEF 0.447, LT_ENHANCE_EXP −1.33 and the five
@@ -126,7 +126,7 @@ import { SEAWATER, seawaterDensity, thermalExpansion, halineContraction } from '
  */
 export const FRICTION_PER_WIND = 1.19e-3, CALM_WIND = 1e-3, RETREAT_EKMAN = 0.7;
 export const ROTATION_LIMITS = ['algebraic', 'rh18'], RH18_NEUTRAL = { c2: 8, c3: -5 };
-export const MSTAR_SCHEMES = ['fixed', 'rh18'], RH18_ENERGY = { cN1: 0.275, cN2: 8, cN3: -5, cS1: 0.2, cS2: 0.4, cC: 0.667, nstar: 0.06, cap: 10 };
+export const MSTAR_SCHEMES = ['fixed', 'rh18'], RH18_ENERGY = { cN1: 0.275, cN2: 8, cN3: -5, cS1: 0.2, cS2: 0.4, cC: 0.667, nstar: 0.06, cap: 10, fMin: 2.5e-5 };
 export const LANGMUIR_ICE = ['none', 'tanh'], ICE_WAVE_DAMPING = 10;
 export const LANGMUIR_SCHEMES = ['factor', 'rescale'], LANGMUIR_RESCALE = { coefficient: 0.447, exponent: -1.33, cap: 5 };
 export function erfc(x) {
@@ -523,11 +523,11 @@ export function boundaryLayer({ h, T, S, K, ustar, f, dt, released = 0, buoyancy
     const factor = ustar > 0 && langmuir > 0 ? (rescale ? langmuirRescale(ustar, Math.max(depth, 1), waves) : 1 + (langmuirFactor(ustar, Math.max(depth, 1), langmuir) - 1) * waves) : 1;
     if (mstarScheme === 'rh18') {
       if (!(ustar > 0)) return RH18_ENERGY.nstar * convective;
-      const { cN1, cN2, cN3, cS1, cS2, cC, cap } = RH18_ENERGY, u3 = ustar * ustar * ustar, absf = Math.abs(f);
+      const { cN1, cN2, cN3, cS1, cS2, cC, cap, fMin } = RH18_ENERGY, u3 = ustar * ustar * ustar, absf = Math.abs(f);
       const decay = cN2 * Math.exp(cN3 * depth * absf / ustar), neutral = cN1 * decay / (1 + decay);
       const loss = Math.max(0, -buoyancy), gain = Math.max(0, buoyancy), convecting = loss + 2 * neutral * u3 / depth;
       const reduction = convecting > 0 ? 1 - cC * loss / convecting : 1;
-      const stable = cS1 * (gain * gain * depth / (u3 * ustar * ustar * Math.max(absf, 1e-20))) ** cS2;
+      const stable = gain > 0 ? cS1 * (gain * gain * depth / (u3 * ustar * ustar * Math.max(absf, fMin))) ** cS2 : 0;
       return rho0 * dt * Math.min(cap, neutral * reduction + stable) * factor * u3 + RH18_ENERGY.nstar * convective;
     }
     if (rotationLimit === 'rh18') {

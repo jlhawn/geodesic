@@ -13,7 +13,7 @@ import { basalMeltWgsl, baseFreezing, SHELF_MELT } from '../ocean/iceShelfMelt.m
 import { UPWELLING_FAST, UPWELLING_SLOW, UPWELLING_FAST_DEPTH, UPWELLING_SLOW_DEPTH } from '../frames.module.js';
 
 const waveFactor = (o) => (o.langmuirIce === 'tanh' ? 'select(1.0, 1.0 + (langmuirFactor(ustar, max(depth, 1.0)) - 1.0) * waves, ustar > 0.0)' : 'select(1.0, langmuirFactor(ustar, max(depth, 1.0)), ustar > 0.0 && waves)');
-const rescaleFactor = (o) => (o.langmuirIce === 'tanh' ? 'select(1.0, min(LTCAP, 1.0 + waves * LTCOEF * pow(langmuirInverse(ustar, max(depth, 1.0)), LTPOW)), ustar > 0.0)' : 'select(1.0, min(LTCAP, 1.0 + LTCOEF * pow(langmuirInverse(ustar, max(depth, 1.0)), LTPOW)), ustar > 0.0 && waves)');
+const rescaleFactor = (o) => (o.langmuirIce === 'tanh' ? 'select(1.0, langmuirRescale(ustar, max(depth, 1.0), waves), ustar > 0.0)' : 'select(1.0, langmuirRescale(ustar, max(depth, 1.0), 1.0), ustar > 0.0 && waves)');
 
 /*
  * The ocean of ocean/layered.module.js on the GPU: the ALE hybrid layers,
@@ -54,12 +54,12 @@ export const OCEAN_DEFAULTS = {
   minimumDepth: 50, flatDepth: 4000, thermoclineTilt: 0.3,
   density: 1025, specificHeat: 3985, referenceS: 35, gravity: 9.81,
   vorticityCentring: 0.5, iceSalinity: 5, iceStressTransmission: 0.8, iceDensity: 917, latentHeatFusion: 3.34e5, langmuir: 2, langmuirIce: 'tanh',
-  momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'pp81', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
+  momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'lmd94', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
   eddyDiffusivity: 1000, eddyTaperDepth: 200, eddyStructure: 'uniform', penetration: 'IB', mixedLayerRestratification: true, eddyTracers: 'donor', recordEddyFluxes: false,
   gustiness: 3,
   generator: 'hybrid', deepLayerMinima: 'default', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'centered', saltTiming: 'before',
-  backgroundLatitude: 'uniform', equatorialDiffusivity: 1e-6,
-  tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: false, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
+  backgroundLatitude: 'equatorial', equatorialDiffusivity: 1e-6,
+  tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: true, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
@@ -195,7 +195,7 @@ ${o.mstarScheme === 'rh18' ? `  let factor = ${o.langmuir > 0 ? (o.langmuirSchem
   let decay = RHcN2 * exp(RHcN3 * depth * absf / ustar); let neutral = RHcN1 * decay / (1.0 + decay);
   let loss = max(0.0, -buoyancy); let gain = max(0.0, buoyancy); let convecting = loss + 2.0 * neutral * u3 / depth;
   let reduction = select(1.0, 1.0 - RHcC * loss / convecting, convecting > 0.0);
-  let stable = RHcS1 * pow(gain * gain * depth / (u3 * ustar * ustar * max(absf, 1.0e-20)), RHcS2);
+  let stable = select(0.0, RHcS1 * pow(max(gain * gain * depth / (u3 * ustar * ustar * max(absf, RHfMin)), 1.0e-30), RHcS2), gain > 0.0);
   return RHO0 * dt * min(RHcap, neutral * reduction + stable) * factor * u3 + RHnstar * convective;` : o.rotationLimit === 'rh18' ? `  let decay = select(0.0, exp(RH18C3 * depth * abs(f) / max(ustar, 1.0e-12)), ustar > 0.0);
   let factor = ${o.langmuir > 0 ? waveFactor(o) : '1.0'};
   return RHO0 * dt * MSTAR * factor * ustar * ustar * ustar * (1.0 + RH18C2) * decay / (1.0 + RH18C2 * decay) + NSTAR * convective;` : `  let rotation = select(1.0e30, 1.0 + (depth * f / (EKMANF * ustar)) * (depth * f / (EKMANF * ustar)), ustar > 0.0);
@@ -281,9 +281,17 @@ ${edgeFlow(thickness, 'keptAfter += he * IN[uOff(k) + e]; keptDepth += he;')}  i
   let dc = MF[F_DC + e];
   var others: array<i32, MAXEE>; var weights: array<f32, MAXEE>; var live: array<bool, MAXEE>;
   for (var s = 0; s < MAXEE; s++) { let slot = MAXEE * e + s; others[s] = MI[EOE + slot]; weights[s] = MF[F_PVW + slot]; live[s] = OD[O_EMASK + others[s]] > 0.5; }
-  var floor = 0.0;
-  for (var k = 0; k < L; k++) { floor += OD[O_HEDGE + k * E + e]; }
-  let da = OD[O_DRAFT + a]; let db = OD[O_DRAFT + b]; var layerTop = 0.0; var uAbove = 0.0; var Ha = da; var Hb = db;
+  let da = OD[O_DRAFT + a]; let db = OD[O_DRAFT + b];
+  var floor = 0.0; var sumH = 0.0; var fHa = da; var fHb = db;
+  for (var k = 0; k < L; k++) {
+    let he = OD[O_HEDGE + k * E + e]; let ha = IN[hOff(k) + a]; let hb = IN[hOff(k) + b];
+    sumH += he;
+    let ra = fHa - da; let rb = fHb - db;
+    if (k == 0 || !(he <= THINEDGE || (he <= TOKENEDGE[k] && !(min(ra + ha, rb + hb) > max(ra, rb))))) { floor = sumH; }
+    fHa += ha; fHb += hb;
+  }
+  let dragDepth = min(floor, MOMDEPTH);
+  var layerTop = 0.0; var uAbove = 0.0; var Ha = da; var Hb = db;
   for (var k = 0; k < L; k++) {
     let n = k * E + e;
     let u = IN[uOff(k) + e];
@@ -298,8 +306,8 @@ ${edgeFlow(thickness, 'keptAfter += he * IN[uOff(k) + e]; keptDepth += he;')}  i
     var du = pv / dc - gradK - OGRAV * OD[O_GRADETA + e] - OGRAV / RHO0 * force / dc;
     let he = OD[O_HEDGE + n];
     if (k == 0) { du += OD[O_STRESS + e] / RHO0 / max(he, HMIN) - TOPDRAG * 0.5 * (OD[O_SHELF + a] + OD[O_SHELF + b]) * abs(u) * u / max(he, HMIN); }
-    let overlap = min(layerTop + he, floor) - max(layerTop, floor - MOMDEPTH);
-    if (overlap > 0.0) { du -= RBOT * abs(u) * u * (overlap / MOMDEPTH) / max(he, HMIN); }
+    let overlap = min(layerTop + he, floor) - max(layerTop, floor - dragDepth);
+    if (overlap > 0.0 && dragDepth > 0.0) { du -= RBOT * abs(u) * u * (overlap / dragDepth) / max(he, HMIN); }
     if (NU4O > 0.0) { du -= NU4O * OD[O_LAPB + n]; }
     let ra = Ha - da; let rb = Hb - db;
     if (k > 0 && (he <= THINEDGE || (he <= TOKENEDGE[k] && !(min(ra + ha, rb + hb) > max(ra, rb))))) { du = (uAbove - u) * P[2]; }
@@ -616,7 +624,7 @@ ${o.shelfMeltLayer > 0 ? `    var slab = 0.0; var sumT = 0.0; var sumS = 0.0;
     previous = wv; rPrev = rk; hPrev = hk; aPrev = ak; bPrev = bk;
   }
   CIK[L - 1] = 0.0; CINU[L - 1] = 0.0;
-  let convective = select(max(0.0, released), 0.0, capped${o.shelfMelt ? ' && !freezing' : ''}); let vstar = pow(ustar * ustar * ustar + convective / (RHO0 * dt), 1.0 / 3.0);
+  let convective = select(max(0.0, released), 0.0, capped${o.shelfMelt ? ' && !freezing' : ''}); let v3 = ustar * ustar * ustar + convective / (RHO0 * dt); let vstar = select(0.0, pow(max(v3, 1.0e-30), 1.0 / 3.0), v3 > 0.0);
   var depth = 0.0; var NL = 0;
   if (vstar > 0.0) {
     let lowest = min(BLFLOOR, H); let guess = OD[O_BLD + i]; let half = max(lowest, 0.5 * guess); let twice = min(H, 2.0 * guess);
@@ -793,7 +801,7 @@ ${windLines('1.0')}
 ${stokesLines}
   return min(LANGMUIR, sqrt(1.0 + inverse / 2.25 + inverse * inverse / 850.3056));
 }`;
-  const rescaleLines = o.langmuirScheme === 'rescale' ? `${constLine('LTCOEF', LANGMUIR_RESCALE.coefficient)} ${constLine('LTPOW', -0.5 * LANGMUIR_RESCALE.exponent)} ${constLine('LTCAP', LANGMUIR_RESCALE.cap)}\nfn langmuirInverse(ustar: f32, depth: f32) -> f32 {\n${windLines('0.0')}\n${stokesLines}\n  return inverse;\n}\n` : '';
+  const rescaleLines = o.langmuirScheme === 'rescale' ? `${constLine('LTCOEF', LANGMUIR_RESCALE.coefficient)} ${constLine('LTPOW', -0.5 * LANGMUIR_RESCALE.exponent)} ${constLine('LTCAP', LANGMUIR_RESCALE.cap)}\nfn langmuirInverse(ustar: f32, depth: f32) -> f32 {\n${windLines('0.0')}\n${stokesLines}\n  return inverse;\n}\nfn langmuirRescale(ustar: f32, depth: f32, waves: f32) -> f32 {\n  let inv = langmuirInverse(ustar, depth);\n  return select(1.0, min(LTCAP, 1.0 + waves * LTCOEF * pow(max(inv, 1.0e-30), LTPOW)), inv > 0.0);\n}\n` : '';
   const langmuirHead = o.langmuir > 0 ? `${constLine('LANGMUIR', o.langmuir)}\n${langmuirLines}\n${rescaleLines}` : '';
   const offsetLines = Object.entries(OD).filter(([k]) => k !== 'total').map(([k, v]) => `const O_${k}: i32 = ${v};`).join('\n');
   const bLines = Object.entries(B).filter(([k]) => k !== 'total').map(([k, v]) => `const B_${k}: i32 = ${v};`).join('\n');
@@ -1214,11 +1222,22 @@ ${K}  let i = ${idx}; if (i >= C) { return; }
     oBarotropicSetup: `${K}  let n = ${idx};
   if (n < C) { OD[B_BCUR + n] = OD[O_ETA + n]; }
   if (n < E) {
-    let e = n;
-    var sumH = 0.0; var transport = 0.0; var forcing = 0.0;
-    for (var k = 0; k < L; k++) { let he = OD[O_HEDGE + k * E + e]; sumH += he; transport += he * IN[uOff(k) + e]; forcing += he * (OUT[uOff(k) + e] + OGRAV * OD[O_GRADETA + e]); }
+    let e = n; let a = MI[COE + 2 * e]; let b = MI[COE + 2 * e + 1];
+    let da = OD[O_DRAFT + a]; let db = OD[O_DRAFT + b];
+    var sumH = 0.0; var transport = 0.0; var activeFlow = 0.0; var forcing = 0.0; var Ha = da; var Hb = db;
+    for (var k = 0; k < L; k++) {
+      let he = OD[O_HEDGE + k * E + e]; let uk = IN[uOff(k) + e];
+      let ha = IN[hOff(k) + a]; let hb = IN[hOff(k) + b];
+      let ra = Ha - da; let rb = Hb - db;
+      let isPinned = k > 0 && (he <= THINEDGE || (he <= TOKENEDGE[k] && !(min(ra + ha, rb + hb) > max(ra, rb))));
+      sumH += he; transport += he * uk;
+      if (isPinned) { forcing += he * OUT[uOff(k) + e]; }
+      else { activeFlow += he * uk; forcing += he * (OUT[uOff(k) + e] + OGRAV * OD[O_GRADETA + e]); }
+      Ha += ha; Hb += hb;
+    }
     let onOcean = OD[O_EMASK + e] > 0.5;
     OD[B_BCUR + C + e] = select(0.0, transport, onOcean);
+    OD[B_BTRIALA + C + e] = select(0.0, activeFlow, onOcean);
     OD[O_SLOW + e] = select(0.0, forcing, onOcean);
     OD[O_DEPTHEDGE + e] = sumH;
   }
@@ -1226,7 +1245,7 @@ ${K}  let i = ${idx}; if (i >= C) { return; }
     oBarotropicCoriolis: `${K}  let e = ${idx}; if (e >= E) { return; }
   if (OD[O_EMASK + e] < 0.5) { return; }
   var sum = 0.0;
-  for (var s = 0; s < MAXEE; s++) { let slot = MAXEE * e + s; let other = MI[EOE + slot]; sum += MF[F_PVW + slot] * OD[B_BCUR + C + other] * 0.5 * (OD[O_FEDGE + e] + OD[O_FEDGE + other]); }
+  for (var s = 0; s < MAXEE; s++) { let slot = MAXEE * e + s; let other = MI[EOE + slot]; sum += MF[F_PVW + slot] * OD[B_BTRIALA + C + other] * 0.5 * (OD[O_FEDGE + e] + OD[O_FEDGE + other]); }
   OD[O_SLOW + e] -= sum / MF[F_DC + e];
 }`,
     /*
@@ -1304,9 +1323,9 @@ ${o.drift ? `  let arrived = OD[O_ARRIVED + i] > 0.5;
 `}  let t0 = base + select(0.0, held / (RHOCP * IN[hOff(0) + i]), held != 0.0);
   let gi = gcell(i);
   let light = PH[PH_PEN + gi];
-${o.mstarScheme === 'rh18' ? `  { let h0 = max(IN[hOff(0) + i], 1.0e-6); let s0 = IN[wOff(0) + i] / h0 + SREF;
+${o.mstarScheme === 'rh18' ? `  { let h0 = max(IN[hOff(0) + i], 1.0e-6);
     OD[O_HEATIN + i] = h0 * (t0 - OD[O_PREVT0 + i]) + light / RHOCP;
-    OD[O_SALTIN + i] = s0 * OD[O_FRESH + i] / 1000.0 + (s0 - ICESAL) * (iceVolume(i) - OD[O_PREVVOL + i]) * ICEDENS / 1000.0; }
+    OD[O_SALTIN + i] = SREF * OD[O_FRESH + i] / 1000.0 + (SREF - ICESAL) * (iceVolume(i) - OD[O_PREVVOL + i]) * ICEDENS / 1000.0; }
 ` : ''}  if (light == 0.0) { return; }
   let taken = PH[PH_TRANS + gi];
   var given = 0.0; var last = 0;
@@ -1368,11 +1387,10 @@ ${K}  let t = i32(id.x);
 }`,
     oSurfaceSalt: `${K}  let i = ${idx}; if (i >= C) { return; }
   if (OD[O_CMASK + i] < 0.5 || OD[O_SHELF + i] > 0.5) { return; }
-  let s = IN[wOff(0) + i] / IN[hOff(0) + i] + SREF;
-  var w = IN[wOff(0) + i] + s * OD[O_FRESH + i] / 1000.0;
+  var w = IN[wOff(0) + i] + SREF * OD[O_FRESH + i] / 1000.0;
   let volume = iceVolume(i);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
-  w += (s - ICESAL) * grown;
+  w += (SREF - ICESAL) * grown;
   IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], w);
   OD[O_FRESH + i] = 0.0;
   OD[O_PREVVOL + i] = volume;
@@ -1384,8 +1402,7 @@ ${K}  let t = i32(id.x);
   let calved = OD[O_CALVED + i];
   if (calved != 0.0) {
     let keep = OD[O_POOLS + 8 + pool];
-    let s = IN[wOff(0) + i] / IN[hOff(0) + i] + SREF;
-    IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], IN[wOff(0) + i] + s * (1.0 - keep) * calved / 1000.0);
+    IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], IN[wOff(0) + i] + SREF * (1.0 - keep) * calved / 1000.0);
     IN[qOff(0) + i] -= OLFUS * keep * calved / RHOCP;
     OD[O_CALVED + i] = 0.0;
   }
@@ -1395,11 +1412,10 @@ ${K}  let t = i32(id.x);
   let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
   if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
   let keep = OD[O_POOLS + 8 + pool]; let calved = OD[O_CALVED + i];
-  let s = IN[wOff(0) + i] / IN[hOff(0) + i] + SREF;
-  var w = IN[wOff(0) + i] + s * (OD[O_FRESH + i] + (1.0 - keep) * calved) / 1000.0;
+  var w = IN[wOff(0) + i] + SREF * (OD[O_FRESH + i] + (1.0 - keep) * calved) / 1000.0;
   let volume = iceVolume(i);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
-  w += (s - ICESAL) * grown;
+  w += (SREF - ICESAL) * grown;
   w = max(-SREF * IN[hOff(0) + i], w);
   IN[wOff(0) + i] = w;
   OD[O_FRESH + i] = 0.0;
