@@ -65,7 +65,7 @@ function uniformColumn(east = 10, north = 0) {
   return column;
 }
 
-for (const [name, o, byHand] of [['the IFS’s constants', OROGRAPHY_DEFAULTS, 4 * 1.23 / 3], ['Lott and Miller’s constants', LOTT_MILLER, 1 / 3]]) test(`a uniform flow normal to a ridge: the blocking height, the blocked drag and the wave stress by hand, ${name}`, () => {
+for (const [name, o, byHand] of [['the IFS’s constants', OROGRAPHY_DEFAULTS, 4 * 0.3 / 3], ['Lott and Miller’s constants', LOTT_MILLER, 1 / 3]]) test(`a uniform flow normal to a ridge: the blocking height, the blocked drag and the wave stress by hand, ${name}`, () => {
   const column = uniformColumn(), K = column.z.length, g = column.g;
   const sub = { deviation: 200, anisotropy: 0, orientation: 0, slope: 0.02 };
   const out = orographicColumn(sub, column, o);

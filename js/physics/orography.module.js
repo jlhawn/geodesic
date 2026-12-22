@@ -62,7 +62,7 @@ import { cellVector } from '../dynamics/operators.module.js';
  * lost per unit area and time, the stress on the ground along the edge's
  * normal (N/m²).
  */
-export const OROGRAPHY_DEFAULTS = { blockingDrag: 2, waveDrag: 1.23, criticalHeight: 0.5, criticalRichardson: 0.25, effectiveHeight: 2 };
+export const OROGRAPHY_DEFAULTS = { blockingDrag: 2, waveDrag: 0.3, criticalHeight: 0.5, criticalRichardson: 0.25, effectiveHeight: 2 };
 export const LOTT_MILLER = { blockingDrag: 1, waveDrag: 1, criticalHeight: 0.5, criticalRichardson: 0.25, effectiveHeight: 1 };
 export const OROGRAPHY_CONSTANTS = { cy41r2: { ...OROGRAPHY_DEFAULTS, waveDrag: 0.3 } };
 

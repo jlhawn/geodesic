@@ -245,8 +245,9 @@ function profileColumns(extra) {
 }
 
 test('the K-profile options: profileHeight \'ground\' takes the profile\'s z and h from the ground, stableProfile \'holtslagBoville\' divides a stable column\'s profile by 1 + 5 z/L (5 + z/L above z/L = 1), and prandtlCoefficient is the a of Pr', () => {
-  const base = profileColumns({}), ground = profileColumns({ profileHeight: 'ground' }), stable = profileColumns({ stableProfile: 'holtslagBoville' }), plain = profileColumns({ prandtlCoefficient: 0 });
-  const counter = profileColumns({ countergradient: 7.2 }), counterGround = profileColumns({ countergradient: 7.2, profileHeight: 'ground' }), capped = profileColumns({ velocityScale: 'capped' }), cappedGround = profileColumns({ velocityScale: 'capped', profileHeight: 'ground' });
+  const legacy = { profileHeight: 'midpoint', stableProfile: 'flat', prandtlCoefficient: 7.2 };
+  const base = profileColumns(legacy), ground = profileColumns({ ...legacy, profileHeight: 'ground' }), stable = profileColumns({ ...legacy, stableProfile: 'holtslagBoville' }), plain = profileColumns({ ...legacy, prandtlCoefficient: 0 });
+  const counter = profileColumns({ ...legacy, countergradient: 7.2 }), counterGround = profileColumns({ ...legacy, countergradient: 7.2, profileHeight: 'ground' }), capped = profileColumns({ ...legacy, velocityScale: 'capped' }), cappedGround = profileColumns({ ...legacy, velocityScale: 'capped', profileHeight: 'ground' });
   const { core: c, boundaryLayer: layer } = base, { K: nK, C: nC, g: grav, cp, geopotential: phi, exnerLayer, exnerLower } = c.diagnostics, thetaV = c.arrays.thetaV;
   const shape = (z, h) => z * (1 - z / h) ** 2, mixed = (B0, ustar, h) => Math.cbrt(ustar ** 3 + 0.6 * B0 * h);
   const prandtl = (B0, ustar, h, a) => Math.pow(1 + 1.5 * 0.4 * B0 * h / ustar ** 3, -1 / 6) + a * 0.4 * 0.1 * Math.cbrt(B0 * h) / mixed(B0, ustar, h);
@@ -323,7 +324,7 @@ test('momentum mixing brings wind down to the surface layer and changes each edg
 
 test('a warm or moist sea surface deepens the momentum mixing; a cool one keeps the neutral profile', () => {
   const { exnerLayer, sigmaMid, kappa } = core.diagnostics;
-  const neutralLayer = createBoundaryLayer(mesh, core, { diagnoseFirst: false, turbulence: 'dry', stability: false }), bulkLayer = createBoundaryLayer(mesh, core, { diagnoseFirst: false, turbulence: 'dry', velocityScale: 'capped' });
+  const neutralLayer = createBoundaryLayer(mesh, core, { diagnoseFirst: false, turbulence: 'dry', stability: false, profileHeight: 'midpoint', stableProfile: 'flat' }), bulkLayer = createBoundaryLayer(mesh, core, { diagnoseFirst: false, turbulence: 'dry', velocityScale: 'capped', profileHeight: 'midpoint', stableProfile: 'flat' });
   const sum = (layer) => { let s = 0; for (let k = layer.kTop; k < K - 1; k++) s += layer.mixing[k * C]; return s; };
   const compare = (offset, humidity) => {
     const state = column(300, -1e-3, 8, 1000);
@@ -532,7 +533,7 @@ test('the shear term comes in continuously with the surface buoyancy flux: w_e f
 async function engines(entrainment, extra = {}) {
   const { createGpuCore } = await import('../js/gpu/core.gpu.js');
   const levels = sigmaInterfaces('bl34');
-  const pair = createModel(new Grid(16), { ocean: false, levels, boundaryLayer: { diagnoseFirst: false, entrainment, turbulence: 'dry', ...extra }, surface: { exchange: 'fixed', ...PREVIOUS_SURFACE } });
+  const pair = createModel(new Grid(16), { ocean: false, levels, radiation: { aerosol: 'flat' }, boundaryLayer: { diagnoseFirst: false, entrainment, turbulence: 'dry', ...extra }, surface: { exchange: 'fixed', ...PREVIOUS_SURFACE } });
   const { core: c, mesh: m, state, radiation, moist, boundaryLayer: layer } = pair;
   const { K: nK, C: nC, E: nE, exnerLayer, sigmaMid, kappa, geopotential: phi, g: grav } = c.diagnostics;
   const [pi, theta, u, surfaceT, q, qc] = state;
@@ -563,7 +564,7 @@ async function engines(entrainment, extra = {}) {
   c.diagnose(pi, theta, q, qc);
   const { piSigmaDot, exnerLower } = c.diagnostics;
   for (let k = 1; k < nK; k++) for (let i = 0; i < nC; i++) piSigmaDot[k * nC + i] = Math.fround(0.6 * (random() - 0.4));
-  const gpu = await createGpuCore(m, { levels, physics: { diagnoseFirst: false, entrainment, turbulence: 'dry', surfaceExchange: 'fixed', exchangeOptions: PREVIOUS_SURFACE, ...extra } });
+  const gpu = await createGpuCore(m, { levels, physics: { aerosol: 'flat', diagnoseFirst: false, entrainment, turbulence: 'dry', surfaceExchange: 'fixed', virtualDensity: false, exchangeOptions: PREVIOUS_SURFACE, ...extra } });
   const { device, buffers, kernels } = gpu, dt = 900;
   gpu.upload(state);
   device.queue.writeBuffer(buffers.D, 4 * gpu.layout.D.PSD, Float32Array.from(piSigmaDot));
@@ -817,9 +818,10 @@ test('the cumulus-capped rule matches between the engines: the cumulus columns c
 });
 
 test('the countergradient, velocityScale \'holtslagBoville\' and the K-profile options match between the engines on the random columns, alone and together: each interface\'s ρK a w* / (w_m² h), the kinematic surface fluxes, the coefficients that mix momentum and those that mix heat and water, and θ, q, qc and the wind after the step and what each option changes in them', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const holtslag = { velocityScale: 'holtslagBoville' }, built = new Map();
+  const legacy = { profileHeight: 'midpoint', stableProfile: 'flat', prandtlCoefficient: 7.2 };
+  const holtslag = { ...legacy, velocityScale: 'holtslagBoville' }, built = new Map();
   const build = async (options) => { const key = JSON.stringify(options); if (!built.has(key)) built.set(key, await engines({}, options)); return built.get(key); };
-  const cases = ['dry', 'moist'].flatMap((turbulence) => [['countergradient', { velocityScale: 'capped', countergradient: 7.2, turbulence }, { velocityScale: 'capped', turbulence }], ['holtslagBoville', { ...holtslag, turbulence }, { velocityScale: 'capped', turbulence }], ['holtslagBoville with the countergradient', { ...holtslag, countergradient: 7.2, turbulence }, { ...holtslag, turbulence }], ['the K-profile from the ground with the stable φ and a Prandtl a of 0', { ...holtslag, profileHeight: 'ground', stableProfile: 'holtslagBoville', prandtlCoefficient: 0, turbulence }, { ...holtslag, turbulence }], ['the K-profile from the ground with the stable φ and the countergradient', { ...holtslag, countergradient: 7.2, profileHeight: 'ground', stableProfile: 'holtslagBoville', turbulence }, { ...holtslag, countergradient: 7.2, turbulence }]].map((c) => [turbulence, ...c]));
+  const cases = ['dry', 'moist'].flatMap((turbulence) => [['countergradient', { ...legacy, velocityScale: 'capped', countergradient: 7.2, turbulence }, { ...legacy, velocityScale: 'capped', turbulence }], ['holtslagBoville', { ...holtslag, turbulence }, { ...legacy, velocityScale: 'capped', turbulence }], ['holtslagBoville with the countergradient', { ...holtslag, countergradient: 7.2, turbulence }, { ...holtslag, turbulence }], ['the K-profile from the ground with the stable φ and a Prandtl a of 0', { ...holtslag, profileHeight: 'ground', stableProfile: 'holtslagBoville', prandtlCoefficient: 0, turbulence }, { ...holtslag, turbulence }], ['the K-profile from the ground with the stable φ and the countergradient', { ...holtslag, countergradient: 7.2, profileHeight: 'ground', stableProfile: 'holtslagBoville', turbulence }, { ...holtslag, countergradient: 7.2, turbulence }]].map((c) => [turbulence, ...c]));
   for (const [turbulence, name, onOptions, baseOptions] of cases) {
     const on = await build(onOptions), base = await build(baseOptions), label = `${turbulence}, ${name}`;
     const { K: nK, C: nC, E: nE, kTop, mesh: m } = on, carries = !!on.cpu.nonlocal, scalars = !!on.cpu.scalarMixing;

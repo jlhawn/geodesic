@@ -273,7 +273,7 @@ export function physicsConstants(o) {
   if (deckResolved !== 'added' && deckResolved !== 'above') throw new Error(`deckResolved must be 'added' or 'above', not ${deckResolved}`);
   if (deckResolved === 'above' && !(o.mixedLayerDeck && o.prognosticHeight)) throw new Error(`deckResolved 'above' needs the mixed-layer deck with its prognostic height`);
   if (o.deckRest !== 'depth' && o.deckRest !== 'inversion' && o.deckRest !== 'regime') throw new Error(`deckRest must be 'depth', 'inversion' or 'regime', not ${o.deckRest}`);
-  if (typeof (o.deckReentry ?? false) !== 'boolean') throw new Error(`deckReentry is true or false, not ${o.deckReentry}`);
+  if (typeof (o.deckReentry ?? true) !== 'boolean') throw new Error(`deckReentry is true or false, not ${o.deckReentry}`);
   if (![0, 1, 2].includes(o.subsidenceSmoothing)) throw new Error(`subsidenceSmoothing must be 0, 1 or 2, not ${o.subsidenceSmoothing}`);
   for (const retired of RETIRED_OPTIONS) if (retired in o) throw new Error(`${retired} belongs to the retired Betts–Miller convection; the plume is the only scheme`);
   if (o.cumulusSource !== 'mean' && o.cumulusSource !== 'lowest') throw new Error(`cumulusSource must be 'mean' or 'lowest', not ${o.cumulusSource}`);
@@ -2922,7 +2922,7 @@ fn blProfile(z: f32, h: f32, scale: f32, buoyancy: f32, friction: f32) -> f32 {
   return [...K_PROFILE_ANCHORS, ['fn blPrandtl(', `${helpers}fn blPrandtl(`], ['+ 7.2 * KARMAN * 0.1 * pow(buoyancy * h, 1.0 / 3.0) / mixed;', `+ ${Number(prandtlCoefficient).toExponential(9)} * KARMAN * 0.1 * pow(buoyancy * h, 1.0 / 3.0) / mixed;`]]
     .reduce((text, [from, to]) => replacedOnce(text, from, to), calls.join('blNonlocal(i, pi, zb, h, scale / prandtl, buoyancy, friction, lift); }'));
 }
-export function boundaryLayerDiagnosis(body, { diagnoseFirst = DIAGNOSE_FIRST, surfaceExcess = 0, profileHeight = 'midpoint', stableProfile = 'flat', prandtlCoefficient = 7.2 } = {}) {
+export function boundaryLayerDiagnosis(body, { diagnoseFirst = DIAGNOSE_FIRST, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 0 } = {}) {
   if (typeof diagnoseFirst !== 'boolean') throw new Error(`boundaryLayer.diagnoseFirst is true or false, not ${JSON.stringify(diagnoseFirst)}`);
   if (!(surfaceExcess >= 0)) throw new Error(`surfaceExcess must be 0 or more, not ${surfaceExcess}`);
   if (profileHeight !== 'midpoint' && profileHeight !== 'ground') throw new Error(`profileHeight must be 'midpoint' or 'ground', not ${profileHeight}`);

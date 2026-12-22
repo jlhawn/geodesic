@@ -30,7 +30,7 @@ test('the orography constants \'cy41r2\' take the IFS\'s operational G, 0.3, ove
 
 test('with \'cy41r2\' an unblocked ridge launches 0.3/1.23 of the default\'s wave stress and the same blocking', () => {
   const sub = { deviation: 200, anisotropy: 1, orientation: Math.PI / 2, slope: 0.02 };
-  const base = orographicColumn(sub, ridgeColumn(), OROGRAPHY_DEFAULTS), ifs = orographicColumn(sub, ridgeColumn(), OROGRAPHY_CONSTANTS.cy41r2);
+  const base = orographicColumn(sub, ridgeColumn(), { ...OROGRAPHY_DEFAULTS, waveDrag: 1.23 }), ifs = orographicColumn(sub, ridgeColumn(), OROGRAPHY_CONSTANTS.cy41r2);
   assert.ok(base.launch > 0, `the default launches ${base.launch} N/m²`);
   assert.ok(Math.abs(ifs.launch / base.launch - 0.3 / 1.23) < 1e-12, `launch ratio ${ifs.launch / base.launch}`);
   assert.equal(ifs.blocking, base.blocking);

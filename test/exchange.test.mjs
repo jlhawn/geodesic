@@ -324,7 +324,7 @@ test('both engines take seaHumidity alike: from one state the first step\'s evap
 test('surface.virtualDensity lowers the evaporation alike on both engines: the first step, and with the sea skin and the boundary layer diagnosed after the deposit the second', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   for (const [label, skin, steps, boundaryLayer] of [['first step', {}, 1, {}], ['sea skin, second step, with the boundary layer diagnosed after the deposit', { warmLayer: true, coolSkin: true }, 2, PREVIOUS_BOUNDARY_LAYER]]) {
     const runs = [];
-    for (const surface of [{ virtualDensity: true, ...skin }, skin]) {
+    for (const surface of [{ virtualDensity: true, ...skin }, { virtualDensity: false, ...skin }]) {
       const cpu = prepare(createModel(new Grid(16), { topography, surface, boundaryLayer })), gpu = prepare(await createGpuModel(new Grid(16), { topography, surface, boundaryLayer }));
       for (let n = 0; n < steps; n++) { cpu.step(900); await gpu.step(900); }
       await gpu.settle(); await gpu.sync();
@@ -395,7 +395,7 @@ test('surface.virtualDensity takes the moist density alike on both engines in th
   const boundaryLayer = { countergradient: 7.2 }, moist = { fogDroplets: null, fogDepositionLimit: 1e-3 };
   for (const [label, exchange] of [['roughness', {}], ['fixed', { exchange: 'fixed' }]]) {
     const names = label === 'roughness' ? ['SDRAG', 'CGH', 'CGW', 'FOG'] : ['CGH', 'CGW'], runs = [];
-    for (const surface of [{ ...exchange, virtualDensity: true }, exchange]) {
+    for (const surface of [{ ...exchange, virtualDensity: true }, { ...exchange, virtualDensity: false }]) {
       const cpu = prepare(createModel(new Grid(16), { topography, surface, boundaryLayer: { ...boundaryLayer, ...PREVIOUS_BOUNDARY_LAYER }, moist })), gpu = prepare(await createGpuModel(new Grid(16), { topography, surface, boundaryLayer: { ...boundaryLayer, ...PREVIOUS_BOUNDARY_LAYER }, moist }));
       cpu.step(900); await gpu.step(900); await gpu.settle(); await gpu.sync();
       const { nCells: C, nEdges: E } = cpu.mesh, PH = gpu.gpu.layout.PH, lowest = (cpu.core.K - 1) * E, bl = cpu.boundaryLayer;
@@ -447,7 +447,7 @@ test('surface.virtualDensity takes the moist density alike on both engines in th
 
 test('surface.virtualDensity takes the moist density alike on both engines at the default order under the fixed exchange: the boundary layer\'s kinematic surface fluxes and the lowest wind, outside the cells where the lowest layer\'s humidity or the step\'s convective rain parts between the engines in either run', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   const boundaryLayer = { countergradient: 7.2 }, moist = { fogDroplets: null, fogDepositionLimit: 1e-3 }, names = ['CGH', 'CGW'], runs = [];
-  for (const surface of [{ exchange: 'fixed', virtualDensity: true }, { exchange: 'fixed' }]) {
+  for (const surface of [{ exchange: 'fixed', virtualDensity: true }, { exchange: 'fixed', virtualDensity: false }]) {
     const cpu = prepare(createModel(new Grid(16), { topography, surface, boundaryLayer, moist })), gpu = prepare(await createGpuModel(new Grid(16), { topography, surface, boundaryLayer, moist }));
     cpu.step(900); await gpu.step(900); await gpu.settle(); await gpu.sync();
     const { nCells: C, nEdges: E } = cpu.mesh, PH = gpu.gpu.layout.PH, lowest = (cpu.core.K - 1) * E, low = (cpu.core.K - 1) * C, bl = cpu.boundaryLayer;
@@ -495,19 +495,20 @@ test('both engines refuse under boundaryLayer the options they take from the sur
 });
 
 test('the boundary layer\'s K-profile options, diagnoseFirst, surfaceExcess and the subsidence share, and its search ceiling raised and lowered, move both engines\' mixing alike through two model steps, in stable, convective and entraining columns apart and at their lowest interface, under the roughness and the fixed exchange, a column the engines part counting as a knife edge where an f32-rounded CPU twin comes within a hundredth of that gap of the GPU and every other interface parts by under 1 %, or where the countergradient\'s lowest interface lies between a tenth of each engine\'s depth in the geometry the CPU laid it on', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const legacy = { profileHeight: 'midpoint', stableProfile: 'flat', prandtlCoefficient: 7.2 };
   const cases = [
-    ['defaults', {}, []],
+    ['defaults', legacy, []],
     ['ground, stable profile, Prandtl coefficient 3.6, countergradient', { profileHeight: 'ground', stableProfile: 'holtslagBoville', prandtlCoefficient: 3.6, countergradient: 7.2 }, ['mixing stable', 'mixing convective', 'scalarMixing stable', 'scalarMixing convective']],
-    ['ground, capped scale, countergradient', { profileHeight: 'ground', velocityScale: 'capped', countergradient: 7.2 }, ['mixing stable', 'mixing convective']],
-    ['stable profile, Prandtl coefficient 3.6', { stableProfile: 'holtslagBoville', prandtlCoefficient: 3.6 }, ['mixing stable', 'scalarMixing stable', 'scalarMixing convective']],
-    ['capped scale, countergradient', { velocityScale: 'capped', countergradient: 7.2 }, ['mixing convective']],
-    ['diagnosed after the deposit, surfaceExcess 8.5', { diagnoseFirst: false, surfaceExcess: 8.5 }, ['mixing stable', 'mixing convective', 'scalarMixing convective']],
-    ['the subsidence share', { entrainment: { subsidence: true } }, []],
-    ['the search ceiling raised to sigma 0.3', { searchTop: 0.3 }, []],
-    ['the search ceiling lowered to sigma 0.9', { searchTop: 0.9 }, ['mixing convective']],
+    ['ground, capped scale, countergradient', { ...legacy, profileHeight: 'ground', velocityScale: 'capped', countergradient: 7.2 }, ['mixing stable', 'mixing convective']],
+    ['stable profile, Prandtl coefficient 3.6', { ...legacy, stableProfile: 'holtslagBoville', prandtlCoefficient: 3.6 }, ['mixing stable', 'scalarMixing stable', 'scalarMixing convective']],
+    ['capped scale, countergradient', { ...legacy, velocityScale: 'capped', countergradient: 7.2 }, ['mixing convective']],
+    ['diagnosed after the deposit, surfaceExcess 8.5', { ...legacy, diagnoseFirst: false, surfaceExcess: 8.5 }, ['mixing stable', 'mixing convective', 'scalarMixing convective']],
+    ['the subsidence share', { ...legacy, entrainment: { subsidence: true } }, []],
+    ['the search ceiling raised to sigma 0.3', { ...legacy, searchTop: 0.3 }, []],
+    ['the search ceiling lowered to sigma 0.9', { ...legacy, searchTop: 0.9 }, ['mixing convective']],
   ];
   const apartBound = { stable: 1e-3, convective: 5e-4, entraining: 1e-3 }, failures = [], KNIFE_CUT = 1e-2, CUT_SLACK = 1e-4;
-  for (const [label, surface] of [['roughness', {}], ['fixed', { exchange: 'fixed' }]]) {
+  for (const [label, surface] of [['roughness', { virtualDensity: false }], ['fixed', { exchange: 'fixed', virtualDensity: false }]]) {
     const runs = {};
     let C = 0, K = 0, kTop = Infinity, g = 0, ground = null;
     for (const [name, boundaryLayer] of cases) {
@@ -674,7 +675,7 @@ test('the offline surface exchange diagnoses the state as it stands and takes no
 test('the GPU\'s boundary-layer diagnosis refuses a D_EXL read, which would take the last RK stage\'s exner, and its options leave none', async () => {
   const { PHYSICS_KERNELS, boundaryLayerDiagnosis } = await import('../js/gpu/physics.gpu.js');
   const body = PHYSICS_KERNELS.pblDiagnose;
-  assert.equal(boundaryLayerDiagnosis(body, { diagnoseFirst: false }), body);
+  assert.equal(boundaryLayerDiagnosis(body, PREVIOUS_BOUNDARY_LAYER), body);
   for (const options of [{ profileHeight: 'ground' }, { profileHeight: 'ground', stableProfile: 'holtslagBoville', prandtlCoefficient: 3.6, diagnoseFirst: true, surfaceExcess: 8.5 }]) assert.ok(boundaryLayerDiagnosis(body, options).includes('blLift'));
   assert.throws(() => boundaryLayerDiagnosis(body.replace('fn blExchange(', 'fn blStale(i: i32) -> f32 { return D[D_EXL + i]; }\nfn blExchange('), {}), /reads D_EXL/);
 });
@@ -695,13 +696,13 @@ test('both coupled engines hand the air the same sea velocity under surface.rela
   const configs = [
     ['drift', { surface: { relativeWind: true }, boundaryLayer: PREVIOUS_BOUNDARY_LAYER }],
     ['no drift', { surface: { relativeWind: true }, ocean: { iceDrift: false }, boundaryLayer: PREVIOUS_BOUNDARY_LAYER }],
-    ['fixed exchange', { surface: { exchange: 'fixed' } }],
-    ['fixed exchange, gustiness 6', { surface: { exchange: 'fixed', gustiness: 6 } }],
+    ['fixed exchange', { surface: { exchange: 'fixed', virtualDensity: false } }],
+    ['fixed exchange, gustiness 6', { surface: { exchange: 'fixed', gustiness: 6, virtualDensity: false } }],
     ['fixed exchange, virtualDensity', { surface: { exchange: 'fixed', virtualDensity: true } }],
   ];
   const flows = {}, drifts = {}, failures = [], report = [];
   for (const [name, { surface, ocean = {}, boundaryLayer = {} }] of configs) {
-    const options = { topography, surface, boundaryLayer, ocean: { everySteps: 2, ...ocean } };
+    const options = { topography, surface, boundaryLayer, ocean: { everySteps: 2, isoneutralDiffusion: false, ...ocean } };
     const cpu = prepare(createModel(new Grid(16), options)), gpu = prepare(await createGpuModel(new Grid(16), options));
     for (let n = 0; n < 8; n++) { cpu.step(900); await gpu.step(900); }
     await gpu.settle(); await gpu.sync();
@@ -738,7 +739,7 @@ test('both coupled engines hand the air the same sea velocity under surface.rela
   const flows = {}, report = [], failures = [];
   let mesh = null;
   for (const [name, ocean] of [['drift', {}], ['no drift', { iceDrift: false }]]) {
-    const options = { topography, surface: { relativeWind: true }, ocean: { everySteps: 2, ...ocean } };
+    const options = { topography, surface: { relativeWind: true }, ocean: { everySteps: 2, isoneutralDiffusion: false, ...ocean } };
     const cpu = prepare(createModel(new Grid(16), options)), gpu = prepare(await createGpuModel(new Grid(16), options)), decisions = decisionTracker(cpu.core.K, cpu.mesh.nCells);
     for (let n = 0; n < 8; n++) { cpu.step(900); await gpu.step(900); decisions.check(cpuDecisions(cpu), gpuDecisions(await gpu.gpu.download(), await gpu.gpu.downloadPhysics())); }
     await gpu.settle(); await gpu.sync();

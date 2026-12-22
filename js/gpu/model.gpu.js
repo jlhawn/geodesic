@@ -98,7 +98,7 @@ export async function createGpuModel(gridOrMesh, {
   const physics = {
     ...radiation, ...ice, ...moist, ...boundaryLayer,
     ...Object.fromEntries(AGEING_OPTIONS.map((key) => [key, ageingOf(geography ? landOptions : ice, key)])),
-    orography: subgrid ? orography : false, formDrag, dragEvery, surfaceExchange: mode, implicitDrag, relativeWind: relativeWindOf(surface, implicitDrag), virtualDensity: surface.virtualDensity === true, exchangeOptions: exchangeOptions(surface),
+    orography: subgrid ? orography : false, formDrag, dragEvery, surfaceExchange: mode, implicitDrag, relativeWind: relativeWindOf(surface, implicitDrag), virtualDensity: surface.virtualDensity !== false, exchangeOptions: exchangeOptions(surface),
     penetration: oceanOptions !== false && !!{ ...OCEAN_DEFAULTS, ...oceanOptions }.penetration,
     keepSmallIce: ice.keepSmallIce ?? (oceanOptions !== false && iceDriftMoves({ iceDrift: COUPLED_ICE_DRIFT, ...oceanOptions }.iceDrift)),
     iceExchange: oceanExchange ?? ice.iceExchange ?? DEFAULT_ICE_EXCHANGE,
@@ -114,10 +114,10 @@ export async function createGpuModel(gridOrMesh, {
   const gpu = await createGpuCore(mesh, { levels, nu4, nu4Theta: nu4, divergenceDamping, ...dynamicsOptions(dynamics), physics, gustiness: surface.gustiness ?? 3, topSigma: surface.topSigma ?? TOP_DRAG.sigma, topDragDays: surface.topDragDays ?? TOP_DRAG.days, spongeRates: sponge, spongeMeanRates: lidFriction, gravityWaves, surfaceGeopotential: phis, registerLength: packing ? oceanStateLength(packing.C, packing.E, oceanOptions) : 0, lake: !!lakeCpu });
   const oceanlessCells = oceanOptions === false ? ice.oceanCells ?? new Uint8Array(mesh.nCells) : null;
   const seaIce = createSeaIce(mesh, { keepSmallIce: physics.keepSmallIce, ...ice, ...(oceanlessCells ? { oceanCells: oceanlessCells } : {}), iceExchange: physics.iceExchange });
-  const radiationCpu = createRadiation(mesh, core, { surfaceLayer: mode === 'roughness', ...(surface.gustiness !== undefined && !(exchange && exchange.gusty) ? { gustiness: surface.gustiness } : {}), ...radiation, radiationEvery: 1 });
-  const surfaceCpu = createSurface(mesh, core, { topSigma: TOP_DRAG.sigma, topDragDays: TOP_DRAG.days, ...surface });
+  const radiationCpu = createRadiation(mesh, core, { surfaceLayer: mode === 'roughness', virtualDensity: physics.virtualDensity, ...(surface.gustiness !== undefined && !(exchange && exchange.gusty) ? { gustiness: surface.gustiness } : {}), ...radiation, radiationEvery: 1 });
+  const surfaceCpu = createSurface(mesh, core, { topSigma: TOP_DRAG.sigma, topDragDays: TOP_DRAG.days, virtualDensity: physics.virtualDensity, ...surface });
   const seaFlow = physics.relativeWind ? new Float64Array(mesh.nEdges) : null;
-  const moistCpu = createMoistPhysics(mesh, core, { ...(radiationCpu.aerosolFields ? { aerosolFields: radiationCpu.aerosolFields } : {}), ...Object.fromEntries(['liquidTemperature', 'iceTemperature', 'phaseExponent', 'aerosolPhase'].filter((key) => physics[key] !== undefined).map((key) => [key, physics[key]])), ...moist, stabilityLayer: radiationCpu.stabilityLayer });
+  const moistCpu = createMoistPhysics(mesh, core, { virtualDensity: physics.virtualDensity, ...(radiationCpu.aerosolFields ? { aerosolFields: radiationCpu.aerosolFields } : {}), ...Object.fromEntries(['liquidTemperature', 'iceTemperature', 'phaseExponent', 'aerosolPhase'].filter((key) => physics[key] !== undefined).map((key) => [key, physics[key]])), ...moist, stabilityLayer: radiationCpu.stabilityLayer });
   if (moistCpu.cloudIceShare) radiationCpu.useCloudIce(moistCpu.cloudIceShare);
   const gpuOcean = oceanOptions === false ? null : createLayeredOcean(gpu, { iceDrift: COUPLED_ICE_DRIFT, gustiness: surface.gustiness ?? 3, ...oceanOptions, climatology: await loadClimatology(oceanOptions.climatology ?? null), geography: oceanGeography, packing, registers: { T: gpu.buffers.T, K1: gpu.buffers.K1, K2: gpu.buffers.K2, K3: gpu.buffers.K3, K4: gpu.buffers.K4 } });
   if (gpuOcean) gpuOcean.useSeaIce(seaIce.concentration);
