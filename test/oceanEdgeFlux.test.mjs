@@ -7,7 +7,7 @@ import { edgeLayerFluxes } from '../scripts/oceanEdgeFlux.mjs';
 
 test('the heat the edge fluxes carry across a latitude is the heat that leaves the cells south of it in a step', () => {
   const CELSIUS = 273.15, mesh = buildMesh(new Grid(16)), { nCells: C, nEdges: E, cellsOnEdge, latCell, areaCell } = mesh, dt = 1350;
-  const ocean = createOcean(mesh, { everySteps: 1, eddyDiffusivity: 0 }), L = ocean.layers;
+  const ocean = createOcean(mesh, { everySteps: 1, eddyDiffusivity: 0, isoneutralDiffusion: false }), L = ocean.layers;
   const surfaceT = Float64Array.from(latCell, (lat) => 300 - 26 * Math.sin(lat) ** 2), ice = new Float64Array(C), oceanFlux = new Float64Array(C);
   ocean.initialize(surfaceT, ice);
   const stress = new Float64Array(E);

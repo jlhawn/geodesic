@@ -175,16 +175,16 @@ function assertTracks(change, fields) {
 }
 const OPTION_CHANGE = 'the GPU hybrid ocean changes the state under an option as the CPU does, from one start over six steps';
 test(`${OPTION_CHANGE}: shearDiffusivityResolution, under a strengthened shear-scaled diffusion`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, shearDiffusivity: 10, shearDiffusivityCap: 1e6 }, { shearDiffusivityResolution: { scale: 4, power: 2 } });
+  const change = await optionChange({ ...HYBRID, isoneutralDiffusion: false, shearDiffusivity: 10, shearDiffusivityCap: 1e6 }, { shearDiffusivityResolution: { scale: 4, power: 2 } });
   assertTracks(change, { T: [1.5e-4, 0.1], S: [1.5e-4, 0.1] });
 });
 test(`${OPTION_CHANGE}: isoneutralDiffusion`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange(HYBRID, { isoneutralDiffusion: true });
+  const change = await optionChange({ ...HYBRID, isoneutralDiffusion: false }, { isoneutralDiffusion: true });
   assertTracks(change, { T: [1e-4, 0.05], S: [2e-5, 0.03] });
 });
 test('under isoneutralDiffusion and 30 m boundary layers the κS² diffusivity the GPU hybrid ocean\'s column takes from a dynamics phase is the CPU\'s 1:2:2:1 mean of the four stages\', not the fourth stage\'s, and its triads move the tracers above 30 m, and heat and salt between columns, as the CPU\'s do', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const options = { ...HYBRID, isoneutralDiffusion: true }, { mesh, cpu, surfaceT, ice, stress, sea } = scenario(N, options), C = mesh.nCells, E = mesh.nEdges, zeros = new Float64Array(C), dt = 4 * DT;
-  const off = scenario(N, HYBRID).cpu, sheared = (ocean) => {
+  const offOpts = { ...HYBRID, isoneutralDiffusion: false }, options = { ...HYBRID, isoneutralDiffusion: true }, { mesh, cpu, surfaceT, ice, stress, sea } = scenario(N, options), C = mesh.nCells, E = mesh.nEdges, zeros = new Float64Array(C), dt = 4 * DT;
+  const off = scenario(N, offOpts).cpu, sheared = (ocean) => {
     ocean.initialize(Float64Array.from(surfaceT), ice);
     for (let k = 0; k < ocean.layers; k++) for (let e = 0; e < E; e++) ocean.u[k * E + e] = sea[e] * 0.6 * Math.exp(-k / 4) * Math.cos(mesh.latEdge[e]) * Math.sin(3 * e);
     ocean.boundaryDepths.fill(30);
@@ -193,7 +193,7 @@ test('under isoneutralDiffusion and 30 m boundary layers the κS² diffusivity t
   const start = { ...cpu.serialize(), Q: cpu.Q, W: cpu.W, previousT0: cpu.T0, previousIceVolume: ice, fresh: zeros, buoyancy: zeros, flux: zeros, capacity: cpu.capacity, boundaryDepths: cpu.boundaryDepths, mixedDepths: cpu.mixedDepths };
   const upper = Array.from(cpu.h, (hv, n) => { let z = 0; for (let k = 0; k < Math.floor(n / C); k++) z += cpu.h[k * C + n % C]; return z < 30 && hv > 1; }), moved = [];
   let kappa;
-  for (const ocean of [options, HYBRID]) {
+  for (const ocean of [options, offOpts]) {
     const gpuModel = await createGpuModel(new Grid(N), { topography, ocean }), gpu = gpuModel.oceanEngine;
     await gpu.upload(start, Float64Array.from(surfaceT), ice);
     gpu.setStress(stress.map(() => 0), ice);
@@ -276,7 +276,7 @@ test('under isoneutralDiffusion the GPU hybrid ocean takes the CPU\'s κS² diff
   assert.ok(miss(all) < 1e-2 && miss(beside) < 1e-2 && miss(sill) < 1e-2 && miss(opened) < 1e-2, `the GPU misses the CPU's κS² by ${miss(all)}, beside the shelves by ${miss(beside)}, beside the sills by ${miss(sill)} and under the open sill by ${miss(opened)}`);
 });
 test(`${OPTION_CHANGE}: backgroundLatitude equatorial, under a strengthened background diffusivity, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, backgroundDiffusivity: 1e-3 }, { backgroundLatitude: 'equatorial' }, { still: true });
+  const change = await optionChange({ ...HYBRID, backgroundLatitude: 'uniform', backgroundDiffusivity: 1e-3 }, { backgroundLatitude: 'equatorial' }, { still: true });
   assertTracks(change, { T: [7e-4, 0.02], S: [1e-5, 0.02] });
 });
 test(`${OPTION_CHANGE}: closureScale`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
@@ -284,19 +284,19 @@ test(`${OPTION_CHANGE}: closureScale`, { skip: !gpuAvailable && 'webgpu not inst
   assertTracks(change, { u: [2e-3, 0.1] });
 });
 test(`${OPTION_CHANGE}: interiorShear lmd94, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, shearViscosity: 5e-3 }, { interiorShear: 'lmd94' }, { still: true });
+  const change = await optionChange({ ...HYBRID, interiorShear: 'pp81', shearViscosity: 5e-3 }, { interiorShear: 'lmd94' }, { still: true });
   assertTracks(change, { T: [3e-4, 0.02], S: [2e-5, 0.02], u: [7e-5, 0.02] });
 });
 test(`${OPTION_CHANGE}: interiorShear lmd94 with no shear term, whose change is PP81's ν_b/(1 + 5Ri) share of κ, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...HYBRID, shearViscosity: 0, backgroundViscosity: 1e-3 }, { interiorShear: 'lmd94', lmd94Viscosity: 0 }, { still: true });
+  const change = await optionChange({ ...HYBRID, interiorShear: 'pp81', shearViscosity: 0, backgroundViscosity: 1e-3 }, { interiorShear: 'lmd94', lmd94Viscosity: 0 }, { still: true });
   assertTracks(change, { T: [2e-4, 0.02], S: [1.5e-5, 0.02] });
 });
 for (const eddyTracers of ['third', 'centered']) test(`${OPTION_CHANGE}: eddyTracers ${eddyTracers}, under a strengthened restratification, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...FIXED_ENERGY, mixedLayerRestratification: { coefficient: 1000 } }, { eddyTracers }, { still: true });
+  const change = await optionChange({ ...FIXED_ENERGY, isoneutralDiffusion: false, mixedLayerRestratification: { coefficient: 1000, waveSpeed: 'fixed' } }, { eddyTracers }, { still: true });
   assertTracks(change, { T: [4e-4, 0.02], S: [5e-5, 0.02] });
 });
 test(`${OPTION_CHANGE}: mixedLayerRestratification taperLatitude, under a strengthened restratification, from the still start`, { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const change = await optionChange({ ...FIXED_ENERGY, mixedLayerRestratification: { coefficient: 1000 } }, { mixedLayerRestratification: { coefficient: 1000, taperLatitude: 15 } }, { still: true });
+  const change = await optionChange({ ...FIXED_ENERGY, isoneutralDiffusion: false, mixedLayerRestratification: { coefficient: 1000, waveSpeed: 'fixed' } }, { mixedLayerRestratification: { coefficient: 1000, waveSpeed: 'fixed', taperLatitude: 15 } }, { still: true });
   assertTracks(change, { T: [2e-4, 0.02], S: [5e-5, 0.02] });
 });
 

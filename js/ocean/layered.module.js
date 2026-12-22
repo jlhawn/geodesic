@@ -363,7 +363,7 @@ export function backgroundDiffusivities(mesh, shape, kappa, equatorial) {
  * instead of holding at Lf. MOM6's OM4 form has no taper: its τ tends to
  * H/(2κπ²u*) as f → 0.
  */
-export const RESTRATIFICATION = { coefficient: 1, frontLength: 500, decayDays: 30, residual: 'mixed' };
+export const RESTRATIFICATION = { coefficient: 1, frontLength: 500, decayDays: 30, waveSpeed: 'latitude', residual: 'mixed' };
 export const RESTRATIFICATION_VON_KARMAN = 0.41, RESTRATIFICATION_PI_SQUARED = 9.8696, RESTRATIFICATION_USTAR_MIN = 1e-6, RESTRATIFICATION_NEGLECT = 1e-9;
 export function restratificationOptions(option) {
   if (!option) return null;
@@ -650,12 +650,12 @@ export function createOcean(mesh, {
   salinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2)),
   density = 1025, specificHeat = 3985, referenceS = 35, gravity = 9.81,
   vorticityCentring = 0.5, iceStressTransmission = 0.8, iceSalinity = 5, iceDensity = 917, latentHeatFusion = 3.34e5, langmuir = 2, langmuirIce = 'tanh',
-  momentumDepth = 50, shearViscosity = 1e-2, interiorShear = 'pp81', lmd94Viscosity = LMD94_VISCOSITY, backgroundViscosity = 1e-4, bottomDrag = 3e-3, topDrag = 2.5e-3, closureHours = 12, closureSpacing = CLOSURE_SPACING, closureScale = 1, everySteps = 4,
+  momentumDepth = 50, shearViscosity = 1e-2, interiorShear = 'lmd94', lmd94Viscosity = LMD94_VISCOSITY, backgroundViscosity = 1e-4, bottomDrag = 3e-3, topDrag = 2.5e-3, closureHours = 12, closureSpacing = CLOSURE_SPACING, closureScale = 1, everySteps = 4,
   eddyDiffusivity = 1000, eddyTaperDepth = 200, eddyStructure = 'uniform', penetration = 'IB',
   geography = null, bathymetry = null, edgeSill = undefined, sillFloor = minimumDepth, buffers = null, climatology = null,
   vertical = 'hybrid', generator = 'hybrid', deepLayerMinima = 'default', layerTable = null, regridTime = 0, minimumLayer = H_MIN, modeDepth = MODE_DEPTH, mstar = 1.25, ekmanFactor = 0.5, rotationLimit = 'rh18', mstarScheme = 'rh18', langmuirScheme = 'rescale', nstar = 0.2, backgroundDiffusivity = 1e-5, convectiveDiffusivity = 0.1, convectivePe = 'centered', saltTiming = 'before',
-  backgroundLatitude = 'uniform', equatorialDiffusivity = 1e-6,
-  tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = false, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
+  backgroundLatitude = 'equatorial', equatorialDiffusivity = 1e-6,
+  tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = true, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
   edgeTransport = 'kept', edgeThickness = 'upwind', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
   iceDrift = false, mixedLayerRestratification = true, eddyTracers = 'donor', iceExchange = DEFAULT_ICE_EXCHANGE,
 } = {}) {

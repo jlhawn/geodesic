@@ -69,7 +69,7 @@ function stratified(options) {
 }
 
 test('one column phase under backgroundLatitude equatorial leaves every column poleward of 15° as the uniform background does, bit for bit, and moves a tenth of the heat within 5°', () => {
-  const uniform = stratified({}), equatorial = stratified({ backgroundLatitude: 'equatorial' }), L = uniform.layers;
+  const uniform = stratified({ backgroundLatitude: 'uniform' }), equatorial = stratified({ backgroundLatitude: 'equatorial' }), L = uniform.layers;
   assert.deepEqual(Array.from(equatorial.Q), Array.from(uniform.Q));
   const before = Float64Array.from(uniform.Q);
   uniform.phases.column(DT); equatorial.phases.column(DT);
@@ -131,7 +131,7 @@ test('interiorShear lmd94 reaches the ocean\'s column phase: under a sheared sur
     ocean.phases.column(DT);
     return ocean;
   };
-  const base = sheared({}), lmd = sheared({ interiorShear: 'lmd94' });
+  const base = sheared({ interiorShear: 'pp81' }), lmd = sheared({ interiorShear: 'lmd94' });
   let more = 0, less = 0;
   for (let n = 0; n < base.viscosity.length; n++) {
     if (lmd.viscosity[n] > base.viscosity[n] * (1 + 1e-6)) more++;
@@ -141,7 +141,7 @@ test('interiorShear lmd94 reaches the ocean\'s column phase: under a sheared sur
 });
 
 test('taperLatitude scales the restratification by |f|/√(f² + f_t²): none without it, 1/√2 at the taper latitude, above 0.98 at 30° and below 0.2 at 1°', () => {
-  const plain = restratificationScale(mesh, restratificationOptions(true)), radii = deformationRadii(mesh);
+  const plain = restratificationScale(mesh, restratificationOptions(true)), radii = deformationRadii(mesh, 'latitude');
   for (let e = 0; e < E; e++) assert.equal(plain[e], 1 * Math.min(dcEdge[e], radii[e]) / 500);
   const tapered = restratificationScale(mesh, restratificationOptions({ taperLatitude: 5 })), ft = 2 * mesh.omega * Math.sin(5 * DEGREE);
   for (let e = 0; e < E; e++) {
@@ -194,7 +194,7 @@ test('across a front uniform with depth the donor-cell eddy fluxes carry heat fr
 
 test('under eddyTracers third and centered the eddy phase keeps water, heat and salt to rounding, the limited values every layer\'s temperature within its start\'s range and the centered ones within a kelvin of it, with the coefficient far too large', () => {
   for (const eddyTracers of ['third', 'centered']) {
-    const ocean = uniformFront({ eddyTracers, eddyDiffusivity: 1000, mixedLayerRestratification: eddyTracers === 'centered' ? { coefficient: 4000, residual: 'column' } : { coefficient: 4000 } }), L = ocean.layers;
+    const ocean = uniformFront({ eddyTracers, eddyDiffusivity: 1000, mixedLayerRestratification: eddyTracers === 'centered' ? { coefficient: 4000, waveSpeed: 'fixed', residual: 'column' } : { coefficient: 4000 } }), L = ocean.layers;
     const sums = () => { let v = 0, q = 0, w = 0; for (let n = 0; n < L * C; n++) { const a = areaCell[n % C]; v += a * ocean.h[n]; q += a * ocean.Q[n]; w += a * ocean.W[n]; } return { v, q, w }; };
     const before = sums();
     let low = Infinity, high = -Infinity;
@@ -300,14 +300,14 @@ test('isoneutralDiffusion takes true for a taper centered on a slope of 0.01, 0.
   assert.deepEqual(ISONEUTRAL, { slopeCap: 0.01, slopeWidth: 0.001, boundaryTaper: true });
   assert.deepEqual(isoneutralOptions({ slopeCap: 0.02 }), { slopeCap: 0.02, slopeWidth: 0.001, boundaryTaper: true });
   for (const bad of [{ slopeCap: -1 }, { slopeCap: Infinity }, { slopeCap: NaN }, { slopeWidth: 0 }, { slopeWidth: -1e-3 }, { slopeWidth: Infinity }, { boundaryTaper: 1 }]) assert.throws(() => createOcean(mesh, { isoneutralDiffusion: bad }), /isoneutralDiffusion takes a non-negative slopeCap/);
-  assert.equal(createOcean(mesh, {}).isoKappa, null);
+  assert.equal(createOcean(mesh, { isoneutralDiffusion: false }).isoKappa, null);
   const run = (options) => {
     const ocean = stratified(options), L = ocean.layers;
     for (let k = 0; k < L; k++) for (let e = 0; e < E; e++) ocean.u[k * E + e] = 0.4 * Math.exp(-k / 3) * Math.cos(latEdge[e]) * Math.sin(3 * e);
     for (let n = 0; n < 2; n++) for (const phase of FULL_STEP) ocean.phases[phase](DT);
     return ocean;
   };
-  const off = run({}), flat = run({ isoneutralDiffusion: { slopeCap: 0 } }), on = run({ isoneutralDiffusion: true });
+  const off = run({ isoneutralDiffusion: false }), flat = run({ isoneutralDiffusion: { slopeCap: 0 } }), on = run({ isoneutralDiffusion: true });
   for (const field of ['h', 'u', 'Q', 'W', 'eta']) {
     let differ = 0;
     for (let n = 0; n < off[field].length; n++) if (off[field][n] !== flat[field][n]) differ++;
@@ -320,7 +320,7 @@ test('isoneutralDiffusion takes true for a taper centered on a slope of 0.01, 0.
 
 test('under isoneutralDiffusion the triads move through the interior of a stratification whose temperature and salinity are linear in one tilted coordinate no more heat or salt than the 2e-9 of the horizontal diffusion that the slope taper leaves at so gentle a slope, where the horizontal diffusion crosses it whole', () => {
   const tilt = 1e-5, radius = 6.371e6, profile = (depth, lat) => { const x = depth + tilt * radius * lat; return [288 - 0.003 * x, 34.5 + 2e-4 * x]; };
-  const off = profiled({}, profile), on = profiled({ isoneutralDiffusion: { boundaryTaper: false } }, profile), F = on.table.fixed;
+  const off = profiled({ isoneutralDiffusion: false }, profile), on = profiled({ isoneutralDiffusion: { boundaryTaper: false } }, profile), F = on.table.fixed;
   const flat = tracerTendency(off), turned = tracerTendency(on), { cellsOnCell, nEdgesOnCell, maxEdges } = mesh;
   const thick = (k, i) => k >= 0 && on.h[k * C + i] > 1;
   const interior = (k, i) => {
@@ -347,7 +347,7 @@ test('under isoneutralDiffusion the triads move through the interior of a strati
 
 test('the triads with their κS² diffusivity applied explicitly never raise the variance of temperature or salinity, and under isoneutralDiffusion the dynamics, eddy, regrid and column phases keep the sea\'s heat and salt to rounding', () => {
   const { lonCell } = mesh, profile = (depth, lat, i) => [288 - 0.01 * depth + 3 * Math.cos(lat) ** 2 + 0.5 * Math.sin(7 * lonCell[i]) * Math.exp(-depth / 150), 34.6 + 2e-4 * depth + 0.3 * Math.sin(lat)];
-  const off = profiled({}, profile), on = profiled({ isoneutralDiffusion: true }, profile);
+  const off = profiled({ isoneutralDiffusion: false }, profile), on = profiled({ isoneutralDiffusion: true }, profile);
   on.boundaryDepths.fill(60);
   const flat = tracerTendency(off), turned = tracerTendency(on);
   for (const [store, change, mean] of [['Q', 'dQ', 288], ['W', 'dW', 35]]) {
@@ -378,7 +378,7 @@ test('the triads with their κS² diffusivity applied explicitly never raise the
 test('under isoneutralDiffusion a neutral or unstable interface takes no κS² diffusivity and turns no flux, however small its horizontal gradient, and each triad of a uniformly tilted stratification takes Danabasoglu and McWilliams\'s tanh taper of κ on its slope terms, a κS² diffusivity of κ|S|² where the tilt is gentle', () => {
   const iso = { boundaryTaper: false };
   for (const [label, profile] of [['unstable', (depth, lat) => [280 + 0.01 * depth + 5 * Math.cos(lat) ** 2, 35]], ['neutral', (depth, lat) => [285 + 1e-9 * Math.cos(lat) ** 2, 35]]]) {
-    const flat = tracerTendency(profiled({}, profile)), turned = tracerTendency(profiled({ isoneutralDiffusion: iso }, profile));
+    const flat = tracerTendency(profiled({ isoneutralDiffusion: false }, profile)), turned = tracerTendency(profiled({ isoneutralDiffusion: iso }, profile));
     let largest = 0, differ = 0;
     for (const v of turned.k33) largest = Math.max(largest, Math.abs(v));
     for (const f of ['dQ', 'dW']) for (let n = 0; n < flat[f].length; n++) if (flat[f][n] !== turned[f][n]) differ++;

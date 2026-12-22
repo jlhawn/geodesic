@@ -54,12 +54,12 @@ export const OCEAN_DEFAULTS = {
   minimumDepth: 50, flatDepth: 4000, thermoclineTilt: 0.3,
   density: 1025, specificHeat: 3985, referenceS: 35, gravity: 9.81,
   vorticityCentring: 0.5, iceSalinity: 5, iceStressTransmission: 0.8, iceDensity: 917, latentHeatFusion: 3.34e5, langmuir: 2, langmuirIce: 'tanh',
-  momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'pp81', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
+  momentumDepth: 50, shearViscosity: 1e-2, interiorShear: 'lmd94', lmd94Viscosity: LMD94_VISCOSITY, backgroundViscosity: 1e-4, bottomDrag: 3e-3, topDrag: 2.5e-3, closureHours: 12, closureSpacing: CLOSURE_SPACING, closureScale: 1, everySteps: 4,
   eddyDiffusivity: 1000, eddyTaperDepth: 200, eddyStructure: 'uniform', penetration: 'IB', mixedLayerRestratification: true, eddyTracers: 'donor', recordEddyFluxes: false,
   gustiness: 3,
   generator: 'hybrid', deepLayerMinima: 'default', regridTime: 0, minimumLayer: H_MIN, modeDepth: MODE_DEPTH, mstar: 1.25, ekmanFactor: 0.5, rotationLimit: 'rh18', mstarScheme: 'rh18', langmuirScheme: 'rescale', nstar: 0.2, backgroundDiffusivity: 1e-5, convectiveDiffusivity: 0.1, convectivePe: 'centered', saltTiming: 'before',
-  backgroundLatitude: 'uniform', equatorialDiffusivity: 1e-6,
-  tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: false, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
+  backgroundLatitude: 'equatorial', equatorialDiffusivity: 1e-6,
+  tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: true, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
@@ -196,7 +196,7 @@ ${o.mstarScheme === 'rh18' ? `  let factor = ${o.langmuir > 0 ? (o.langmuirSchem
   let loss = max(0.0, -buoyancy); let gain = max(0.0, buoyancy); let convecting = loss + 2.0 * neutral * u3 / depth;
   let reduction = select(1.0, 1.0 - RHcC * loss / convecting, convecting > 0.0);
   let stable = select(0.0, RHcS1 * pow(max(gain * gain * depth / (u3 * ustar * ustar * max(absf, RHfMin)), 1.0e-30), RHcS2), gain > 0.0);
-  return RHO0 * dt * min(RHcap, (neutral * reduction + stable) * factor) * u3 + RHnstar * convective;` : o.rotationLimit === 'rh18' ? `  let decay = select(0.0, exp(RH18C3 * depth * abs(f) / max(ustar, 1.0e-12)), ustar > 0.0);
+  return RHO0 * dt * min(RHcap, neutral * reduction + stable) * factor * u3 + RHnstar * convective;` : o.rotationLimit === 'rh18' ? `  let decay = select(0.0, exp(RH18C3 * depth * abs(f) / max(ustar, 1.0e-12)), ustar > 0.0);
   let factor = ${o.langmuir > 0 ? waveFactor(o) : '1.0'};
   return RHO0 * dt * MSTAR * factor * ustar * ustar * ustar * (1.0 + RH18C2) * decay / (1.0 + RH18C2 * decay) + NSTAR * convective;` : `  let rotation = select(1.0e30, 1.0 + (depth * f / (EKMANF * ustar)) * (depth * f / (EKMANF * ustar)), ustar > 0.0);
   let factor = ${o.langmuir > 0 ? waveFactor(o) : '1.0'};

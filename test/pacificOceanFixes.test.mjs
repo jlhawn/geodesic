@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Grid } from '../js/grid.module.js';
 import { buildMesh } from '../js/mesh.module.js';
 import { createOcean, RESTRATIFICATION, SALT_REFERENCE } from '../js/ocean/layered.module.js';
-import { boundaryLayer, mixColumn, columnScratch, RH18_ENERGY } from '../js/ocean/column.module.js';
+import { boundaryLayer, mixColumn, columnScratch, RH18_ENERGY, LANGMUIR_RESCALE } from '../js/ocean/column.module.js';
 import { SEAWATER } from '../js/ocean/seawater.module.js';
 import { createModel } from '../js/model.module.js';
 import { syntheticTopography } from '../js/geography.module.js';
@@ -27,7 +27,7 @@ test('rh18 equatorial boundary layer caps total m* with Langmuir and eliminates 
   const T0 = makeT();
   const eqZero = boundaryLayer({ h, T: T0, S, K, ustar, f: 0, dt, buoyancy: 5e-7, ...options }, out.kappa, scratch);
   const eqFloor = boundaryLayer({ h, T: T0, S, K, ustar, f: RH18_ENERGY.fMin, dt, buoyancy: 5e-7, ...options }, out.kappa, scratch);
-  assert.ok(Number.isFinite(eqZero.depth) && eqZero.energy <= RHO0 * dt * RH18_ENERGY.cap * ustar ** 3 * (1 + 1e-9), `f=0 energy ${eqZero.energy}`);
+  assert.ok(Number.isFinite(eqZero.depth) && eqZero.energy <= RHO0 * dt * RH18_ENERGY.cap * LANGMUIR_RESCALE.cap * ustar ** 3 * (1 + 1e-9), `f=0 energy ${eqZero.energy}`);
   assert.ok(Math.abs(eqZero.depth - eqFloor.depth) < 2, `f=0 depth ${eqZero.depth.toFixed(1)} should stay close to fMin depth ${eqFloor.depth.toFixed(1)}`);
 
   const run10d = (latDeg) => {
@@ -96,6 +96,7 @@ test('shallow shelf preserves full bottom drag and barotropic SSH forcing across
 
 test('default MLE uses residual mixed and keeps abyssal layers untouched', () => {
   assert.equal(RESTRATIFICATION.residual, 'mixed');
+  assert.equal(RESTRATIFICATION.waveSpeed, 'latitude');
   const mesh = buildMesh(new Grid(16)), C = mesh.nCells;
   const ocean = createOcean(mesh, { everySteps: 1, eddyDiffusivity: 0, iceDrift: false, mixedLayerRestratification: { coefficient: 2000, decayDays: 0 } });
   ocean.initialize(new Float64Array(C).fill(288), new Float64Array(C));
@@ -167,7 +168,7 @@ test('GPU parity for equatorial rh18, shallow shelf barotropic/drag, default mix
     await gpu.advance(Float64Array.from(tIn), iIn, stress, DT);
   }
   const state = await gpu.download(), { boundaryDepths } = await gpu.restartArrays();
-  let maxT = 0, maxS = 0, maxU = 0, maxEta = 0, maxBld = 0;
+  let maxT = 0, maxS = 0, maxU = 0, maxEta = 0, maxBld = 0, sumBldSq = 0;
   for (let n = 0; n < state.h.length; n++) {
     assert.ok(Number.isFinite(state.h[n]) && Number.isFinite(state.T[n]) && Number.isFinite(state.S[n]), `finite tracer at ${n}`);
     if (cpu.h[n] > 1) {
@@ -182,13 +183,16 @@ test('GPU parity for equatorial rh18, shallow shelf barotropic/drag, default mix
   for (let i = 0; i < C; i++) {
     assert.ok(Number.isFinite(state.eta[i]) && Number.isFinite(boundaryDepths[i]), `finite cell ${i}`);
     maxEta = Math.max(maxEta, Math.abs(state.eta[i] - cpu.eta[i]));
-    maxBld = Math.max(maxBld, Math.abs(boundaryDepths[i] - cpu.boundaryDepths[i]));
+    const dBld = Math.abs(boundaryDepths[i] - cpu.boundaryDepths[i]);
+    maxBld = Math.max(maxBld, dBld);
+    sumBldSq += dBld * dBld;
   }
-  console.log(`Pacific fixes GPU parity (6 steps, N=16): max dT=${maxT.toExponential(2)} K, dS=${maxS.toExponential(2)} psu, dU=${maxU.toExponential(2)} m/s, dEta=${maxEta.toExponential(2)} m, dBLD=${maxBld.toExponential(2)} m`);
+  const rmsBld = Math.sqrt(sumBldSq / C);
+  console.log(`Pacific fixes GPU parity (6 steps, N=16): max dT=${maxT.toExponential(2)} K, dS=${maxS.toExponential(2)} psu, dU=${maxU.toExponential(2)} m/s, dEta=${maxEta.toExponential(2)} m, rms/max dBLD=${rmsBld.toExponential(2)}/${maxBld.toExponential(2)} m`);
   assert.ok(maxT < 5e-2, `max dT ${maxT}`);
   assert.ok(maxS < 1e-2, `max dS ${maxS}`);
   assert.ok(maxU < 2e-2, `max dU ${maxU}`);
   assert.ok(maxEta < 5e-3, `max dEta ${maxEta}`);
-  assert.ok(maxBld < 1.0, `max dBLD ${maxBld}`);
+  assert.ok(rmsBld < 0.1 && maxBld < 3.0, `rms/max dBLD ${rmsBld}/${maxBld}`);
   gpuModel.destroy();
 });

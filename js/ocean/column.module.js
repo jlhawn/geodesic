@@ -75,7 +75,7 @@ import { SEAWATER, seawaterDensity, thermalExpansion, halineContraction } from '
  * the rotational decay of Reichl and Hallberg's (2018) neutral m* fit to
  * large-eddy simulations (c₂ 8, c₃ −5, MOM6's RH18_MSTAR_CN2 and CN3)
  * scaled to mstar at x = 0. With mstarScheme 'rh18' the energy is instead
- * ρ₀ dt min(10, Λ (m*_N C + m*_S)) u*³ + n* E_c in the form of Reichl and Li's
+ * ρ₀ dt Λ min(10, m*_N C + m*_S) u*³ + n* E_c in the form of Reichl and Li's
  * (2019) equations 14 and 15: m*_N = c_N1 c_N2 e^(c_N3x) / (1 + c_N2 e^(c_N3x))
  * (RH18_ENERGY, MOM6's RH18_MSTAR_CN1 to CN3), C = 1 − c_C B⁻ / (B⁻ + 2 m*_N u*³/h)
  * under a destabilizing surface buoyancy flux B⁻ (MSTAR_CONV_ADJ), and
@@ -528,7 +528,7 @@ export function boundaryLayer({ h, T, S, K, ustar, f, dt, released = 0, buoyancy
       const loss = Math.max(0, -buoyancy), gain = Math.max(0, buoyancy), convecting = loss + 2 * neutral * u3 / depth;
       const reduction = convecting > 0 ? 1 - cC * loss / convecting : 1;
       const stable = gain > 0 ? cS1 * (gain * gain * depth / (u3 * ustar * ustar * Math.max(absf, fMin))) ** cS2 : 0;
-      return rho0 * dt * Math.min(cap, (neutral * reduction + stable) * factor) * u3 + RH18_ENERGY.nstar * convective;
+      return rho0 * dt * Math.min(cap, neutral * reduction + stable) * factor * u3 + RH18_ENERGY.nstar * convective;
     }
     if (rotationLimit === 'rh18') {
       const decay = ustar > 0 ? Math.exp(RH18_NEUTRAL.c3 * depth * Math.abs(f) / ustar) : 0;

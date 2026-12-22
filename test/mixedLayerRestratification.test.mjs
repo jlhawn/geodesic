@@ -80,7 +80,7 @@ test('the timescale is a sixteenth of an inertial period over 2π without wind a
   const exact = 0.0625 * (f + 2 * mixing) / (f * f + mixing * mixing);
   assert.ok(Math.abs(restratificationTimescale(f, 0.01, 100) / exact - 1) < 1e-8);
   assert.ok(restratificationTimescale(f, 0.01, 100) > quiet && Number.isFinite(restratificationTimescale(0, 0.01, 100)));
-  assert.deepEqual(restratificationOptions(true), { coefficient: 1, frontLength: 500, decayDays: 30, residual: 'mixed' });
+  assert.deepEqual(restratificationOptions(true), { coefficient: 1, frontLength: 500, decayDays: 30, waveSpeed: 'latitude', residual: 'mixed' });
   assert.equal(restratificationOptions(false), null);
   assert.throws(() => restratificationOptions({ frontLength: 0 }), /frontLength/);
 });
@@ -113,7 +113,7 @@ test('one cold column among warm neighbors sends its dense water out at depth an
   };
   const mine = H(cold);
   assert.ok(Math.abs(ocean.mleThickness[cold] - mine.covered) < 1e-9 && Math.abs(ocean.mleBuoyancy[cold] / mine.b - 1) < 1e-9, 'the cell\'s mean buoyancy and thickness');
-  const radii = deformationRadii(mesh, EDDY_WAVE_SPEED), expected = new Float64Array(L);
+  const radii = deformationRadii(mesh, 'latitude'), expected = new Float64Array(L);
   for (let m = 0; m < nEdgesOnCell[cold]; m++) {
     const e = edgesOnCell[maxEdges * cold + m], a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], sign = a === cold ? 1 : -1;
     const ha = H(a), hb = H(b), depth = 0.5 * (ha.covered + hb.covered);

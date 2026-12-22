@@ -6,7 +6,7 @@ import { HYBRID_LAYERS, H_MIN } from '../js/ocean/column.module.js';
 import { DT, DEG, FLAT, mesh, C, E, hybridOcean, columnSums, maxSpeed, volumeOf, zonalWindOnEdges, totalHeatSalt, uniformOcean } from './helpers/layered.mjs';
 
 test('the hybrid start puts every column on the depth table clipped to its floor, sums to the depth, keeps the minimum thickness, and leaves a uniform stratification exactly at rest', () => {
-  const { mesh, C, ocean, surfaceT, ice, flux, calm } = hybridOcean();
+  const { mesh, C, ocean, surfaceT, ice, flux, calm } = hybridOcean({ backgroundLatitude: 'uniform' });
   const sums = columnSums(ocean);
   for (let i = 0; i < C; i++) assert.ok(Math.abs(sums[i] - ocean.D[i] - ocean.eta[i]) < 1e-9, `column ${i} sums to ${sums[i]}`);
   let thinnest = Infinity;
@@ -100,7 +100,7 @@ test('the limited edge value is the midpoint on a linear field, the third-order 
 
 test('on a smooth field under solid-body rotation the third-order tracer tendency is far closer to the exact one than upwind, and conserves heat', () => {
   const run = (tracerAdvection) => {
-    const { mesh, C, E, ocean } = hybridOcean({ tracerAdvection });
+    const { mesh, C, E, ocean } = hybridOcean({ tracerAdvection, isoneutralDiffusion: false });
     const { xCell, xEdge, nEdge, areaCell, radius } = mesh, omega = 1e-7, h = ocean.h, L = ocean.layers;
     for (let e = 0; e < E; e++) {
       const r = Math.hypot(xEdge[3 * e], xEdge[3 * e + 1], xEdge[3 * e + 2]), y = xEdge[3 * e + 1] / r, z = xEdge[3 * e + 2] / r;
@@ -129,7 +129,7 @@ test('on a smooth field under solid-body rotation the third-order tracer tendenc
 
 test('the shear-scaled diffusivity moves heat down the gradient in the fixed-depth layers only, under the cap, and makes none, and the background diffusion reaches every layer', () => {
   const run = (shearDiffusivity, lateralDiffusionSpeed = 0) => {
-    const { mesh, C, E, ocean } = hybridOcean({ shearDiffusivity, lateralDiffusionSpeed, tracerAdvection: 'upwind' });
+    const { mesh, C, E, ocean } = hybridOcean({ shearDiffusivity, lateralDiffusionSpeed, tracerAdvection: 'upwind', isoneutralDiffusion: false });
     const { xCell, xEdge, nEdge, areaCell, radius, cellsOnCell, nEdgesOnCell, maxEdges } = mesh, omega = 1e-7, h = ocean.h, L = ocean.layers;
     for (let e = 0; e < E; e++) {
       const r = Math.hypot(xEdge[3 * e], xEdge[3 * e + 1], xEdge[3 * e + 2]), y = xEdge[3 * e + 1] / r, z = xEdge[3 * e + 2] / r;
