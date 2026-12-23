@@ -229,6 +229,7 @@ export const frictionMinimumNote = (exchange) => {
 export const ICE_LIGHT = { clear: 0.18, cloudy: 0.35, extinction: 1.5, surfaceLayer: 0.1, reservoirShare: 0.5 };
 
 export const LEAD_CLOSURES = ['squared', 'hibler'];
+export const SNOW_ICE_FLOODINGS = ['snow', 'pores'];
 
 export function openWaterAlbedo(mu) {
   return 0.026 / (Math.pow(mu, 1.7) + 0.065) + 0.15 * (mu - 0.1) * (mu - 0.5) * (mu - 1);
@@ -270,7 +271,7 @@ export function createSeaIce(mesh, options = {}) {
   slabHeatCapacity = 2.1e7, skinHeatCapacity = 2e5, conductivity = 2.0, minimumThickness = 0.1,
   iceDensity = 917, latentHeatFusion = 3.34e5, oceanAlbedo = null, diffuseWaterAlbedo = 0.06, iceAlbedo = 0.62, meltingIceAlbedo = 0.48, iceMeltingRange = 1, fullAlbedoThickness = 0.5,
   iceSnowAlbedo = 0.75, iceFullSnow = 20, snowConductivity = 0.31, snowDensity = 300, waterDensity = 1026, leadClosing = 0.3, leadExchange = 10, areaLossFactor = 1, iceExchange = DEFAULT_ICE_EXCHANGE,
-  leadClosure = 'squared', snowAgeing = true, iceSnowFloor = 0.70, freshSnowAlbedo = SNOW_AGEING.freshSnowAlbedo, coldSnowAgeing = SNOW_AGEING.coldSnowAgeing, meltingSnowAgeing = SNOW_AGEING.meltingSnowAgeing,
+  leadClosure = 'squared', snowIceFlooding = 'snow', snowAgeing = true, iceSnowFloor = 0.70, freshSnowAlbedo = SNOW_AGEING.freshSnowAlbedo, coldSnowAgeing = SNOW_AGEING.coldSnowAgeing, meltingSnowAgeing = SNOW_AGEING.meltingSnowAgeing,
   refreshSnowfall = SNOW_AGEING.refreshSnowfall, wetSnowRange = SNOW_AGEING.wetSnowRange, ageingActivation = SNOW_AGEING.ageingActivation,
   heatCapacity = null, oceanCells = null, transmission = null, penetrated = null, buffers = null, keepSmallIce = false,
   iceLight = false, brineReservoir = false, leadPenetration = false, iceAlbedoPhases = DEFAULT_ICE_ALBEDO_PHASES, iceDrySnowFloor = ALBEDO_PHASES.iceDrySnowFloor, iceMeltingSnowFloor = ALBEDO_PHASES.iceMeltingSnowFloor,
@@ -280,8 +281,9 @@ export function createSeaIce(mesh, options = {}) {
   if (unread.length) console.warn(`iceAlbedoPhases leaves ${unread.join(', ')} unread: the phases set the melting ice's albedo and age the snow on the ice their own way; give iceAlbedoPhases false to use them`);
   if (brineReservoir && !iceLight) throw new Error('brineReservoir holds the light iceLight lets through the surface');
   if (!LEAD_CLOSURES.includes(leadClosure)) throw new Error(`leadClosure is ${LEAD_CLOSURES.join(' or ')}, not ${leadClosure}`);
+  if (!SNOW_ICE_FLOODINGS.includes(snowIceFlooding)) throw new Error(`snowIceFlooding is ${SNOW_ICE_FLOODINGS.join(' or ')}, not ${snowIceFlooding}`);
   const C = mesh.nCells;
-  const latent = iceDensity * latentHeatFusion, openShare = leadClosure === 'hibler' ? () => 1 : (A) => 1 - A;
+  const latent = iceDensity * latentHeatFusion, openShare = leadClosure === 'hibler' ? () => 1 : (A) => 1 - A, poreFlood = snowIceFlooding === 'pores';
   const removal = seaIceRemoval(keepSmallIce);
   const transfer = iceExchangeOptions(iceExchange), turbulent = transfer.turbulent, holds = (i) => turbulent && (!oceanCells || oceanCells[i] > 0);
   const budget = { frozen: 0, melted: 0, snowfall: 0, snowMelted: 0, snowIce: 0, leadFrozen: 0, lateralMelted: 0 };
@@ -379,7 +381,7 @@ export function createSeaIce(mesh, options = {}) {
     return true;
   }
 
-  function update(surfaceT, ice, flux, i, dt, contrast = 0, solar = 0, diffuse = 0) {
+  function update(surfaceT, ice, flux, i, dt, contrast = 0, solar = 0, diffuse = 0, tileSplit = null) {
     const ocean = oceanFlux[i];
     const capacity = heatCapacity ? heatCapacity[i] : slabHeatCapacity;
     const cellArea = mesh.areaCell[i];
@@ -405,7 +407,7 @@ export function createSeaIce(mesh, options = {}) {
     }
     const h = ice[i], A = cover(i, h);
     let T = surfaceT[i], s = snow[i];
-    const split = contrast - leadExchange * (leadTemperature(i) - T);
+    const split = contrast + (tileSplit !== null ? tileSplit : -leadExchange * (leadTemperature(i) - T));
     let iceFlux = flux[i] - (1 - A) * split;
     const waterFlux = flux[i] + A * split;
     const leadLight = leadPenetration && transmission ? (1 - A) * (solar + A * contrast) * transmission[i] : 0;
@@ -479,13 +481,30 @@ export function createSeaIce(mesh, options = {}) {
     if (area < A) budget.snowMelted += cellArea * (A - area) * s;
     budget.frozen += cellArea * (volume - A * h);
     const newThickness = volume / area;
-    const flooded = Math.max(0, snowOnIce - (waterDensity - iceDensity) * newThickness) * iceDensity / waterDensity;
+    let snowUsed = 0, iceGain = 0;
+    if (poreFlood) {
+      const floodedH = Math.max(0, snowOnIce - (waterDensity - iceDensity) * newThickness) / (waterDensity - iceDensity + snowDensity);
+      snowUsed = snowDensity * floodedH;
+      const poreHeat = latentHeatFusion * (iceDensity - snowDensity) * floodedH;
+      const skinRoom = Math.max(0, (FREEZING_POINT - skin) * skinHeatCapacity);
+      const toSkin = Math.min(poreHeat, skinRoom);
+      skin += toSkin / skinHeatCapacity;
+      const remHeat = poreHeat - toSkin;
+      iceGain = floodedH;
+      if (remHeat > 0) {
+        if (holds(i)) excess += area * remHeat;
+        else iceGain -= remHeat / latent;
+      }
+    } else {
+      snowUsed = Math.max(0, snowOnIce - (waterDensity - iceDensity) * newThickness) * iceDensity / waterDensity;
+      iceGain = snowUsed / iceDensity;
+    }
     if (turbulent) waterHeat[i] = excess;
     surfaceT[i] = skin;
-    snow[i] = snowOnIce - flooded;
+    snow[i] = snowOnIce - snowUsed;
     snowAlbedo[i] = snow[i] > 0 ? (iceAlbedoPhases ? phasedSnowAlbedo(snowAlbedo[i], skin, melting, dt, iceDrySnowFloor, iceMeltingSnowFloor, ageing) : agedSnowAlbedo(snowAlbedo[i], skin, dt, iceSnowFloor, ageing)) : freshSnowAlbedo;
-    budget.snowIce += cellArea * area * flooded;
-    ice[i] = newThickness + flooded / iceDensity;
+    budget.snowIce += cellArea * area * snowUsed;
+    ice[i] = newThickness + iceGain;
     concentration[i] = area;
     if (brine) brine[i] = kept;
   }

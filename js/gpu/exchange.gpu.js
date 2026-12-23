@@ -1,4 +1,4 @@
-import { EXCHANGE_DEFAULTS, ROUGHNESS, ANDREAS, KARMAN, FAO_KARMAN, SCREEN_LEVEL } from '../physics/exchange.module.js';
+import { EXCHANGE_DEFAULTS, ROUGHNESS, ANDREAS, KARMAN, FAO_KARMAN, SCREEN_LEVEL, ICE_SKIN_ROUGHNESS } from '../physics/exchange.module.js';
 import { TRACE_SNOW } from '../physics/land.module.js';
 
 /*
@@ -140,5 +140,66 @@ fn surfaceExchange(i: i32, pi: f32, skin: f32, wind: f32, concentration: f32, sn
   PH[PH_T2M + i] = skin + (airT + GRAV * z / CP - skin) * xScreenWeight(c.z, z, z0m, z0h) - GRAV * ${SCREEN_LEVEL.height.toFixed(1)} / CP;
   let d = 2.0 / 3.0 * REF_CROP; let rm = 0.123 * REF_CROP; let rh = 0.1 * rm;
   return vec3<f32>(c.x, c.y, REF_KARMAN * REF_KARMAN / (log((z - d) / rm) * log((z - d) / rh)));
+}
+`;
+
+export const EXCHANGE_TWO_TILE_WGSL = `
+struct XTile { drag: f32, heat: f32, zeta: f32, speed: f32, z0m: f32, z0h: f32 }
+fn xSolveSeaTile(tileT: f32, isIce: bool, pi: f32, airV: f32, exS: f32, z: f32, wind: f32, concentration: f32, viscosity: f32, mixed: f32) -> XTile {
+  var speed = select(max(wind, GUST), sqrt(wind * wind + X_GUST_FLOOR * X_GUST_FLOOR), X_GUSTY);
+  let surfaceQ = qsat(tileT, pi) * select(1.0 - X_SEA_REDUCTION, 1.0, isIce);
+  let surfaceV = tileT / exS * (1.0 + VIRT * surfaceQ);
+  var ri = 0.0; var c = vec3<f32>(0.0, 0.0, 0.0); var z0m = 0.0; var z0h = 0.0;
+  var passes = 1;
+  if (X_GUSTY) { passes = X_GUST_ITER + 1; }
+  for (var sweep = 0; sweep < passes; sweep++) {
+    if (sweep > 0) {
+      let buoyancy = -ri * speed * speed * speed * c.y / z;
+      var gust = X_GUST_FLOOR;
+      if (buoyancy > 0.0) { gust = max(X_GUST_FLOOR, X_GUST_SEA * pow(buoyancy * mixed, 1.0 / 3.0)); }
+      speed = sqrt(wind * wind + gust * gust);
+    }
+    if (isIce) {
+      z0m = max(1.0e-3, 0.93e-3 * (1.0 - concentration) + 6.05e-3 * exp(-17.0 * (concentration - 0.5) * (concentration - 0.5)));
+      let zSkin = ${ICE_SKIN_ROUGHNESS};
+      z0h = xAndreas(zSkin, XKARMAN * speed / log((z + zSkin) / zSkin), viscosity);
+    } else {
+      var z0 = 1.0e-4; var ustar = 0.0;
+      for (var n = 0; n < 4; n++) {
+        ustar = XKARMAN * speed / log((z + z0) / z0);
+        let wind10 = ustar / XKARMAN * log((10.0 + z0) / z0);
+        let alpha = max(0.0, CH_SLOPE * min(wind10, CH_CEIL) + CH_OFFSET);
+        z0 = alpha * ustar * ustar / XGRAV + SMOOTH * viscosity / ustar;
+      }
+      ustar = XKARMAN * speed / log((z + z0) / z0);
+      z0m = z0; z0h = min(1.6e-4, 5.8e-5 / pow(z0 * ustar / viscosity, 0.72));
+    }
+    ri = GRAV * z * (airV - surfaceV) / (0.5 * (airV + surfaceV) * speed * speed);
+    c = xTransfer(ri, z, z0m, z0h);
+  }
+  return XTile(c.x, c.y, c.z, speed, z0m, z0h);
+}
+fn surfaceExchangeTwoTile(i: i32, pi: f32, skin: f32, leadT: f32, wind: f32, concentration: f32, depth: f32) -> vec4<f32> {
+  let b = (K - 1) * C + i;
+  let z = CP * D[D_THV + b] * (D[D_EXL + b] - D[D_EXM + b]) / GRAV;
+  let mixed = max(depth, z);
+  let airT = IN[S_TH + b] * D[D_EXM + b];
+  let celsius = airT - 273.15;
+  let viscosity = 1.326e-5 * (1.0 + 6.542e-3 * celsius + 8.301e-6 * celsius * celsius - 4.84e-9 * celsius * celsius * celsius);
+  let exS = D[D_EXL + b];
+  let airV = IN[S_TH + b] * (1.0 + VIRT * IN[S_Q + b]);
+  let iceTile = xSolveSeaTile(skin, true, pi, airV, exS, z, wind, concentration, viscosity, mixed);
+  let leadTile = xSolveSeaTile(leadT, false, pi, airV, exS, z, wind, concentration, viscosity, mixed);
+  let open = 1.0 - concentration;
+  let speed = concentration * iceTile.speed + open * leadTile.speed;
+  PH[PH_XWIND + i] = speed;
+  let t2mIce = skin + (airT + GRAV * z / CP - skin) * xScreenWeight(iceTile.zeta, z, iceTile.z0m, iceTile.z0h) - GRAV * ${SCREEN_LEVEL.height.toFixed(1)} / CP;
+  let t2mLead = leadT + (airT + GRAV * z / CP - leadT) * xScreenWeight(leadTile.zeta, z, leadTile.z0m, leadTile.z0h) - GRAV * ${SCREEN_LEVEL.height.toFixed(1)} / CP;
+  PH[PH_T2M + i] = concentration * t2mIce + open * t2mLead;
+  let drag = (concentration * iceTile.drag * iceTile.speed + open * leadTile.drag * leadTile.speed) / speed;
+  let heat = (concentration * iceTile.heat * iceTile.speed + open * leadTile.heat * leadTile.speed) / speed;
+  let d = 2.0 / 3.0 * REF_CROP; let rm = 0.123 * REF_CROP; let rh = 0.1 * rm;
+  PH[PH_REFX + i] = REF_KARMAN * REF_KARMAN / (log((z - d) / rm) * log((z - d) / rh));
+  return vec4<f32>(drag, heat, iceTile.heat * iceTile.speed, leadTile.heat * leadTile.speed);
 }
 `;

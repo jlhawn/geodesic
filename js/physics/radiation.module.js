@@ -758,7 +758,7 @@ export function createRadiation(mesh, core, {
   boundaryCover = 'variance', varianceFloor = 0.002, varianceScale = 5, mixingLength = 300, stableMixingLength = 30, varianceCover: varianceRule = 'water', buoyancyLength = 0.53, deckRegime = 'inversion', deckBypass = false,
   cumulusCloud = true, window = 0.25, tauEquator = 5.3, tauPole = 1.325, linearFraction = 0.1, gasFraction = 0.2, gasOpticalDepth = 7,
   ozoneAbsorption = 0.03, ozoneHeight = 25e3, ozoneWidth = 5e3, ozoneOpacity = 4, scaleHeight = 7e3, vaporAbsorption = 1,
-  exchangeCoefficient = SEA_DRAG, exchangeCoefficients = null, referenceCoefficients = null, surfaceLayer = false, seaHumidity = 1, gustiness = 3, virtualDensity = false, latentHeat = LATENT_HEAT, vaporCoupling = 0.55, skylight = 0, clearSkyPass = false, buffers = null,
+  exchangeCoefficient = SEA_DRAG, exchangeCoefficients = null, referenceCoefficients = null, surfaceLayer = false, seaHumidity = 1, gustiness = 3, virtualDensity = false, seaIceTile = null, latentHeat = LATENT_HEAT, vaporCoupling = 0.55, skylight = 0, clearSkyPass = false, buffers = null,
   longwaveScheme = 'correlated', longwaveOverlap = 'exponentialRandom', traceCloudPath = null, longwaveLines = 'voigt', solarGases = 'clirad', nearInfrared = 'bands', carbonDioxide = GREENHOUSE_GASES.carbonDioxide, methane = GREENHOUSE_GASES.methane, nitrousOxide = GREENHOUSE_GASES.nitrousOxide, ozone = 'afgl', ozoneColumn = OZONE_COLUMN, ozoneProfile = null, vaporStrength = VAPOR_STRENGTH,
   rayleighBands = RAYLEIGH_BANDS, rayleighDepth = null, nearInfraredRayleigh = NEAR_INFRARED_RAYLEIGH, upwardAbsorption = true, visibleFraction = VISIBLE_FRACTION, landAerosol = LAND_AEROSOL, seaAerosol = SEA_AEROSOL, aerosolAlbedo = 0.95, aerosolAsymmetry = 0.7, aerosolHeight = 2000, aerosol = DEFAULT_AEROSOL, aerosolScale = 1, aerosolFields = null, land = null, iceSheet = null, longwaveTable = null,
   liquidTemperature = CLOUD_OPTICS.liquidTemperature, iceTemperature = CLOUD_OPTICS.iceTemperature, phaseExponent = CLOUD_OPTICS.phaseExponent, aerosolPhase = aerosol === 'mac', seaDropletRadius = CLOUD_OPTICS.seaDropletRadius, landDropletRadius = CLOUD_OPTICS.landDropletRadius,
@@ -1443,7 +1443,7 @@ export function createRadiation(mesh, core, {
     const bottom = (K - 1) * C + i, idx = k * C + i, ex = exnerLayer[idx], water = Math.max(0, qc[idx]), total = Math.max(0, q[idx]) + water;
     const level = theta[idx] - latentHeat * water / (cp * ex), liquidT = level * ex;
     const iced = condensing !== null && condensing.iceSaturation;
-    const qs = iced ? cloudSaturation(liquidT, pi * sigmaMid[k], true, condensing.liquidTemperature, condensing.iceTemperature, saturated).qs : saturationHumidity(liquidT, pi * sigmaMid[k]);
+    const qs = iced ? cloudSaturation(liquidT, pi * sigmaMid[k], true, condensing.liquidTemperature, condensing.iceTemperature, saturated, optics.phaseExponent).qs : saturationHumidity(liquidT, pi * sigmaMid[k]);
     const slope = iced ? saturated.slope : qs * latentHeat / (R_VAPOR * liquidT * liquidT);
     const a = 1 / (1 + latentHeat / cp * slope);
     const thetaVirtual = theta[idx] * (1 + VIRTUAL_FACTOR * Math.max(0, q[idx]) - water);
@@ -1468,7 +1468,7 @@ export function createRadiation(mesh, core, {
   function overcastCover(idx, k, pi, theta, q, qc, rhc) {
     const water = Math.max(0, qc[idx]), pressure = pi * sigmaMid[k];
     if (condensing !== null && condensing.uniform) {
-      cloudSaturation(theta[idx] * exnerLayer[idx] - latentHeat * water / cp, pressure, condensing.iceSaturation, condensing.liquidTemperature, condensing.iceTemperature, saturated);
+      cloudSaturation(theta[idx] * exnerLayer[idx] - latentHeat * water / cp, pressure, condensing.iceSaturation, condensing.liquidTemperature, condensing.iceTemperature, saturated, optics.phaseExponent);
       const a = 1 / (1 + latentHeat * saturated.slope / cp), bound = Math.min(a * (1 - rhc) * saturated.qs, Math.max(water, overcastWater));
       return Math.min(1, Math.max(coverFloor, (a * (Math.max(0, q[idx]) + water - saturated.qs) + bound) / (2 * bound)));
     }
@@ -1501,15 +1501,35 @@ export function createRadiation(mesh, core, {
     if (clirad || correlated) for (let k = 0; k < K; k++) { if (ozoneProfile || ozone !== 'afgl') layerOzone[k] = ozoneProfile ? ozoneProfile[k] : ozoneCell[i] * ozoneShare[k]; ozoneColumnAmount += layerOzone[k]; }
     const solarPaths = clirad && beam > 0 ? solarGasPaths(i, pi, theta, q, mu) : null;
     const ozoneHeating = clirad ? (solarPaths ? beam * ozoneTaken[K - 1] : 0) : beam * ozoneAbsorption;
-    const surfaceEmission = STEFAN_BOLTZMANN * surfaceT * surfaceT * surfaceT * surfaceT;
+    const tileActive = seaIceTile !== null && seaIceTile.area[i] > 0 && seaIceTile.area[i] < 1;
+    const tileA = tileActive ? seaIceTile.area[i] : 0;
+    const tIce = tileActive ? seaIceTile.iceT[i] : surfaceT;
+    const tLead = tileActive ? seaIceTile.leadT[i] : surfaceT;
+    const emitIce = STEFAN_BOLTZMANN * tIce * tIce * tIce * tIce;
+    const emitLead = tileActive ? STEFAN_BOLTZMANN * tLead * tLead * tLead * tLead : emitIce;
+    const surfaceEmission = tileActive ? tileA * emitIce + (1 - tileA) * emitLead : emitIce;
     const coupled = vaporCoupling > 0 && q !== null;
     const bottom = K - 1;
     const airTemperature = theta[bottom * C + i] * exnerLayer[bottom * C + i];
     const airDensity = pi * sigmaMid[bottom] / (R * airTemperature * (virtualDensity && qAir !== null ? 1 + VIRTUAL_FACTOR * qAir : 1));
-    // At most the bottom layer's mass a step: the explicit fluxes take the air to the surface's temperature and humidity, never past them.
-    const exchange = Math.min(airDensity * exchangeCoefficientAt * Math.max(windSpeed, gustiness), dt > 0 ? pi * dSigma[bottom] / (g * dt) : Infinity);
-    const sensible = surfaceLayer ? exchange * (cp * (surfaceT - airTemperature) - cp * thetaV[bottom * C + i] * (exnerLower[bottom * C + i] - exnerLayer[bottom * C + i])) : exchange * cp * (surfaceT - airTemperature);
-    const evaporation = qAir === null ? 0 : wetness * Math.max(0, exchange * (saturationHumidity(surfaceT, pi) * (1 - (1 - seaHumidity) * openSea) - qAir));
+    const maxExchange = dt > 0 ? pi * dSigma[bottom] / (g * dt) : Infinity;
+    let sensible, evaporation;
+    if (tileActive) {
+      const exIce = Math.min(airDensity * seaIceTile.iceAero[i], maxExchange);
+      const exLead = Math.min(airDensity * seaIceTile.leadAero[i], maxExchange);
+      const geo = surfaceLayer ? cp * thetaV[bottom * C + i] * (exnerLower[bottom * C + i] - exnerLayer[bottom * C + i]) : 0;
+      const shIce = exIce * (cp * (tIce - airTemperature) - geo);
+      const shLead = exLead * (cp * (tLead - airTemperature) - geo);
+      const evIce = qAir === null ? 0 : Math.max(0, exIce * (saturationHumidity(tIce, pi) - qAir));
+      const evLead = qAir === null ? 0 : Math.max(0, exLead * (saturationHumidity(tLead, pi) * seaHumidity - qAir));
+      sensible = tileA * shIce + (1 - tileA) * shLead;
+      evaporation = tileA * evIce + (1 - tileA) * evLead;
+      seaIceTile.tileSplit[i] = -(emitLead - emitIce) - (shLead - shIce) - latentHeat * (evLead - evIce);
+    } else {
+      const exchange = Math.min(airDensity * exchangeCoefficientAt * Math.max(windSpeed, gustiness), maxExchange);
+      sensible = surfaceLayer ? exchange * (cp * (surfaceT - airTemperature) - cp * thetaV[bottom * C + i] * (exnerLower[bottom * C + i] - exnerLayer[bottom * C + i])) : exchange * cp * (surfaceT - airTemperature);
+      evaporation = qAir === null ? 0 : wetness * Math.max(0, exchange * (saturationHumidity(surfaceT, pi) * (1 - (1 - seaHumidity) * openSea) - qAir));
+    }
     budget.surfaceBuoyancy = g / theta[bottom * C + i] * (sensible / (airDensity * cp * exnerLayer[bottom * C + i]) + 0.61 * theta[bottom * C + i] * evaporation / airDensity);
     const lit = !clirad && vaporAbsorption > 0 && q !== null && mu > 0;
     let downPath = 0;
@@ -1560,7 +1580,7 @@ export function createRadiation(mesh, core, {
         const width = (1 - rhc) * qs;
         if (condensing !== null && condensing.uniform) {
           const pressure = pi * sigmaMid[k], liquidT = theta[idx] * exnerLayer[idx] - latentHeat * water / cp;
-          cloudSaturation(liquidT, pressure, condensing.iceSaturation, condensing.liquidTemperature, condensing.iceTemperature, saturated);
+          cloudSaturation(liquidT, pressure, condensing.iceSaturation, condensing.liquidTemperature, condensing.iceTemperature, saturated, optics.phaseExponent);
           rhc = criticalHumidityAt(pressure, pi, condensing.surfaceCriticalHumidity, condensing.topCriticalHumidity, condensing.criticalExponent);
           layerCover[k] = Math.min(1, Math.max(coverFloor, uniformCover(water, (1 - rhc) * saturated.qs / (1 + latentHeat * saturated.slope / cp))));
         } else layerCover[k] = Math.min(1, Math.max(coverFloor, (excess + width) / (2 * width)));
@@ -2149,7 +2169,9 @@ export function createRadiation(mesh, core, {
       sensibleHeat[i] = budget.sensibleHeat;
       surfaceBuoyancy[i] = budget.surfaceBuoyancy;
       const sensible = budget.sensibleHeat, evaporated = budget.evaporation, airTemperature = budget.airTemperature, airDensity = budget.airDensity, conductance = budget.conductance;
-      const emission = STEFAN_BOLTZMANN * surfaceT[i] * surfaceT[i] * surfaceT[i] * surfaceT[i];
+      const emission = seaIceTile !== null && seaIceTile.area[i] > 0 && seaIceTile.area[i] < 1
+        ? seaIceTile.area[i] * STEFAN_BOLTZMANN * seaIceTile.iceT[i] ** 4 + (1 - seaIceTile.area[i]) * STEFAN_BOLTZMANN * seaIceTile.leadT[i] ** 4
+        : STEFAN_BOLTZMANN * surfaceT[i] * surfaceT[i] * surfaceT[i] * surfaceT[i];
       if (!(held.step[i] >= start && held.step[i] <= index)) {
         const mu = callCosZenith(i, dt);
         callSunlight.beam = strength * mu; callSunlight.mu = callSunlight.beam / strength;

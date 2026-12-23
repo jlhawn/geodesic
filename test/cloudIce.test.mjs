@@ -257,7 +257,7 @@ test('on the GPU the falling ice and the uniform condensation keep column water 
 test('on the GPU bergeronAutoconversion converts the cold liquid faster and matches the CPU column by column to the same tolerances', { skip: !gpuAvailable && 'webgpu not installed' }, () => gpuAdjustParity({ plumeEntrainmentLaw: 'gregory', bergeronAutoconversion: true }, { plumeEntrainmentLaw: 'gregory', bergeronAutoconversion: false }));
 
 function coverColumn(radiation = {}) {
-  const model = createModel(new Grid(16), { ocean: false, levels, radiation: { boundaryCover: 'pdf', overcastInversion: [-1000, -999], ...radiation } });
+  const model = createModel(new Grid(16), { ocean: false, levels, moist: { phaseExponent: 1 }, radiation: { boundaryCover: 'pdf', overcastInversion: [-1000, -999], aerosol: 'flat', phaseExponent: 1, ...radiation } });
   const k = layerAt(model, 4.5e4), { C, sigmaMid, exnerLayer } = model.core.diagnostics;
   const s = column(model, (j, T, p) => (j === k ? 1.02 * cloudSaturation(T, p, true, 273.15, 235.15, {}).qs : 0.5 * saturationHumidity(T, p)));
   model.moist.condenseColumn(0, s.pi, s.theta, s.q, s.qc);

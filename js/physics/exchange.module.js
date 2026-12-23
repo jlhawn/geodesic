@@ -90,7 +90,9 @@ import { SEA_DRAG, LAND_DRAG } from './surface.module.js';
 export const KARMAN = 0.4;
 export const FAO_KARMAN = 0.41;
 export const ROUGHNESS = { forest: [2.0, 2.0], grass: [0.1, 1e-3], bare: [0.013, 1.3e-4], snow: 1.3e-3 };
-export const EXCHANGE_DEFAULTS = { roughness: ROUGHNESS, snowCover: 30, blendingHeight: 10, charnock: [0.0017, -0.005, 19], smoothFlow: 0.11, iterations: 5, referenceCrop: 0.12, convectiveGust: [1.2, 1, 0.2], gustIterations: 4, landHumidity: 'wetness', seaHumidity: 0.98 };
+export const ICE_SKIN_ROUGHNESS = 1e-3;
+export const SEA_ICE_TILES = ['single', 'two'];
+export const EXCHANGE_DEFAULTS = { roughness: ROUGHNESS, snowCover: 30, blendingHeight: 10, charnock: [0.0017, -0.005, 19], smoothFlow: 0.11, iterations: 5, referenceCrop: 0.12, convectiveGust: [1.2, 1, 0.2], gustIterations: 4, landHumidity: 'wetness', seaHumidity: 0.98, seaIceTiles: 'single' };
 export const ANDREAS = [[0.135, 1.25, 0, 0], [2.5, 0.149, -0.55, 0], [Infinity, 0.317, -0.565, -0.183]];
 const GRAVITY = 9.81;
 const STABLE = { a: 1, b: 2 / 3, c: 5, d: 0.35 };
@@ -107,6 +109,7 @@ export function exchangeOptions(surface = {}) {
   const o = { ...EXCHANGE_DEFAULTS, ...Object.fromEntries(Object.keys(EXCHANGE_DEFAULTS).filter((key) => surface[key] !== undefined).map((key) => [key, surface[key]])) };
   if (o.landHumidity !== 'wetness' && o.landHumidity !== 'air') throw new Error(`landHumidity must be 'wetness' or 'air', not ${o.landHumidity}`);
   if (!(o.seaHumidity > 0 && o.seaHumidity <= 1)) throw new Error(`seaHumidity must be in (0, 1], not ${o.seaHumidity}`);
+  if (!SEA_ICE_TILES.includes(o.seaIceTiles)) throw new Error(`seaIceTiles must be ${SEA_ICE_TILES.join(' or ')}, not ${o.seaIceTiles}`);
   return { ...o, roughness: { ...ROUGHNESS, ...o.roughness } };
 }
 
@@ -249,7 +252,9 @@ export function createSurfaceExchange(mesh, core, { geography = null, vegetated 
   const temperature2mBuffer = shared('temperature2m'), temperature2m = new Float64Array(temperature2mBuffer);
   const o = exchangeOptions(options);
   const { roughness: { forest, grass, bare, snow: snowRoughness }, snowCover, iterations, convectiveGust, gustIterations } = o;
-  const gusty = !fixed && !!convectiveGust, wetSurface = o.landHumidity === 'wetness', seaReduction = 1 - o.seaHumidity;
+  const gusty = !fixed && !!convectiveGust, wetSurface = o.landHumidity === 'wetness', seaReduction = 1 - o.seaHumidity, twoTileIce = !fixed && o.seaIceTiles === 'two';
+  const iceAeroBuffer = twoTileIce ? shared('iceAero') : null, leadAeroBuffer = twoTileIce ? shared('leadAero') : null;
+  const iceAero = twoTileIce ? new Float64Array(iceAeroBuffer) : null, leadAero = twoTileIce ? new Float64Array(leadAeroBuffer) : null;
   if (!(buffers && buffers.drag)) {
     temperature2m.fill(NaN);
     for (let i = 0; i < C; i++) {
@@ -258,8 +263,33 @@ export function createSurfaceExchange(mesh, core, { geography = null, vegetated 
       wind[i] = gustiness;
     }
   }
-  const blend = createBlend(o.blendingHeight), sea = { momentum: 0, heat: 0 }, coefficients = { drag: 0, heat: 0, zeta: 0 }, last = { z: 0, ri: 0, momentum: 0, heat: 0 };
+  const blend = createBlend(o.blendingHeight), sea = { momentum: 0, heat: 0 }, coefficients = { drag: 0, heat: 0, zeta: 0 }, tileCoeff = { drag: 0, heat: 0, zeta: 0 }, last = { z: 0, ri: 0, momentum: 0, heat: 0 };
   const bottom = K - 1;
+
+  function solveSeaTile(tileT, isIce, pi, airV, exS, z, lowest, concentration, viscosity, scale, floor, mixed, hasQ) {
+    let sp = gusty ? Math.sqrt(lowest * lowest + floor * floor) : Math.max(lowest, gustiness);
+    const surfQ = !hasQ ? 0 : saturationHumidity(tileT, pi) * (isIce ? 1 : 1 - seaReduction);
+    const surfV = tileT / exS * (1 + VIRTUAL_FACTOR * surfQ);
+    let ri = 0, z0m = 0, z0h = 0;
+    for (let pass = 0, passes = gusty ? gustIterations + 1 : 1; pass < passes; pass++) {
+      if (pass > 0) {
+        const buoyancy = -ri * sp * sp * sp * tileCoeff.heat / z;
+        const gust = buoyancy > 0 ? Math.max(floor, scale * Math.cbrt(buoyancy * mixed)) : floor;
+        sp = Math.sqrt(lowest * lowest + gust * gust);
+      }
+      if (isIce) {
+        z0m = seaIceRoughness(concentration);
+        const ustar = KARMAN * sp / Math.log((z + ICE_SKIN_ROUGHNESS) / ICE_SKIN_ROUGHNESS);
+        z0h = andreasScalar(ICE_SKIN_ROUGHNESS, ustar, viscosity);
+      } else {
+        charnockRoughness(sp, z, viscosity, o, 4, sea);
+        z0m = sea.momentum; z0h = sea.heat;
+      }
+      ri = g * z * (airV - surfV) / (0.5 * (airV + surfV) * sp * sp);
+      transfer(ri, z, z0m, z0h, iterations, tileCoeff);
+    }
+    return { drag: tileCoeff.drag, heat: tileCoeff.heat, zeta: tileCoeff.zeta, speed: sp, z0m, z0h, ri };
+  }
 
   /*
    * Cell i from the state, its skin temperature `skin`, its lowest wind
@@ -268,16 +298,32 @@ export function createSurfaceExchange(mesh, core, { geography = null, vegetated 
    * before; returns the height, bulk Richardson number and roughness
    * lengths it used.
    */
-  function cell(i, pi, theta, q, qc, skin, lowest, concentration = 0, snow = 0, cover = 0, trees = 0, wetness = 0, depth = 0) {
+  function cell(i, pi, theta, q, qc, skin, lowest, concentration = 0, snow = 0, cover = 0, trees = 0, wetness = 0, depth = 0, leadT = skin) {
     const b = bottom * C + i;
     const z = cp * thetaV[b] * (exnerLower[b] - exnerLayer[b]) / g;
     const onLand = landMask && landMask[i];
     const [seaGust, landGust, floor] = gusty ? convectiveGust : [0, 0, 0];
     const scale = onLand ? landGust : seaGust, mixed = Math.max(depth, z);
-    let speed = gusty ? Math.sqrt(lowest * lowest + floor * floor) : Math.max(lowest, gustiness);
     const viscosity = airViscosity(theta[b] * exnerLayer[b] - 273.15);
     const exS = exnerLower[b];
     const airV = theta[b] * (1 + VIRTUAL_FACTOR * (q ? q[b] : 0));
+    if (twoTileIce && !onLand && concentration > 0 && concentration < 1) {
+      const iceTile = solveSeaTile(skin, true, pi[i], airV, exS, z, lowest, concentration, viscosity, scale, floor, mixed, !!q);
+      const leadTile = solveSeaTile(leadT, false, pi[i], airV, exS, z, lowest, concentration, viscosity, scale, floor, mixed, !!q);
+      const open = 1 - concentration;
+      const speed = concentration * iceTile.speed + open * leadTile.speed;
+      const airT = theta[b] * exnerLayer[b];
+      wind[i] = speed;
+      drag[i] = (concentration * iceTile.drag * iceTile.speed + open * leadTile.drag * leadTile.speed) / speed;
+      heat[i] = (concentration * iceTile.heat * iceTile.speed + open * leadTile.heat * leadTile.speed) / speed;
+      iceAero[i] = iceTile.heat * iceTile.speed;
+      leadAero[i] = leadTile.heat * leadTile.speed;
+      reference[i] = referenceCoefficient(z, o.referenceCrop);
+      temperature2m[i] = concentration * profileTemperature(SCREEN_LEVEL.height, skin, airT, z, iceTile.zeta, iceTile.z0m, iceTile.z0h, g, cp) + open * profileTemperature(SCREEN_LEVEL.height, leadT, airT, z, leadTile.zeta, leadTile.z0m, leadTile.z0h, g, cp);
+      last.z = z; last.ri = concentration * iceTile.ri + open * leadTile.ri; last.momentum = iceTile.z0m; last.heat = iceTile.z0h;
+      return last;
+    }
+    let speed = gusty ? Math.sqrt(lowest * lowest + floor * floor) : Math.max(lowest, gustiness);
     const surfaceQ = !q ? 0 : !onLand ? saturationHumidity(skin, pi[i]) * (1 - seaReduction * (1 - concentration)) : wetSurface ? q[b] + wetness * Math.max(0, saturationHumidity(skin, pi[i]) - q[b]) : q[b];
     const surfaceV = skin / exS * (1 + VIRTUAL_FACTOR * surfaceQ);
     let ri = 0;
@@ -313,11 +359,12 @@ export function createSurfaceExchange(mesh, core, { geography = null, vegetated 
     wind[i] = speed;
     drag[i] = coefficients.drag;
     heat[i] = coefficients.heat;
+    if (twoTileIce) { iceAero[i] = 0; leadAero[i] = 0; }
     reference[i] = referenceCoefficient(z, o.referenceCrop);
     temperature2m[i] = profileTemperature(SCREEN_LEVEL.height, skin, theta[b] * exnerLayer[b], z, coefficients.zeta, blend.momentum, blend.heat, g, cp);
     last.z = z; last.ri = ri; last.momentum = blend.momentum; last.heat = blend.heat;
     return last;
   }
 
-  return { mode, fixed, gusty, drag, heat, reference, wind, temperature2m, cell, options: o, shared: { drag: dragBuffer, heat: heatBuffer, reference: referenceBuffer, wind: windBuffer, temperature2m: temperature2mBuffer } };
+  return { mode, fixed, gusty, seaIceTiles: o.seaIceTiles, drag, heat, reference, wind, temperature2m, iceAero, leadAero, cell, options: o, shared: { drag: dragBuffer, heat: heatBuffer, reference: referenceBuffer, wind: windBuffer, temperature2m: temperature2mBuffer, ...(twoTileIce ? { iceAero: iceAeroBuffer, leadAero: leadAeroBuffer } : {}) } };
 }
