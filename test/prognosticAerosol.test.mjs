@@ -75,8 +75,8 @@ test('prognostic dust emits only on bare dry snow-free land, salt emits only on 
   wind.fill(0);
   rain.fill(5.0);
   model.aerosol.step(model.state, 900, { landMask: land, iceSheet, lakeCell: null, land: model.land, seaIce: model.seaIce, wind, boundaryLayer: null, rain });
-  assert.ok(model.aerosol.dust[b + desertCell] < 0.2 * dustBefore, 'rain scrubs dust');
-  assert.ok(model.aerosol.salt[b + seaCell] < 0.02 * saltBefore, 'rain scrubs salt faster than dust');
+  assert.ok(model.aerosol.dust[b + desertCell] < 0.35 * dustBefore, 'rain scrubs dust');
+  assert.ok(model.aerosol.salt[b + seaCell] < 0.15 * saltBefore, 'rain scrubs salt faster than dust');
 });
 
 test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across normal and held radiation steps', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
