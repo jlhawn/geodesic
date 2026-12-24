@@ -1,6 +1,6 @@
 import { R_DRY, VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
 import { cellVector } from '../dynamics/operators.module.js';
-import { aerosolPhaseExponent, aerosolInpFactor } from '../aerosol.module.js';
+import { aerosolPhaseExponent, aerosolInpFactor, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR } from '../aerosol.module.js';
 
 export const LATENT_HEAT = 2.5e6;
 export const EPSILON = 0.622;
@@ -710,7 +710,7 @@ export const MOIST_DEFAULTS = {
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
   plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
   condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', iceDeposition: false, detrainedPhase: 'ramp',
-  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, plumeTrace: false,
+  liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, aerosolPrognostic: false, plumeTrace: false,
 };
 export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep', 'relaxationTime', 'referenceHumidity', 'parcelDepth', 'entrainmentRate', 'capeThreshold', 'activityMemory', 'detrainment', 'anvilDepth',
   'downdraftEvaporation', 'downdraftSpread', 'shallowHumidity', 'shallowCape', 'shallowInhibition', 'shallowStability', 'shallowReference', 'shallowRain', 'boundaryParcel', 'adjustFrom'];
@@ -723,7 +723,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
     plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation,
     downdraftShare, downdraftEntrainment, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
-    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, iceDeposition, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, plumeTrace,
+    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, iceDeposition, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
   if (iceFallMelt !== 'ramp' && iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${iceFallMelt}`);
@@ -737,7 +737,9 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   const uniform = condensation === 'uniform', boundaryUniform = boundaryCondensation === 'uniform', cloudLayered = boundaryCondensation === 'cloudLayer' && boundaryCloudLayer !== null, nucleating = iceNucleation && iceSaturation;
   const saturated = { qs: 0, slope: 0, liquid: 1 };
   let cellPhaseExponent = phaseExponent;
-  const setCellPhase = (i) => { cellPhaseExponent = useAerosolPhase && aerosolFields && phaseExponent !== 1 ? aerosolPhaseExponent(aerosolFields, C, i, phaseExponent) : phaseExponent; };
+  const inpScale = aerosolPrognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE;
+  const inpSaltFloor = aerosolPrognostic ? SALT_ABSORPTION_FLOOR : 0;
+  const setCellPhase = (i) => { cellPhaseExponent = useAerosolPhase && aerosolFields && phaseExponent !== 1 ? aerosolPhaseExponent(aerosolFields, C, i, phaseExponent, inpScale, inpSaltFloor) : phaseExponent; };
   const saturation = (T, p) => cloudSaturation(T, p, iceSaturation, liquidTemperature, iceTemperature, saturated, cellPhaseExponent);
   const halfWidth = (p, ps) => (1 - criticalHumidityAt(p, ps, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent)) * saturated.qs / (1 + latentHeat * saturated.slope / cp);
   if (plumeConsumption !== 'all' && plumeConsumption !== 'buoyant') throw new Error(`plumeConsumption must be 'all' or 'buoyant', not ${plumeConsumption}`);
@@ -1103,7 +1105,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         continue;
       }
       const temperature = theta[idx] * exnerLayer[idx];
-      const bfScale = bergeronScaling === 'iceFraction' ? 1 - liquidFraction(temperature, liquidTemperature, iceTemperature, cellPhaseExponent) : bergeronScaling === 'inp' ? aerosolInpFactor(aerosolFields, C, i) : 1;
+      const bfScale = bergeronScaling === 'iceFraction' ? 1 - liquidFraction(temperature, liquidTemperature, iceTemperature, cellPhaseExponent) : bergeronScaling === 'inp' ? aerosolInpFactor(aerosolFields, C, i, inpScale, SALT_ABSORPTION_FLOOR) : 1;
       const bergeron = bergeronAutoconversion && !iceDeposition && temperature < IFS_PRECIPITATION.bergeron ? 1 + bfScale * 0.5 * Math.sqrt(Math.min(IFS_PRECIPITATION.bergeron - temperature, IFS_PRECIPITATION.bergeron - IFS_PRECIPITATION.ice)) : 1;
       const excess = Math.max(0, liquid - autoconversionThreshold / bergeron);
       let lifetime = upperCloudLifetime !== null && pi[i] * sigmaMid[k] < shallowTop ? upperCloudLifetime : cloudLifetime;

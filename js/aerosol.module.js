@@ -34,15 +34,17 @@ export const AEROSOL_FILE = 'data/aerosol_mac_2deg.bin';
 export const AEROSOL_FIELD = { fineDepth: 0, coarseDepth: 1, fineAbsorption: 2, coarseAbsorption: 3, fineAsymmetry: 4, coarseAsymmetry: 5, fineHeight: 6, coarseHeight: 7 };
 export const AEROSOL_FIELDS = 8;
 export const AEROSOL_PHASE_SCALE = 0.03;
-export function aerosolPhaseExponent(fields, C, i, maxExponent) {
+export const PROGNOSTIC_PHASE_SCALE = 0.008;
+export const SALT_ABSORPTION_FLOOR = 0.003;
+export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0) {
   if (!fields || maxExponent === 1) return maxExponent;
-  const inp = fields[i] + 10 * fields[C + i] * fields[3 * C + i];
-  return 1 + (maxExponent - 1) * Math.exp(-inp / AEROSOL_PHASE_SCALE);
+  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
+  return 1 + (maxExponent - 1) * Math.exp(-inp / scale);
 }
-export function aerosolInpFactor(fields, C, i) {
+export function aerosolInpFactor(fields, C, i, scale = AEROSOL_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR) {
   if (!fields) return 1;
-  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - 0.003);
-  return 1 - Math.exp(-inp / AEROSOL_PHASE_SCALE);
+  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
+  return 1 - Math.exp(-inp / scale);
 }
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
 export const MIXED_DEPTH = [1.5, 1.0];

@@ -15,7 +15,7 @@ import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SKIN, SEA_RHO_CP } from '../physics/skin.module.js';
 import { layeredKernel, LAYERED_SLOTS } from './layered.gpu.js';
 import { soilConstants, soilStep, SOIL_SKIN } from './soil.gpu.js';
-import { AEROSOL_PHASE_SCALE } from '../aerosol.module.js';
+import { AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR } from '../aerosol.module.js';
 import { aerosolConstants, aerosolLight, macProfiles, macGasAbove } from './aerosol.gpu.js';
 
 /*
@@ -454,19 +454,22 @@ export const physicsFunctions = (o) => {
   if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
   if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
     const p = wgslFloat(o.phaseExponent);
-    const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
+    const prognostic = o.aerosol === 'prognostic';
+    const spectralAerosol = o.aerosol === 'mac' || prognostic;
     const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
     if (aerosolPhase) {
-      const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(AEROSOL_PHASE_SCALE);
-      text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = macField(0, i) + 10.0 * macField(1, i) * macField(3, i); PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return PHASE_EXP_CELL * pow(max(0.0, 1.0 - u), PHASE_EXP_CELL - 1.0) * span; }\n` + applyPhaseCurve(text);
+      const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
+      const inpExpr = prognostic ? `macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
+      text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = ${inpExpr}; PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return PHASE_EXP_CELL * pow(max(0.0, 1.0 - u), PHASE_EXP_CELL - 1.0) * span; }\n` + applyPhaseCurve(text);
     } else {
       text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return ${p} * pow(max(0.0, 1.0 - u), ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
     }
   }
   if (o.bergeronScaling === 'inp') {
-    const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
-    const sc = wgslFloat(AEROSOL_PHASE_SCALE);
-    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - 0.003); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
+    const prognostic = o.aerosol === 'prognostic';
+    const spectralAerosol = o.aerosol === 'mac' || prognostic;
+    const sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
+    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
   }
   return text;
 };

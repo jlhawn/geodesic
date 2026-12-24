@@ -7,7 +7,7 @@ import { longwaveTableFor, longwaveCores, LONGWAVE_CORES, LONGWAVE_CONSTANTS, GA
 import { ozoneWeights, ozoneAbove as climatologyAbove } from './ozone.module.js';
 import { ozoneAbsorptivity, visibleVaporAbsorptivity, nearInfraredVaporAbsorptivity, oxygenAbsorptivity, carbonDioxideAbsorptivity, nearInfraredBands, nearInfraredShielded, NEAR_INFRARED_MOLAR, VISIBLE_VAPOR_BANDS, pressureScaling, vaporScaling, OXYGEN, OZONE_CM_ATM, STP_DEPTH, OZONE_SHARES, OZONE_COEFFICIENTS, VAPOR_STRENGTH, VISIBLE_VAPOR } from './shortwaveGases.module.js';
 import { createLayered } from './layeredShortwave.module.js';
-import { AEROSOL_FIELD, AEROSOL_FIELDS, aerosolPhaseExponent, DEFAULT_AEROSOL, WAVELENGTHS, MIXED_DEPTH, aerosolTable, streamOptics, profileFractions } from '../aerosol.module.js';
+import { AEROSOL_FIELD, AEROSOL_FIELDS, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, aerosolPhaseExponent, DEFAULT_AEROSOL, WAVELENGTHS, MIXED_DEPTH, aerosolTable, streamOptics, profileFractions } from '../aerosol.module.js';
 import { AEROSOL_SPECTRA } from './aerosolSpectra.module.js';
 export const STEFAN_BOLTZMANN = 5.670374419e-8;
 export const SOLAR_CONSTANT = 1362;
@@ -913,6 +913,7 @@ export function createRadiation(mesh, core, {
   if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
   if (aerosolPhase && !mac) throw new Error("aerosolPhase needs aerosol 'mac'");
   if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
+  const inpScale = aerosol === 'prognostic' ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, inpSaltFloor = aerosol === 'prognostic' ? SALT_ABSORPTION_FLOOR : 0;
   const optics = { liquidTemperature, iceTemperature, phaseExponent, seaDropletRadius, landDropletRadius, liquidInfrared, diffusivity, iceFitWarmest, iceFitColdest };
   const graySolar = cloudScattering !== null, grayInfrared = cloudAbsorption !== null;
   if (cloudPhase !== 'ramp' && cloudPhase !== 'memory') throw new Error(`cloudPhase must be 'ramp' or 'memory', not ${cloudPhase}`);
@@ -1485,7 +1486,7 @@ export function createRadiation(mesh, core, {
    * `aerosol` 'flat' meets the flat aerosol of the cell under aerosol 'mac' and changes nothing under 'flat'.
    */
   function column(i, pi, theta, surfaceT, windSpeed, tau0 = tauCell[i], sunlight, qAir = null, q = null, qc = null, surfaceAlbedo = albedo, diffuseAlbedo = surfaceAlbedo, wetness = 1, exchangeCoefficientAt = exchangeCoefficient, openSea = 0, mixedDepth = 0, dt = 0, mixingDepth = 0, part = 'all') {
-    if (aerosolPhase && macFields && phaseExponent !== 1) optics.phaseExponent = aerosolPhaseExponent(macFields, C, i, phaseExponent);
+    if (aerosolPhase && macFields && phaseExponent !== 1) optics.phaseExponent = aerosolPhaseExponent(macFields, C, i, phaseExponent, inpScale, inpSaltFloor);
     let beam, mu;
     if (sunlight === undefined) { beam = insolation(i); mu = beam / strength; }
     else if (sunlight === 0) { beam = 0; mu = 0; }
