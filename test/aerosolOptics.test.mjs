@@ -173,7 +173,7 @@ test('aerosol takes \'flat\' or \'mac\', \'mac\' is the default and needs the CL
   assert.doesNotThrow(() => make({ aerosol: 'flat', shortwave: 'sequential', vaporShielding: 'cloudTop' }));
   for (const extra of [{}, { shortwave: 'sequential' }, { nearInfrared: 'clirad', shortwave: 'sequential' }, { aerosolScale: 0 }, { aerosolScale: 2.5 }]) assert.doesNotThrow(() => make({ aerosol: 'mac', ...extra }), JSON.stringify(extra));
   const gases = /aerosol 'mac' needs solarGases 'clirad', not lacisHansen: give aerosol: 'flat' to use it/, shielding = /aerosol 'mac' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it/;
-  for (const [bad, message] of [[{ aerosol: 'dust' }, /aerosol must be 'flat' or 'mac', not dust/], [{ aerosol: 'mac', solarGases: 'lacisHansen' }, gases], [{ shortwave: 'sequential', solarGases: 'lacisHansen' }, gases],
+  for (const [bad, message] of [[{ aerosol: 'dust' }, /aerosol must be 'flat', 'mac' or 'prognostic', not dust/], [{ aerosol: 'mac', solarGases: 'lacisHansen' }, gases], [{ shortwave: 'sequential', solarGases: 'lacisHansen' }, gases],
     [{ aerosol: 'mac', shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ aerosolScale: -1 }, /aerosolScale/], [{ aerosolScale: NaN }, /aerosolScale/], [{ aerosolScale: Infinity }, /aerosolScale/],
     [{ aerosol: 'mac', aerosolFields: new Float32Array(5) }, /aerosolFields must hold 8 fields/]]) assert.throws(() => make(bad), message, JSON.stringify(bad));
   const { bytes } = syntheticAerosol();

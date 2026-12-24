@@ -36,6 +36,21 @@ export const AEROSOL_FIELDS = 8;
 export const AEROSOL_PHASE_SCALE = 0.03;
 export const PROGNOSTIC_PHASE_SCALE = 0.008;
 export const SALT_ABSORPTION_FLOOR = 0.003;
+export const DUST_COARSE_ABSORPTION = 0.085;
+export const DUST_FINE_SHARE = 0.22;
+export function aerosolComponents(fine, coarse, coarseAbs, C) {
+  const dust = new Float32Array(C), seaSalt = new Float32Array(C), aerosol = new Float32Array(C);
+  const span = DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR, coarseShare = 1 - DUST_FINE_SHARE;
+  for (let i = 0; i < C; i++) {
+    const f = Math.max(0, fine[i]), c = Math.max(0, coarse[i]);
+    const share = Math.min(1, Math.max(0, (coarseAbs[i] - SALT_ABSORPTION_FLOOR) / span));
+    const coarseDust = c * share;
+    seaSalt[i] = c - coarseDust;
+    dust[i] = Math.min(coarseDust / coarseShare, coarseDust + f);
+    aerosol[i] = f + c;
+  }
+  return { dust, seaSalt, aerosol };
+}
 export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0) {
   if (!fields || maxExponent === 1) return maxExponent;
   const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);

@@ -81,6 +81,10 @@ const OVERLAYS = {
   cloudhigh: { label: 'High cloud', short: 'HIGH', unit: 'g/m²', kind: 'clouds', field: 'cloudHigh', scale: 1000, range: () => [0, CLOUD_RANGES.cloudHigh] },
   cloudcumulus: { label: 'Cumulus', short: 'CU', unit: 'g/m²', kind: 'clouds', field: 'cloudCumulus', scale: 1000, range: () => [0, CLOUD_RANGES.cloudCumulus] },
   clouddeck: { label: 'Stratocumulus deck', short: 'DECK', unit: 'g/m²', kind: 'clouds', field: 'cloudDeck', scale: 1000, range: () => [0, CLOUD_RANGES.cloudDeck] },
+  aerosols: { label: 'Dust & sea salt', short: 'AER', unit: 'AOD', kind: 'plumes', field: 'aerosol', fields: ['dust', 'seaSalt', 'aerosol'], scale: 1, decimals: 2, range: () => [0, 0.8] },
+  dust: { label: 'Mineral dust', short: 'DUST', unit: 'AOD', kind: 'sequential', field: 'dust', scale: 1, decimals: 2, range: () => [0, 0.8] },
+  seasalt: { label: 'Sea salt', short: 'SALT', unit: 'AOD', kind: 'sequential', field: 'seaSalt', scale: 1, decimals: 2, range: () => [0, 0.35] },
+  aod: { label: 'Total aerosol', short: 'AOD', unit: 'AOD', kind: 'sequential', field: 'aerosol', scale: 1, decimals: 2, range: () => [0, 0.8] },
   albedo: { label: 'Surface albedo', short: 'ALB', unit: '', kind: 'sequential', field: 'albedo', scale: 1, range: () => [0, 0.8] },
   swdown: { label: 'Surface sunlight', short: 'SSI', unit: 'W/m²', kind: 'sequential', field: 'shortwave', scale: 1, range: () => [0, 1200] },
   olr: { label: 'Outgoing longwave radiation', short: 'OLR', unit: 'W/m²', kind: 'sequential', field: 'longwave', scale: 1, range: () => [100, 320] },
@@ -101,7 +105,7 @@ const OVERLAYS = {
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
-  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'snow', 'soil', 'veg']],
+  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'aod'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'snow', 'soil', 'veg']],
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
@@ -122,6 +126,8 @@ const OVERLAY_NAMES = Object.fromEntries(Object.entries(OVERLAYS).map(([key, ove
 const OCEAN_COLOR = [0.05, 0.22, 0.45], ICE_COLOR = [0.85, 0.90, 0.95], CLOUD_COLOR = [1, 1, 1], CLOUD_OPACITY_SCALE = 1000 * CLOUD_OPACITY_PATH, COVER_RANGE = CLOUD_RANGES.cloud;
 const DRY_LAND = [0.45, 0.36, 0.22], WET_LAND = [0.16, 0.30, 0.12], SNOW_COLOR = [0.9, 0.92, 0.95];
 const COVER_BASE = [0.22, 0.22, 0.22];
+const PLUME_SEA = [0.06, 0.09, 0.14], PLUME_DUST = [0.96, 0.64, 0.18], PLUME_SALT = [0.24, 0.82, 0.96], PLUME_BIO = [0.34, 0.78, 0.46];
+const PLUME_STOPS = [PLUME_SALT, [0.15, 0.45, 0.55], PLUME_SEA, [0.51, 0.36, 0.16], PLUME_DUST];
 const cloudOpacity = (grams) => 1 - Math.exp(-Math.max(0, grams) / CLOUD_OPACITY_SCALE);
 const CLOUD_OPTICAL_DEPTH = 0.15, CLOUD_ALBEDO_SCALE = 7.7;
 const cloudAlbedo = (grams) => { const tau = CLOUD_OPTICAL_DEPTH * Math.max(0, grams); return tau / (tau + CLOUD_ALBEDO_SCALE); };
@@ -253,6 +259,22 @@ function renderScale(stops, min, max, unit) {
   ticks[2].textContent = `≥ ${tick(max)} ${unit}`;
 }
 
+function renderPlumeScale() {
+  const canvas = document.getElementById('scale');
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(canvas.width, 1);
+  const swatch = new Uint8Array(3);
+  for (let x = 0; x < canvas.width; x++) {
+    color(x / (canvas.width - 1), PLUME_STOPS, swatch, 0);
+    image.data.set([swatch[0], swatch[1], swatch[2], 255], 4 * x);
+  }
+  context.putImageData(image, 0, 0);
+  const ticks = document.querySelectorAll('#scaleTicks span');
+  ticks[0].textContent = 'Sea salt (cyan)';
+  ticks[1].textContent = 'Clear';
+  ticks[2].textContent = 'Dust (amber)';
+}
+
 function levelLabel(level) { return level === 'surface' ? 'Surface' : `${level} hPa`; }
 
 function formatTime(time) {
@@ -311,6 +333,10 @@ const VIEW_NOTES = [
   ['High cloud', 'The grid-scale condensate of the layers above 500 hPa: cirrus and the anvils of the tropical storms, which cloud once a layer\'s humidity passes a critical value of about 81 % at 500 hPa falling to 75 % at the top, so they cloud well before they saturate.'],
   ['Cumulus', 'The convective plumes\' cloud, counted apart from the three resolved layers: the condensate in the shallow and deep updrafts times the part of the cell they cover, at whatever height the plumes reach, over the trade-wind seas and in the tropical rain belt. What a plume detrains into its surroundings joins the resolved cloud of that layer, the deep plumes\' anvils the high cloud.'],
   ['Stratocumulus deck', 'The marine deck of the mixed-layer model, its liquid water path times its cover: the sheets under the strong inversions of the subtropical highs off Peru, Namibia and California.'],
+  ['Dust & sea salt', 'Column airborne aerosols painted by species over dark relief: warm amber plumes of wind-lifted mineral dust sweeping off deserts, cool cyan bands of sea-salt spray whipped up by ocean storms, and soft green continental haze.'],
+  ['Mineral dust', 'Column mineral dust optical depth at 550 nm: airborne sand and silt raised from dry bare soils by strong winds and carried aloft across ocean basins.'],
+  ['Sea salt', 'Column sea-salt optical depth at 550 nm: fine droplets and salt particles ejected by breaking waves over ice-free stormy seas.'],
+  ['Total aerosol', 'Total column aerosol optical depth (AOD) at 550 nm, combining mineral dust, sea salt, and fine continental particles.'],
   ['Sea temperature', 'The temperature of the ocean at the chosen depth: at the surface the wind-driven mixed layer, the freezing point under ice; gray over land.'],
   ['Current speed', 'The current at the chosen depth, up to a meter a second in the surface boundary currents and weaker below. With any ocean view selected, Particles and Vectors trace the current instead of the wind.'],
   ['Upwelling, running mean', 'The water\'s vertical velocity through the chosen depth, upward positive, from the convergence of the flow above it: up along the equator and the eastern boundaries where the wind drives the surface water away, down under the subtropical gyres. At Surface, the flow through 50 m, the base of the wind-driven layer. Averaged over a memory of five days down to 50 m and thirty days from 150 m, so the near-inertial and other gravity waves that dominate the instantaneous field do not hide it; the average runs whatever view is shown and starts over only when a state loads, and settles within a day or two near the surface and a few weeks deep.'],
@@ -546,6 +572,44 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     }
     viewer.updateColors(rgb);
     viewer.updateSurface(surface, highest);
+    uploaded = null;
+  }
+
+  function paintAerosolPlumes() {
+    const dust = latest.dust, salt = latest.seaSalt, total = latest.aerosol;
+    if (!dust || !salt || !total) return;
+    const land = latest.land, elevation = latest.elevation;
+    for (let i = 0; i < grid.size; i++) {
+      const onLand = land && land[i];
+      const elev = onLand && elevation ? Math.min(1, Math.max(0, elevation[i] / 4000)) : 0;
+      const landShade = 0.14 + 0.09 * elev;
+      const br = onLand ? landShade * 1.04 : PLUME_SEA[0];
+      const bg = onLand ? landShade * 0.98 : PLUME_SEA[1];
+      const bb = onLand ? landShade * 0.90 : PLUME_SEA[2];
+      const aDust = 1 - Math.exp(-Math.max(0, dust[i]) / 0.28);
+      const aSalt = 1 - Math.exp(-Math.max(0, salt[i]) / 0.18);
+      const fine = Math.max(0, total[i] - dust[i] - salt[i]);
+      const aFine = 0.45 * (1 - Math.exp(-fine / 0.30));
+      const aSum = aDust + aSalt + aFine;
+      const alpha = Math.min(1, 1 - (1 - aDust) * (1 - aSalt) * (1 - aFine));
+      let r = br, g = bg, b = bb;
+      if (aSum > 1e-6) {
+        const pr = (aDust * PLUME_DUST[0] + aSalt * PLUME_SALT[0] + aFine * PLUME_BIO[0]) / aSum;
+        const pg = (aDust * PLUME_DUST[1] + aSalt * PLUME_SALT[1] + aFine * PLUME_BIO[1]) / aSum;
+        const pb = (aDust * PLUME_DUST[2] + aSalt * PLUME_SALT[2] + aFine * PLUME_BIO[2]) / aSum;
+        r = br + alpha * (pr - br);
+        g = bg + alpha * (pg - bg);
+        b = bb + alpha * (pb - bb);
+      }
+      rgb[3 * i] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, r)))];
+      rgb[3 * i + 1] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, g)))];
+      rgb[3 * i + 2] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, b)))];
+    }
+    viewer.updateColors(rgb);
+    renderPlumeScale();
+    overlayLabel = `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}`;
+    document.querySelector('.scaleRow').classList.remove('hidden');
+    uploaded = null;
   }
 
   /*
@@ -564,6 +628,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       overlayLabel = settings.view === 'ocean' ? `Current @ ${depthLabel(shownDepth())} · no overlay` : `Wind @ ${levelLabel(shownLevel())} · no overlay`;
       return;
     }
+    if (overlay.kind === 'plumes') { paintAerosolPlumes(); return; }
     const values = aloft(latest[overlay.field]);
     if (!values) return;
     const [min, max] = overlay.range(settings.view === 'ocean' ? shownDepth() : shownLevel());
@@ -575,7 +640,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       const stops = PALETTES[settings.palette] ?? PALETTES.viridis;
       viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), missing: NO_DATA, terrain: hasLand });
       renderScale(stops, min, max, overlay.unit);
-      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'ice', 'albedo', 'shortwave', 'longwave', 'soil', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
+      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'dust', 'seaSalt', 'aerosol', 'ice', 'albedo', 'shortwave', 'longwave', 'soil', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
     scaleRow.classList.remove('hidden');
@@ -710,7 +775,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('isolineUnit').textContent = isolines.unit;
     const paletteSelect = document.getElementById('palette');
     const overlay = OVERLAYS[settings.overlay];
-    const palettes = !!overlay.kind && overlay.kind !== 'clouds';
+    const palettes = !!overlay.kind && overlay.kind !== 'clouds' && overlay.kind !== 'plumes';
     paletteSelect.style.display = palettes ? '' : 'none';
     if (palettes) fillSelect(paletteSelect, Object.keys(PALETTES), settings.palette);
     for (const id of ['paletteLabel', 'paletteOptions']) document.getElementById(id).classList.toggle('hidden', !PHONE.matches || !palettes);
@@ -793,7 +858,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (settings.view === 'space') for (const name of ['cloud', 'cloudTop', 'cloudBase', 'ice', 'concentration', 'soil', 'snow', 'vegetation']) fields.add(name);
     else {
       const overlay = OVERLAYS[settings.overlay];
-      if (overlay.field && !(overlay.field in geographyFields)) fields.add(overlay.field);
+      if (overlay.fields) for (const name of overlay.fields) if (!(name in geographyFields)) fields.add(name);
+      else if (overlay.field && !(overlay.field in geographyFields)) fields.add(overlay.field);
       if (settings.animate !== 'none') fields.add(settings.view === 'ocean' && (!ready || ready.ocean) ? 'currents' : 'wind');
       if (settings.isobars === 'on') fields.add(isolinesFor(activeLevel()).subscribe);
       if (settings.view === 'atmosphere' && HEIGHT_OVERLAYS.has(settings.overlay) && activeLevel() !== 'surface') fields.add('ps');
@@ -814,7 +880,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * that cell's value of the current overlay and its position; the
    * highlighted cell's boundary follows the globe.
    */
-  const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, '': 2 };
+  const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, AOD: 2, '': 2 };
   function valueAt(overlay, i) {
     if (!overlay.field) return null;
     const field = latest[overlay.field];
@@ -829,7 +895,12 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (selected < 0 || !latest) return null;
     const overlay = settings.view === 'space' ? null : OVERLAYS[settings.overlay];
     const value = overlay ? valueAt(overlay, selected) : null;
-    const text = value === null ? 'no overlay' : Number.isNaN(value) ? `${overlay.label}: —` : `${overlay.label}: ${value.toFixed(overlay.decimals ?? DECIMALS[overlay.unit] ?? 1)} ${overlay.unit}`.trim();
+    let text = value === null ? 'no overlay' : Number.isNaN(value) ? `${overlay.label}: —` : `${overlay.label}: ${value.toFixed(overlay.decimals ?? DECIMALS[overlay.unit] ?? 1)} ${overlay.unit}`.trim();
+    if (overlay && overlay.kind === 'plumes' && value !== null && !Number.isNaN(value)) {
+      const d = latest.dust && latest.dust.length > selected ? latest.dust[selected] : NaN;
+      const s = latest.seaSalt && latest.seaSalt.length > selected ? latest.seaSalt[selected] : NaN;
+      if (!Number.isNaN(d) && !Number.isNaN(s)) text = `${overlay.label}: ${value.toFixed(2)} AOD (dust ${d.toFixed(2)} · salt ${s.toFixed(2)})`;
+    }
     return `<div class="value">${text}</div><div>${positionText(selected)}</div>`;
   }
   function refreshTip() {

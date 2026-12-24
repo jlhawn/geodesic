@@ -58,6 +58,9 @@ export const FIELDS = {
   t2m: 'air temperature 2 m above the ground, interpolated between the skin and the lowest layer along the surface layer\'s heat profile as the IFS interpolates its 2 m temperature: the WMO\'s open-terrain roughness (z0m 0.03 m, z0h 0.003 m) where the cell\'s z0m exceeds 0.03 m, the profile uniform above z/L = 5, and L from the exchange\'s own z/L, which no cap limits (NaN under the fixed exchange), K',
   zonalStress: 'eastward surface stress of the air on the surface, reconstructed at the cell from the edges\' as the wind is, N/m²',
   meridionalStress: 'northward surface stress of the air on the surface, reconstructed at the cell from the edges\' as the wind is, N/m²',
+  dust: 'column mineral dust optical depth at 550 nm',
+  seaSalt: 'column sea-salt optical depth at 550 nm',
+  aerosol: 'column total aerosol optical depth at 550 nm (fine plus coarse)',
 };
 
 export const LEVEL_FIELDS = new Set(['temperature', 'height', 'humidity', 'speed', 'wind', 'dewPoint', 'wetBulb', 'misery', 'vertical']);

@@ -293,6 +293,14 @@ function placeDeck(model, saved, N) {
   if (model.skin) model.skin.load(saved && saved.N === N ? saved : null);
   placeCarried(model, saved && saved.N === N ? saved : null);
   if (model.seaFlow) { const flow = saved && saved.N === N ? saved.seaFlow : null; if (flow && flow.length === model.seaFlow.length) model.seaFlow.set(flow); else model.seaFlow.fill(0); }
+  if (model.aerosol && model.aerosol.prognostic) {
+    if (saved && saved.N === N && (saved.prognosticDust || saved.prognosticSalt || saved.prognosticBio)) {
+      model.aerosol.load(saved.prognosticDust, saved.prognosticSalt, model.state[0], saved.prognosticBio);
+      if (saved.aerosolFields && saved.aerosolFields.length === model.aerosol.fields.length) model.aerosol.fields.set(saved.aerosolFields);
+    } else {
+      model.aerosol.load(null, null, model.state[0], null);
+    }
+  }
 }
 
 /*
@@ -644,6 +652,12 @@ export async function snapshotArrays(model) {
   for (const name of Object.keys(RADIATION_FIELDS)) arrays[name] = Float64Array.from(model.radiation[name]).buffer;
   arrays.levels = Float64Array.from(model.core.levels).buffer;
   if (model.seaFlow) arrays.seaFlow = Float64Array.from(model.seaFlow).buffer;
+  if (model.aerosol && model.aerosol.prognostic) {
+    arrays.prognosticDust = Float64Array.from(model.aerosol.dust).buffer;
+    arrays.prognosticSalt = Float64Array.from(model.aerosol.salt).buffer;
+    arrays.prognosticBio = Float64Array.from(model.aerosol.bio).buffer;
+    arrays.aerosolFields = Float64Array.from(model.aerosol.fields).buffer;
+  }
   if (model.skin) for (const [name, values] of Object.entries(model.skin.serialize())) arrays[name] = values.buffer;
   if (model.lake) for (const [name, values] of Object.entries(lakeArrays(await model.lake.serialize()))) arrays[name] = values.buffer;
   for (const [name, values] of Object.entries(savedCarried(model))) arrays[name] = values.buffer;

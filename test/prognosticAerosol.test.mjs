@@ -6,7 +6,9 @@ import { createModel } from '../js/model.module.js';
 import { sigmaInterfaces } from '../js/dynamics/sigmaCore.module.js';
 import { initializeState } from '../js/physics/init.module.js';
 import { syntheticTopography } from '../js/geography.module.js';
-import { aerosolInpFactor, aerosolPhaseExponent, AEROSOL_FIELD, AEROSOL_FIELDS, climatologyOn, prognosticAerosolOn, spectralAerosolOn } from '../js/aerosol.module.js';
+import { aerosolComponents, aerosolInpFactor, aerosolPhaseExponent, AEROSOL_FIELD, AEROSOL_FIELDS, climatologyOn, prognosticAerosolOn, spectralAerosolOn } from '../js/aerosol.module.js';
+import { cpuFrameFields } from '../js/cpuFrame.module.js';
+import { FIELDS, frameIsFinite } from '../js/frames.module.js';
 
 let gpuAvailable = true;
 try { await import('webgpu'); } catch { gpuAvailable = false; }
@@ -77,6 +79,41 @@ test('prognostic dust emits only on bare dry snow-free land, salt emits only on 
   model.aerosol.step(model.state, 900, { landMask: land, iceSheet, lakeCell: null, land: model.land, seaIce: model.seaIce, wind, boundaryLayer: null, rain });
   assert.ok(model.aerosol.dust[b + desertCell] < 0.35 * dustBefore, 'rain scrubs dust');
   assert.ok(model.aerosol.salt[b + seaCell] < 0.15 * saltBefore, 'rain scrubs salt faster than dust');
+});
+
+test('aerosolComponents and CPU frame fields separate dust, sea salt, and total AOD across prognostic, mac, and flat modes', () => {
+  assert.ok('dust' in FIELDS && 'seaSalt' in FIELDS && 'aerosol' in FIELDS);
+  const fine = Float32Array.of(0.22 * 0.40, 0.0, 0.22 * 0.30 + 0.10, 0.05);
+  const coarse = Float32Array.of(0.78 * 0.40, 0.20, 0.78 * 0.30 + 0.15, 0.20);
+  const coarseAbs = Float32Array.of(0.085, 0.003, (0.78 * 0.30 * 0.085 + 0.15 * 0.003) / (0.78 * 0.30 + 0.15), 0.12);
+  const parts = aerosolComponents(fine, coarse, coarseAbs, 4);
+  assert.ok(Math.abs(parts.dust[0] - 0.40) < 1e-5 && Math.abs(parts.seaSalt[0]) < 1e-6 && Math.abs(parts.aerosol[0] - 0.40) < 1e-5);
+  assert.ok(Math.abs(parts.dust[1]) < 1e-6 && Math.abs(parts.seaSalt[1] - 0.20) < 1e-5 && Math.abs(parts.aerosol[1] - 0.20) < 1e-5);
+  assert.ok(Math.abs(parts.dust[2] - 0.30) < 1e-5 && Math.abs(parts.seaSalt[2] - 0.15) < 1e-5 && Math.abs(parts.aerosol[2] - 0.55) < 1e-5);
+  assert.ok(parts.dust[3] <= parts.aerosol[3] + 1e-6 && parts.seaSalt[3] >= 0);
+
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells;
+  const prog = createModel(mesh, { topography, ocean: false, levels: sigmaInterfaces('bl48'), radiation: { aerosol: 'prognostic' }, moist: { bergeronScaling: 'inp' } });
+  initializeState(prog, {}).forEach((a, k) => prog.state[k].set(a));
+  prog.land.vegetation.fill(0); prog.land.surface.fill(0); prog.land.soil.fill(0); prog.land.snow.fill(0);
+  prog.core.diagnose(prog.state[0], prog.state[1], prog.state[4], prog.state[5]);
+  prog.aerosol.step(prog.state, 900, { landMask: prog.geography.land, iceSheet: prog.geography.iceSheet, lakeCell: null, land: prog.land, seaIce: prog.seaIce, wind: new Float64Array(C).fill(10), boundaryLayer: null, rain: new Float64Array(C) });
+  const pf = cpuFrameFields(prog, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  assert.equal(frameIsFinite(pf), true);
+  assert.ok(pf.dust.some((v) => v > 0) && pf.seaSalt.some((v) => v > 0) && pf.aerosol.some((v) => v > 0));
+
+  const mac = createModel(mesh, { topography, ocean: false, radiation: { aerosol: 'mac' } });
+  initializeState(mac, {}).forEach((a, k) => mac.state[k].set(a));
+  const mf = cpuFrameFields(mac, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  assert.equal(frameIsFinite(mf), true);
+  assert.ok(mf.dust.some((v) => v > 0.01) && mf.seaSalt.some((v) => v > 0.01) && mf.aerosol.some((v) => v > 0.05));
+
+  const flat = createModel(mesh, { topography, ocean: false, radiation: { aerosol: 'flat' } });
+  initializeState(flat, {}).forEach((a, k) => flat.state[k].set(a));
+  const ff = cpuFrameFields(flat, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  assert.equal(frameIsFinite(ff), true);
+  assert.ok(ff.dust.every((v) => v === 0) && ff.seaSalt.every((v) => v === 0) && ff.aerosol.every((v) => v === 0));
 });
 
 test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across normal and held radiation steps', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
@@ -154,5 +191,18 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   assert.ok(maxBio < 1e-2 * bioPeak, `bio parity ${maxBio} vs peak ${bioPeak}`);
   assert.ok(maxAer < 1e-2, `aerosolFields parity ${maxAer}`);
   assert.ok(maxTs < 0.05, `surfaceT parity ${maxTs}`);
+
+  const cpuAerFrame = cpuFrameFields(cpu, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  const gpuAerFrame = (await gpu.beginFrame({ fields: ['dust', 'seaSalt', 'aerosol'] })).fields;
+  const gpuAerSample = (await gpu.sampleFrame({ fields: ['dust', 'seaSalt', 'aerosol'] })).fields;
+  for (const name of ['dust', 'seaSalt', 'aerosol']) {
+    let maxDiff = 0, maxSample = 0;
+    for (let i = 0; i < C; i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(gpuAerFrame[name][i] - cpuAerFrame[name][i]));
+      maxSample = Math.max(maxSample, Math.abs(gpuAerSample[name][i] - gpuAerFrame[name][i]));
+    }
+    assert.ok(maxDiff < 1e-3, `frame ${name} parity ${maxDiff}`);
+    assert.ok(maxSample < 1e-6, `sample ${name} matches frame ${maxSample}`);
+  }
   gpu.destroy();
 });

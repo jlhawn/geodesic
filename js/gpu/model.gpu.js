@@ -308,7 +308,7 @@ export async function createGpuModel(gridOrMesh, {
     verticalLevel = vertical ? level : null;
     const rainScale = summarize && interval > 0 ? 86400 / interval : 0, meanScale = summarize && steps > 0 ? 1 / steps : 0;
     if (rainScale || meanScale) changes++;
-    const atmosphere = gpu.frame({ pressure: level === 'surface' ? 0 : 100 * level, keep: Math.exp(-Math.max(0, interval) / RAIN_MEMORY), keepVertical, fields, diagnostics: summarize, rainScale, meanScale });
+    const atmosphere = gpu.frame({ pressure: level === 'surface' ? 0 : 100 * level, keep: Math.exp(-Math.max(0, interval) / RAIN_MEMORY), keepVertical, fields, diagnostics: summarize, rainScale, meanScale, time });
     if (gpuOcean) { gpuOcean.forgetAccumulated('rain'); gpuOcean.forgetAccumulated('runoff'); }
     const ocean = gpuOcean ? gpuOcean.frame({ fields, diagnostics: summarize, depth: depth === 'surface' ? 0 : Number(depth), upwellingDepth: depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth), time }) : null;
     return Promise.all([atmosphere, ocean]).then(([a, o]) => {
@@ -355,7 +355,7 @@ export async function createGpuModel(gridOrMesh, {
   model.frameFields = new Set([...gpu.frameFields, ...(gpuOcean ? OCEAN_FIELDS : [])]);
   model.sampleFrame = function sampleFrame({ level = 'surface', depth = 'surface', fields = [] } = {}) {
     const time = model.time, sea = fields.filter((name) => OCEAN_FIELDS.has(name) && name !== 'upwelling');
-    const atmosphere = gpu.sample({ pressure: level === 'surface' ? 0 : 100 * level, fields });
+    const atmosphere = gpu.sample({ pressure: level === 'surface' ? 0 : 100 * level, fields, time });
     const ocean = gpuOcean && sea.length ? gpuOcean.frame({ fields: sea, depth: depth === 'surface' ? 0 : Number(depth), upwellingDepth: depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth) }) : null;
     return Promise.all([atmosphere, ocean]).then(([a, o]) => ({ time, level, depth, fields: { ...a, ...(o ? o.fields : {}) } }));
   };

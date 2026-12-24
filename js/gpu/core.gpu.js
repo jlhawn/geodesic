@@ -2,7 +2,7 @@ import { getDevice, bufferKey, storageBuffer, emptyBuffer, readBuffer, readRange
 import { sigmaInterfaces, sigmaGridName, R_DRY, CP_DRY, P0, GRAVITY, VIRTUAL_FACTOR, DIVERGENCE_SURFACES, TEMPERATURE_CLOSURES, STANDARD_TEMPERATURE, VERTICAL_ADVECTION, THETA_FACES, hybridWeights, logSigmaSteps } from '../dynamics/sigmaCore.module.js';
 import { sunDirection, sunDistance, DEFAULT_ORBIT, DEFAULT_SHORTWAVE, DAY, nearestLayer, STABILITY_SIGMA, UNDECIDED, RAYLEIGH_BANDS, LAND_AEROSOL, SEA_AEROSOL, CLOUD_OPTICS, DECORRELATION_LENGTH, DECORRELATION_SLOPE, GREENHOUSE_GASES, OZONE_COLUMN, YEAR, NEAR_INFRARED_RAYLEIGH, VISIBLE_FRACTION } from '../physics/radiation.module.js';
 import { VAPOR_STRENGTH } from '../physics/shortwaveGases.module.js';
-import { createAerosolSampler, loadAerosol, AEROSOL_FIELDS, DEFAULT_AEROSOL } from '../aerosol.module.js';
+import { createAerosolSampler, loadAerosol, AEROSOL_FIELD, AEROSOL_FIELDS, DEFAULT_AEROSOL, aerosolComponents } from '../aerosol.module.js';
 import { prognosticAerosolKernels } from './prognosticAerosol.gpu.js';
 import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, cloudIceRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
 import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.module.js';
@@ -1476,27 +1476,42 @@ export async function createGpuCore(mesh, {
     mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
     albedo: ['PH', 'ADIF', 1], shortwave: ['PH', 'SWDN', 1], longwave: ['PH', 'OLR', 1], soil: ['PH', 'SOIL', 1], snow: ['PH', 'SNOW', 1], vegetation: ['PH', 'VEG', 1],
     concentration: ['PH', 'CONC', 1], surfaceT: ['S', 'TS', 1], precipitation: ['PH', 'STEPRAIN', 1], latentHeat: ['PH', 'EVAP', 1], sensibleHeat: ['PH', 'SH', 1], t2m: ['PH', 'T2M', 1],
+    dust: ['PH', 'AER', 1], seaSalt: ['PH', 'AER', 1], aerosol: ['PH', 'AER', 1],
     ...(phys.surfaceExchange === 'roughness' && phys.implicitDrag ? { zonalStress: ['FR', 'TAU', 3], meridionalStress: ['FR', 'TAU', 3] } : {}),
   };
-  const STRESS = ['zonalStress', 'meridionalStress'], MEMORIES = ['rain', 'vertical'];
+  const STRESS = ['zonalStress', 'meridionalStress'], AEROSOL_OUT = ['dust', 'seaSalt', 'aerosol'], MEMORIES = ['rain', 'vertical'];
   const scaleOf = { precipitation: () => (lastStep > 0 ? 86400 / lastStep : 0), latentHeat: () => LATENT_HEAT };
   function rangesOf(wanted) {
     const ranges = [];
-    for (const name of wanted) { if (STRESS.includes(name)) continue; const [buffer, part, n] = FIELDS[name]; ranges.push({ source: buffer, name, offset: L[buffer][part], length: n * C }); }
+    for (const name of wanted) { if (STRESS.includes(name) || AEROSOL_OUT.includes(name)) continue; const [buffer, part, n] = FIELDS[name]; ranges.push({ source: buffer, name, offset: L[buffer][part], length: n * C }); }
     if (STRESS.some((name) => wanted.includes(name))) ranges.push({ source: 'FR', name: 'stress', offset: L.FR.TAU, length: 3 * C });
+    if (macOn && AEROSOL_OUT.some((name) => wanted.includes(name))) {
+      ranges.push(
+        { source: 'PH', name: 'aerFine', offset: L.PH.AER + AEROSOL_FIELD.fineDepth * C, length: C },
+        { source: 'PH', name: 'aerCoarse', offset: L.PH.AER + AEROSOL_FIELD.coarseDepth * C, length: C },
+        { source: 'PH', name: 'aerCoarseAbs', offset: L.PH.AER + AEROSOL_FIELD.coarseAbsorption * C, length: C },
+      );
+    }
     if (wanted.includes('soil')) for (const [name, part] of [['surface', 'SURF'], ['deepWater', 'DEEP']]) if (L.PH[part] !== undefined) ranges.push({ source: 'PH', name, offset: L.PH[part], length: C });
     return ranges;
   }
   function fieldsOf(named, wanted, out) {
-    const stores = [];
+    const stores = [], aer = {};
     let stress = null;
     for (const [name, view] of named) {
       if (name === 'surface' || name === 'deepWater') stores.push(view);
       else if (name === 'stress') stress = view;
+      else if (name === 'aerFine') aer.fine = view;
+      else if (name === 'aerCoarse') aer.coarse = view;
+      else if (name === 'aerCoarseAbs') aer.coarseAbs = view;
       else if (scaleOf[name]) { const scale = scaleOf[name](); out[name] = Float32Array.from(view, (v) => v * scale); }
       else out[name] = view;
     }
     for (const store of stores) for (let i = 0; i < C; i++) out.soil[i] += store[i];
+    if (AEROSOL_OUT.some((name) => wanted.includes(name))) {
+      const parts = aer.fine && aer.coarse && aer.coarseAbs ? aerosolComponents(aer.fine, aer.coarse, aer.coarseAbs, C) : null;
+      for (const name of AEROSOL_OUT) if (wanted.includes(name)) out[name] = parts ? parts[name] : new Float32Array(C);
+    }
     if (stress) {
       const { latCell, lonCell } = mesh;
       if (wanted.includes('zonalStress')) out.zonalStress = Float32Array.from({ length: C }, (_, i) => -Math.sin(lonCell[i]) * stress[3 * i] + Math.cos(lonCell[i]) * stress[3 * i + 1]);
@@ -1505,8 +1520,9 @@ export async function createGpuCore(mesh, {
     return out;
   }
   const frameParams = new Float32Array(8);
-  function frame({ pressure = 0, keep = 1, keepVertical = 0, fields = [], diagnostics = false, rainScale = 0, meanScale = 0 } = {}) {
+  function frame({ pressure = 0, keep = 1, keepVertical = 0, fields = [], diagnostics = false, rainScale = 0, meanScale = 0, time = 0 } = {}) {
     const wanted = fields.filter((name) => name in FIELDS), vertical = wanted.includes('vertical');
+    if (aerosol && (!aerosolSent || AEROSOL_OUT.some((name) => wanted.includes(name)))) refreshAerosol(time);
     const heights = wanted.includes('cloudTop') || wanted.includes('cloudBase');
     frameParams.set([pressure, keep, diagnostics ? 1 : 0, vertical ? 1 : 0, keepVertical, rainScale, meanScale, heights ? 1 : 0]);
     device.queue.writeBuffer(buffers.FP, 0, frameParams);
@@ -1540,8 +1556,9 @@ export async function createGpuCore(mesh, {
    * were. The rain and vertical memories, which only frames advance, are
    * not read.
    */
-  function sample({ pressure = 0, fields = [] } = {}) {
+  function sample({ pressure = 0, fields = [], time = 0 } = {}) {
     const wanted = fields.filter((name) => name in FIELDS && !MEMORIES.includes(name));
+    if (aerosol && (!aerosolSent || AEROSOL_OUT.some((name) => wanted.includes(name)))) refreshAerosol(time);
     const encoder = device.createCommandEncoder();
     if (wanted.some((name) => FIELDS[name][0] === 'FR')) {
       frameParams.set([pressure, 1, 0, 0, 0, 0, 0, wanted.includes('cloudTop') || wanted.includes('cloudBase') ? 1 : 0]);
