@@ -7,6 +7,7 @@ import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJ
 import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.module.js';
 import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
+import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SNOW_AGEING, ALBEDO_PHASES, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
 import { DEEP_CAPACITY, FOREST_ARIDITY, SOIL_CARBON } from '../physics/land.module.js';
 import { orographyConstants, OROGRAPHY_KERNELS } from './orography.gpu.js';
@@ -912,7 +913,7 @@ export const PHYSICS_DEFAULTS = {
   exchangeCoefficient: SEA_DRAG, latentHeat: 2.5e6, vaporCoupling: 0.55, skylight: 0, clearSkyPass: false, radiationEvery: 1, dragEvery: 1,
   longwaveScheme: 'correlated', longwaveOverlap: 'exponentialRandom', longwaveLines: 'voigt', solarGases: 'clirad', nearInfrared: 'bands', ...GREENHOUSE_GASES, ozone: 'afgl', ozoneColumn: OZONE_COLUMN, ozoneProfile: null, vaporStrength: VAPOR_STRENGTH,
   rayleighBands: RAYLEIGH_BANDS, rayleighDepth: null, nearInfraredRayleigh: NEAR_INFRARED_RAYLEIGH, upwardAbsorption: true, visibleFraction: VISIBLE_FRACTION, landAerosol: LAND_AEROSOL, seaAerosol: SEA_AEROSOL, aerosolAlbedo: 0.95, aerosolAsymmetry: 0.7, aerosolHeight: 2000, aerosol: DEFAULT_AEROSOL, aerosolScale: 1,
-  slabHeatCapacity: 2.1e7, skinHeatCapacity: 2e5, conductivity: 2, minimumThickness: 0.1, iceDensity: 917, latentHeatFusion: 3.34e5, leadClosing: 0.3, leadClosure: 'squared', snowIceFlooding: 'snow', leadExchange: 10, areaLossFactor: 1, keepSmallIce: false, iceLight: false, brineReservoir: false, leadPenetration: false, iceExchange: DEFAULT_ICE_EXCHANGE,
+  slabHeatCapacity: 2.1e7, skinHeatCapacity: 2e5, conductivity: 2, minimumThickness: 0.1, iceDensity: 917, latentHeatFusion: 3.34e5, leadClosing: 0.5, leadClosure: 'hibler', snowIceFlooding: 'pores', leadExchange: 10, areaLossFactor: 1, keepSmallIce: false, iceLight: false, brineReservoir: false, leadPenetration: true, iceExchange: DEFAULT_ICE_EXCHANGE,
   diffuseWaterAlbedo: 0.06, iceAlbedo: 0.62, meltingIceAlbedo: 0.48, iceMeltingRange: 1, fullAlbedoThickness: 0.5, iceSnowAlbedo: 0.75, iceFullSnow: 20, snowConductivity: 0.31, snowDensity: 300, waterDensity: 1026,
   snowAgeing: true, iceSnowFloor: 0.70, ...SNOW_AGEING, iceAlbedoPhases: DEFAULT_ICE_ALBEDO_PHASES, ...ALBEDO_PHASES,
   ...MOIST_DEFAULTS,
@@ -1032,7 +1033,7 @@ export async function createGpuCore(mesh, {
   for (let k = K - 2; k >= 0; k--) gabs[k] = gabs[k + 1] + gr[k];
   put(lv, L.LV.GR, gr); put(lv, L.LV.GABS, gabs); put(lv, L.LV.SHAPE, shape); put(lv, L.LV.OZ, ozoneFraction); put(lv, L.LV.GASE, gasEmissivity); put(lv, L.LV.AER, aerosolFraction); put(lv, L.LV.OZS, ozoneShare);
 
-  const twoTileIce = phys.surfaceExchange === 'roughness' && phys.exchangeOptions?.seaIceTiles === 'two';
+  const twoTileIce = phys.surfaceExchange === 'roughness' && (phys.exchangeOptions?.seaIceTiles ?? EXCHANGE_DEFAULTS.seaIceTiles) === 'two';
   const buffers = {
     MI: storageBuffer(device, mi), MF: storageBuffer(device, mf), LV: storageBuffer(device, lv),
     S: emptyBuffer(device, 4 * L.S.total),

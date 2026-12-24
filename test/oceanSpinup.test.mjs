@@ -211,7 +211,7 @@ test('two recorded days replayed over the ocean alone, the ice drifting under th
 
 test('the forced surface refuses ice.iceLight and ice.leadPenetration, whose light would move a share of the restoring its sunlight contrast carries', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   for (const option of ['iceLight', 'leadPenetration']) {
-    const model = await createGpuModel(new Grid(N), { topography, ice: { [option]: true } });
+    const model = await createGpuModel(new Grid(N), { topography, ice: { iceLight: false, leadPenetration: false, [option]: true } });
     try { assert.throws(() => createForcedOcean(model), new RegExp(`so it takes no ice\\.${option}$`)); } finally { model.destroy(); }
   }
 });

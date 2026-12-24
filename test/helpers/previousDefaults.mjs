@@ -13,10 +13,10 @@ export const PREVIOUS_RADIATION = { cloudColumns: false, cloudSpread: 0, varianc
 export const PREVIOUS_MOIST = { stratocumulusInversion: null, cumulusEntrainmentHeight: null, cumulusAscent: 'buoyant', iceFallMelt: 'ramp', phaseExponent: 1, aerosolPhase: false, ...PREVIOUS_BERGERON, ...PREVIOUS_PCAPE_MINIMUM };
 export const PREVIOUS_LAND = { soil: 'slab' };
 export const PREVIOUS_AIR_SEA = { relativeWind: false, coolSkin: false, virtualDensity: false };
-export const PREVIOUS_SURFACE = { seaHumidity: 1, ...PREVIOUS_AIR_SEA };
+export const PREVIOUS_SURFACE = { seaHumidity: 1, seaIceTiles: 'single', ...PREVIOUS_AIR_SEA };
 export const PREVIOUS_BOUNDARY_LAYER = { diagnoseFirst: false, profileHeight: 'midpoint', stableProfile: 'flat', prandtlCoefficient: 7.2 };
 export const PREVIOUS_OCEAN = { rotationLimit: 'algebraic', langmuirIce: 'none', shelfMeltLayer: 0, iceDrift: false, mstarScheme: 'fixed', langmuirScheme: 'factor', mixedLayerRestratification: false, iceExchange: 'instant', convectivePe: 'raw', saltTiming: 'after', edgeThickness: 'min', interiorShear: 'pp81', backgroundLatitude: 'uniform', isoneutralDiffusion: false };
-export const PREVIOUS_ICE = { iceAlbedoPhases: false };
+export const PREVIOUS_ICE = { iceAlbedoPhases: false, leadClosure: 'squared', leadClosing: 0.3, leadPenetration: false, snowIceFlooding: 'snow' };
 export const PREVIOUS_SEA_ICE = { ...PREVIOUS_ICE, iceExchange: 'instant' };
 
 const lowestLayer = (levels) => levels[levels.length - 1] - levels[levels.length - 2];

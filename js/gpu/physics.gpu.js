@@ -11,6 +11,7 @@ import { OZONE_GRID, OZONE_PROFILES } from '../physics/ozoneTable.module.js';
 import { SUMMER_DAY } from '../physics/ozone.module.js';
 import { OZONE_SHARES, OZONE_COEFFICIENTS, VISIBLE_VAPOR, VAPOR_COEFFICIENTS, VAPOR_WEIGHTS, OXYGEN, CO2_COEFFICIENT, STP_DEPTH, OZONE_CM_ATM, SCALING_PRESSURE, SCALING_EXPONENT, NEAR_INFRARED_BANDS, NEAR_INFRARED_P_REF, NEAR_INFRARED_MOLAR, VISIBLE_VAPOR_BANDS } from '../physics/shortwaveGases.module.js';
 import { exchangeConstants, EXCHANGE_WGSL, EXCHANGE_TWO_TILE_WGSL } from './exchange.gpu.js';
+import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SKIN, SEA_RHO_CP } from '../physics/skin.module.js';
 import { layeredKernel, LAYERED_SLOTS } from './layered.gpu.js';
 import { soilConstants, soilStep, SOIL_SKIN } from './soil.gpu.js';
@@ -1195,7 +1196,7 @@ fn mlmColumn(i: i32, pi: f32, mixedDepth: f32, sensible: f32, evaporation: f32, 
  * leadPenetration so do the leads of an iced cell.
  */
 export const seaSurfaceWgsl = (o) => {
-  const light = !!o.iceLight, brine = !!o.brineReservoir, hibler = o.leadClosure === 'hibler', turbulent = !!(o.iceTransfer && o.iceTransfer.turbulent), phases = !!o.iceAlbedoPhases, poreFlood = o.snowIceFlooding === 'pores', twoTile = o.surfaceExchange === 'roughness' && o.exchangeOptions?.seaIceTiles === 'two';
+  const light = !!o.iceLight, brine = !!o.brineReservoir, hibler = o.leadClosure === 'hibler', turbulent = !!(o.iceTransfer && o.iceTransfer.turbulent), phases = !!o.iceAlbedoPhases, poreFlood = o.snowIceFlooding === 'pores', twoTile = o.surfaceExchange === 'roughness' && (o.exchangeOptions?.seaIceTiles ?? EXCHANGE_DEFAULTS.seaIceTiles) === 'two';
   const leadLight = !!o.leadPenetration, traceMelt = turbulent && !!o.iceTransfer.traceMelt, leadsTake = leadLight ? '((1.0 - cover) * (waterFlux + ocean) - leadLight) * dt' : '(1.0 - cover) * (waterFlux + ocean) * dt';
   const lead = turbulent && o.iceTransfer.leadTemperature === 'water' ? 'select(FREEZING, FREEZING + PH[PH_WHEAT + i] / capacity, PH[PH_WET + i] > 0.5)' : 'FREEZING';
   const areaLoss = o.areaLossFactor === undefined || o.areaLossFactor === 1 ? '' : 'AREA_LOSS * ';
@@ -2022,7 +2023,7 @@ const GOAL_TREES = `
         }`;
 
 export const physicsSurfaceKernel = (held, seaSkin = false, soil = null, cover = false, deep = false, ice = {}) => {
-  const twoTile = ice.surfaceExchange === 'roughness' && ice.exchangeOptions?.seaIceTiles === 'two';
+  const twoTile = ice.surfaceExchange === 'roughness' && (ice.exchangeOptions?.seaIceTiles ?? EXCHANGE_DEFAULTS.seaIceTiles) === 'two';
   const leadWater = !!(ice.iceTransfer && ice.iceTransfer.turbulent && ice.iceTransfer.leadTemperature === 'water');
   return `${EXCHANGE_WGSL}${seaSkin ? SKIN_WGSL : ''}${deep ? DEEP_STORE_WGSL : ''}${longwaveStash(twoTile)}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -3351,7 +3352,7 @@ export function phaseCurveKernels(bodies, aerosolPhase = false) {
 
 export const PHYSICS_PASSES = ['physics', 'radiation', 'longwave', 'physicsSurface'];
 export const LAYERED_PASSES = ['physics', 'radiation', 'layered', 'longwave', 'physicsSurface'];
-export const layeredPass = (o, held) => layeredKernel(o, held, longwaveStash(o.surfaceExchange === 'roughness' && o.exchangeOptions?.seaIceTiles === 'two'));
+export const layeredPass = (o, held) => layeredKernel(o, held, longwaveStash(o.surfaceExchange === 'roughness' && (o.exchangeOptions?.seaIceTiles ?? EXCHANGE_DEFAULTS.seaIceTiles) === 'two'));
 const MEMORY_LAYERED = [`          let liquid = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0);
 `, `          let liquid = memoryShare(k * C + i, T, max(0.0, IN[S_QC + k * C + i]), max(0.0, cumulusCloud(k, i).y));
 `];

@@ -276,9 +276,10 @@ test('seaHumidity takes the open water\'s share of the skin\'s saturation humidi
     assert.ok(fall['open sea'].salty < (1 - 0.02) * fall['open sea'].base && fall['part ice'].salty < fall['part ice'].base, `the mean evaporation falls by at least the factor's 2 % over open sea (${fall['open sea'].salty / fall['open sea'].base}) and falls over partial ice (${fall['part ice'].salty / fall['part ice'].base})`);
     if (!fixed) rough = { salty, kind };
   }
-  const { salty: { exchange, state, core, mesh }, kind } = rough, C = mesh.nCells, b = (core.K - 1) * C;
+  const { model: singleModel, kind: singleKind } = first({ seaIceTiles: 'single' });
+  const { exchange, state, core, mesh } = singleModel, C = mesh.nCells, b = (core.K - 1) * C;
   const { exnerLayer, exnerLower, g } = core.diagnostics;
-  const i = [...Array(C).keys()].find((n) => kind[n] === 'open sea' && Math.abs(mesh.latCell[n]) < 0.5);
+  const i = [...Array(C).keys()].find((n) => singleKind[n] === 'open sea' && Math.abs(mesh.latCell[n]) < 0.5);
   const pi = state[0][i], skin = state[1][b + i] * exnerLayer[b + i] + 3, airV = state[1][b + i] * (1 + VIRTUAL_FACTOR * state[4][b + i]);
   for (const A of [0, 0.5, 1]) {
     const { z, ri } = { ...exchange.cell(i, state[0], state[1], state[4], state[5], skin, 0.5, A, 0, 0, 0, 0, 800) };
@@ -322,7 +323,7 @@ test('both engines take seaHumidity alike: from one state the first step\'s evap
 });
 
 test('surface.virtualDensity lowers the evaporation alike on both engines: the first step, and with the sea skin and the boundary layer diagnosed after the deposit the second', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  for (const [label, skin, steps, boundaryLayer] of [['first step', {}, 1, {}], ['sea skin, second step, with the boundary layer diagnosed after the deposit', { warmLayer: true, coolSkin: true }, 2, PREVIOUS_BOUNDARY_LAYER]]) {
+  for (const [label, skin, steps, boundaryLayer] of [['first step', {}, 1, {}], ['sea skin, second step, with the boundary layer diagnosed after the deposit', { warmLayer: true, coolSkin: true, seaIceTiles: 'single' }, 2, PREVIOUS_BOUNDARY_LAYER]]) {
     const runs = [];
     for (const surface of [{ virtualDensity: true, ...skin }, { virtualDensity: false, ...skin }]) {
       const cpu = prepare(createModel(new Grid(16), { topography, surface, boundaryLayer })), gpu = prepare(await createGpuModel(new Grid(16), { topography, surface, boundaryLayer }));
@@ -508,7 +509,7 @@ test('the boundary layer\'s K-profile options, diagnoseFirst, surfaceExcess and 
     ['the search ceiling lowered to sigma 0.9', { ...legacy, searchTop: 0.9 }, ['mixing convective']],
   ];
   const apartBound = { stable: 1e-3, convective: 5e-4, entraining: 1e-3 }, failures = [], KNIFE_CUT = 1e-2, CUT_SLACK = 1e-4;
-  for (const [label, surface] of [['roughness', { virtualDensity: false }], ['fixed', { exchange: 'fixed', virtualDensity: false }]]) {
+  for (const [label, surface] of [['roughness', { virtualDensity: false, seaIceTiles: 'single' }], ['fixed', { exchange: 'fixed', virtualDensity: false, seaIceTiles: 'single' }]]) {
     const runs = {};
     let C = 0, K = 0, kTop = Infinity, g = 0, ground = null;
     for (const [name, boundaryLayer] of cases) {

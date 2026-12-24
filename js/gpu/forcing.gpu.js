@@ -164,7 +164,7 @@ export function createForcedOcean(model) {
   let contrast = OUT[FC_shortwaveDown + i] * (surfaceAlbedo(ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i]) - ALB_DIF_WATER) + pull;
   let ocean = PH[PH_OFLUX + i]; let capacity = PH[PH_CAP + i];
   var T = skin; var h = ice;
-  ${seaSurfaceWgsl(gpu.physics)}
+  ${seaSurfaceWgsl({ ...gpu.physics, exchangeOptions: { ...gpu.physics.exchangeOptions, seaIceTiles: 'single' } })}
   IN[S_TS + i] = T; IN[S_ICE + i] = h;
   let snowfall = OUT[FC_snowfall + i] * dt;
   if (snowfall > 0.0) {

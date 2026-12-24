@@ -472,7 +472,7 @@ test('iceExchange is the mode name or an object of the exchange constants that n
   assert.deepEqual(iceExchangeOptions(resolved), resolved, 'a resolved set resolves to itself');
   for (const bad of [{ frictionMinimum: 5e-3 }, {}, { ...resolved, mode: 'instant' }, { ...resolved, lateralRate: 2 * resolved.lateralRate }, { mode: 'instant', turbulent: true }]) assert.throws(() => iceExchangeOptions(bad), /iceExchange/, JSON.stringify(bad));
   for (const bad of ['gradual', { mode: 'turbulent', speed: 1 }, { heatTransfer: 0 }, { frictionMinimum: -1 }, null, 3]) assert.throws(() => iceExchangeOptions(bad), /iceExchange/, JSON.stringify(bad));
-  assert.deepEqual(defaultSeaIce(model.mesh).iceExchange, iceExchangeOptions({ mode: 'turbulent', frictionMinimum: 2e-2 }));
+  assert.deepEqual(defaultSeaIce(model.mesh).iceExchange, iceExchangeOptions(DEFAULT_ICE_EXCHANGE));
   assert.equal(defaultSeaIce(model.mesh, { iceExchange: 'instant' }).turbulent, false);
   assert.equal(createSeaIce(model.mesh, TURBULENT()).turbulent, true);
 });
@@ -524,7 +524,7 @@ test('the leads\' net gain, sunlight included, warms the water under the ice and
 });
 
 test('iceExchange leadTemperature water, turbulent only, has the air see the leads at the temperature of the water under the ice: for the grid-box flux those leads give, the ice takes what it takes with the leads at freezing and the water loses leadExchange more for each kelvin it holds above freezing', () => {
-  assert.equal(iceExchangeOptions().leadTemperature, 'freezing');
+  assert.equal(iceExchangeOptions().leadTemperature, 'water');
   assert.equal(iceExchangeOptions({ mode: 'turbulent', leadTemperature: 'water' }).leadTemperature, 'water');
   for (const bad of [{ mode: 'instant', leadTemperature: 'water' }, { mode: 'turbulent', leadTemperature: 'sea' }]) assert.throws(() => iceExchangeOptions(bad), /leadTemperature/, JSON.stringify(bad));
   const dt = 900, A = 0.2, rise = 4, F = -50;

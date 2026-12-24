@@ -63,7 +63,7 @@ for (const keepSmallIce of [true, false]) {
 }
 
 test("one step of the whole model with leadClosure 'hibler': cover 0.6 under a cold sky closes as on the CPU, faster than as its open area squared", { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const squared = await oneStep(false, 0.6), hibler = await oneStep(false, 0.6, { leadClosure: 'hibler' });
+  const squared = await oneStep(false, 0.6, { leadClosure: 'squared' }), hibler = await oneStep(false, 0.6, { leadClosure: 'hibler' });
   const gain = (run, n, a) => a - 0.6;
   let faster = 0;
   for (let n = 0; n < hibler.cells.length; n++) {

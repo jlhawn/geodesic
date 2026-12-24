@@ -104,7 +104,7 @@ else if (JSON.stringify(iceExchangeOptions(OCEAN.iceExchange)) !== JSON.stringif
 log(`ice options ${JSON.stringify(RUN_ICE)}, as ${from} records them, iceAlbedoPhases false where it records none`);
 const exchangeNote = frictionMinimumNote(RUN_OCEAN.iceExchange);
 if (exchangeNote) log(exchangeNote);
-const model = await createGpuModel(stateGrid(saved, topography).mesh, { lake: lakeOptionsFor(saved), topography, geography, land: landOptions, ocean: RUN_OCEAN, ice: RUN_ICE, radiation: RADIATION, levels: savedLevels(saved) });
+const model = await createGpuModel(stateGrid(saved, topography).mesh, { lake: lakeOptionsFor(saved), topography, geography, land: landOptions, ocean: RUN_OCEAN, ice: { leadPenetration: false, ...RUN_ICE }, radiation: RADIATION, levels: savedLevels(saved) });
 const RAN_EXCHANGE = model.oceanEngine.options.iceExchange, RAN_ICE = { ...RUN_ICE, iceAlbedoPhases: model.seaIce.iceAlbedoPhases };
 const replayGiven = ({ ocean, ...given }) => ({ ...given, ocean: { ...(process.env.OCEAN === undefined ? {} : givenOptions({ ocean: JSON.parse(process.env.OCEAN) }).ocean), iceExchange: RAN_EXCHANGE }, ice: RAN_ICE });
 const replayOptions = (options = {}) => (saved.given && options.ocean === undefined ? options : { ...options, ocean: { ...(options.ocean || {}), iceExchange: RAN_EXCHANGE }, ice: RAN_ICE });

@@ -12,8 +12,9 @@ import { cloudSaturation } from '../js/physics/moist.module.js';
 let gpuAvailable = true;
 try { await import('webgpu'); } catch { gpuAvailable = false; }
 
-test('seaIceTiles and snowIceFlooding validate options and keep defaults single/snow', () => {
-  assert.equal(exchangeOptions({}).seaIceTiles, 'single');
+test('seaIceTiles and snowIceFlooding validate options and default to two/pores', () => {
+  assert.equal(exchangeOptions({}).seaIceTiles, 'two');
+  assert.equal(exchangeOptions({ seaIceTiles: 'single' }).seaIceTiles, 'single');
   assert.equal(exchangeOptions({ seaIceTiles: 'two' }).seaIceTiles, 'two');
   assert.throws(() => exchangeOptions({ seaIceTiles: 'three' }), /seaIceTiles/);
   const mesh = buildMesh(new Grid(16));
