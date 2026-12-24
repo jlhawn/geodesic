@@ -28,6 +28,8 @@ import { monthWeights } from './ocean/climatology.module.js';
  */
 export const DEFAULT_AEROSOL = 'mac';
 export const climatologyOn = (radiation) => (radiation?.aerosol ?? DEFAULT_AEROSOL) === 'mac';
+export const prognosticAerosolOn = (radiation) => (radiation?.aerosol ?? DEFAULT_AEROSOL) === 'prognostic';
+export const spectralAerosolOn = (radiation) => climatologyOn(radiation) || prognosticAerosolOn(radiation);
 export const AEROSOL_FILE = 'data/aerosol_mac_2deg.bin';
 export const AEROSOL_FIELD = { fineDepth: 0, coarseDepth: 1, fineAbsorption: 2, coarseAbsorption: 3, fineAsymmetry: 4, coarseAsymmetry: 5, fineHeight: 6, coarseHeight: 7 };
 export const AEROSOL_FIELDS = 8;
@@ -36,6 +38,11 @@ export function aerosolPhaseExponent(fields, C, i, maxExponent) {
   if (!fields || maxExponent === 1) return maxExponent;
   const inp = fields[i] + 10 * fields[C + i] * fields[3 * C + i];
   return 1 + (maxExponent - 1) * Math.exp(-inp / AEROSOL_PHASE_SCALE);
+}
+export function aerosolInpFactor(fields, C, i) {
+  if (!fields) return 1;
+  const inp = fields[i] + 10 * fields[C + i] * fields[3 * C + i];
+  return 1 - Math.exp(-inp / AEROSOL_PHASE_SCALE);
 }
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
 export const MIXED_DEPTH = [1.5, 1.0];

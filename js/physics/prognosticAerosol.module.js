@@ -1,0 +1,247 @@
+import { AEROSOL_FIELD, AEROSOL_FIELDS, HEIGHT_RANGE } from '../aerosol.module.js';
+
+export const PROGNOSTIC_AEROSOL = {
+  dustEmission: 2.2e-11,
+  dustWindThreshold: 5.0,
+  dustSettle: 2.0e-3,
+  dustDryDep: 1.0e-3,
+  dustScavenge: 0.4,
+  dustMec: 650,
+  dustFineShare: 0.22,
+  dustFineAbs: 0.070,
+  dustFineAsy: 0.72,
+  dustCoarseAbs: 0.085,
+  dustCoarseAsy: 0.80,
+  saltEmission: 9.0e-14,
+  saltWindPower: 3.41,
+  saltSettle: 5.0e-3,
+  saltDryDep: 2.0e-3,
+  saltScavenge: 1.0,
+  saltMec: 3000,
+  saltAbs: 0.003,
+  saltAsy: 0.75,
+  surfDryCap: 3.75,
+  soilDryShare: 0.45,
+  snowMask: 2.0,
+  scavengeMinSigma: 0.15,
+};
+
+function solveThomas(n, upper, lower, rhs, gain) {
+  let denominator = 1 + upper[0] + lower[0];
+  let gainBelow = -lower[0] / denominator;
+  let rhsBelow = rhs[0] / denominator;
+  gain[0] = gainBelow;
+  rhs[0] = rhsBelow;
+  for (let j = 1; j < n; j++) {
+    denominator = 1 + upper[j] + lower[j] + upper[j] * gainBelow;
+    gainBelow = -lower[j] / denominator;
+    rhsBelow = (rhs[j] + upper[j] * rhsBelow) / denominator;
+    gain[j] = gainBelow;
+    rhs[j] = rhsBelow;
+  }
+  let next = rhsBelow;
+  for (let m = 0; m < n - 1; m++) {
+    const j = n - 2 - m;
+    next = rhs[j] - gain[j] * next;
+    rhs[j] = next;
+  }
+}
+
+export function createPrognosticAerosol(mesh, core, options = {}) {
+  const o = { ...PROGNOSTIC_AEROSOL, ...options };
+  const { K, C, E, dSigma, sigmaMid, cp, R, g, exnerLayer, exnerLower, geopotential, piSigmaDot } = core.diagnostics;
+  const { thetaV } = core.arrays;
+  const { nEdgesOnCell, edgesOnCell, cellsOnEdge, edgeSignOnCell, dvEdge, areaCell, maxEdges } = mesh;
+  const dust = new Float64Array(K * C);
+  const salt = new Float64Array(K * C);
+  const dustNext = new Float64Array(K * C);
+  const saltNext = new Float64Array(K * C);
+  const fields = new Float32Array(AEROSOL_FIELDS * C);
+  const colDust = new Float64Array(K), colSalt = new Float64Array(K);
+  const upper = new Float64Array(K), lower = new Float64Array(K), gain = new Float64Array(K);
+  const hMin = HEIGHT_RANGE[0], hMax = HEIGHT_RANGE[1];
+
+  function writeOptics(i, piVal) {
+    const bottom = (K - 1) * C + i;
+    const surface = geopotential[bottom] - cp * thetaV[bottom] * (exnerLower[bottom] - exnerLayer[bottom]);
+    let dustMass = 0, dustZ = 0, saltMass = 0, saltZ = 0;
+    for (let k = 0; k < K; k++) {
+      const idx = k * C + i;
+      const mass = piVal * dSigma[k] / g;
+      const zKm = Math.max(0, (geopotential[idx] - surface) / (1000 * g));
+      const dm = mass * Math.max(0, dust[idx]);
+      const sm = mass * Math.max(0, salt[idx]);
+      dustMass += dm; dustZ += dm * zKm;
+      saltMass += sm; saltZ += sm * zKm;
+    }
+    const tauDust = o.dustMec * dustMass;
+    const tauSalt = o.saltMec * saltMass;
+    const hDust = Math.min(hMax, Math.max(hMin, dustMass > 1e-12 ? dustZ / dustMass : 1.5));
+    const hSalt = Math.min(hMax, Math.max(hMin, saltMass > 1e-12 ? saltZ / saltMass : 0.8));
+    const fineTau = o.dustFineShare * tauDust;
+    const coarseDustTau = (1 - o.dustFineShare) * tauDust;
+    const coarseTau = coarseDustTau + tauSalt;
+    fields[AEROSOL_FIELD.fineDepth * C + i] = fineTau;
+    fields[AEROSOL_FIELD.coarseDepth * C + i] = coarseTau;
+    fields[AEROSOL_FIELD.fineAbsorption * C + i] = o.dustFineAbs;
+    fields[AEROSOL_FIELD.coarseAbsorption * C + i] = coarseTau > 1e-9 ? (coarseDustTau * o.dustCoarseAbs + tauSalt * o.saltAbs) / coarseTau : o.saltAbs;
+    fields[AEROSOL_FIELD.fineAsymmetry * C + i] = o.dustFineAsy;
+    fields[AEROSOL_FIELD.coarseAsymmetry * C + i] = coarseTau > 1e-9 ? (coarseDustTau * o.dustCoarseAsy + tauSalt * o.saltAsy) / coarseTau : o.saltAsy;
+    fields[AEROSOL_FIELD.fineHeight * C + i] = hDust;
+    fields[AEROSOL_FIELD.coarseHeight * C + i] = coarseTau > 1e-9 ? (coarseDustTau * hDust + tauSalt * hSalt) / coarseTau : hSalt;
+  }
+
+  function syncOptics(pi) {
+    for (let i = 0; i < C; i++) writeOptics(i, pi ? pi[i] : 101325);
+  }
+
+  function advect(pi, u, dt) {
+    for (let i = 0; i < C; i++) {
+      const area = areaCell[i], nEdges = nEdgesOnCell[i], edgeBase = maxEdges * i, piHere = pi[i];
+      for (let k = 0; k < K; k++) {
+        const idx = k * C + i, ds = dSigma[k], m0 = piHere * ds;
+        let outFlow = 0, inFlow = 0, inDust = 0, inSalt = 0;
+        const row = k * C, uRow = k * E;
+        for (let m = 0; m < nEdges; m++) {
+          const e = edgesOnCell[edgeBase + m];
+          const c0 = cellsOnEdge[2 * e], c1 = cellsOnEdge[2 * e + 1];
+          const j = c0 === i ? c1 : c0;
+          const uOut = edgeSignOnCell[edgeBase + m] * u[uRow + e];
+          const flux = 0.5 * (piHere + pi[j]) * uOut * dvEdge[e] / area * ds * dt;
+          if (flux > 0) {
+            outFlow += flux;
+          } else if (flux < 0) {
+            const amt = -flux;
+            inFlow += amt;
+            inDust += amt * dust[row + j];
+            inSalt += amt * salt[row + j];
+          }
+        }
+        const fTop = k > 0 ? piSigmaDot[k * C + i] * dt : 0;
+        const fBot = k < K - 1 ? piSigmaDot[(k + 1) * C + i] * dt : 0;
+        if (fTop > 0) {
+          inFlow += fTop;
+          inDust += fTop * dust[idx - C];
+          inSalt += fTop * salt[idx - C];
+        } else if (fTop < 0) {
+          outFlow += -fTop;
+        }
+        if (fBot > 0) {
+          outFlow += fBot;
+        } else if (fBot < 0) {
+          const amt = -fBot;
+          inFlow += amt;
+          inDust += amt * dust[idx + C];
+          inSalt += amt * salt[idx + C];
+        }
+        const keep = Math.max(0, m0 - outFlow);
+        const denom = keep + inFlow;
+        if (denom > 0) {
+          dustNext[idx] = Math.max(0, (keep * dust[idx] + inDust) / denom);
+          saltNext[idx] = Math.max(0, (keep * salt[idx] + inSalt) / denom);
+        } else {
+          dustNext[idx] = dust[idx];
+          saltNext[idx] = salt[idx];
+        }
+      }
+    }
+  }
+
+  function step(state, dt, env) {
+    const [pi, theta, u] = state;
+    const { landMask, iceSheet, lakeCell, land, seaIce, wind, boundaryLayer, rain } = env;
+    advect(pi, u, dt);
+    const mix = boundaryLayer ? (boundaryLayer.scalarMixing ?? boundaryLayer.mixing) : null;
+    const ustarArr = boundaryLayer ? boundaryLayer.friction : null;
+    const kTop = boundaryLayer ? boundaryLayer.kTop : 0;
+    const nMix = K - kTop;
+    const soilCap = land ? (land.capacity ? land.capacity() : (land.bucketCapacity ?? 300)) : 300;
+    for (let i = 0; i < C; i++) {
+      const piVal = pi[i];
+      for (let k = 0; k < K; k++) {
+        colDust[k] = dustNext[k * C + i];
+        colSalt[k] = saltNext[k * C + i];
+      }
+      const onLand = !!(landMask && landMask[i]);
+      const onIceSheet = !!(iceSheet && iceSheet[i]);
+      const onLake = !!(lakeCell && lakeCell[i]);
+      const w = wind ? wind[i] : 0;
+      const mBot = piVal * dSigma[K - 1] / g;
+      if (onLand && !onIceSheet && land && w > o.dustWindThreshold) {
+        const veg = land.vegetation ? land.vegetation[i] : 0;
+        const surf = land.surface ? land.surface[i] : 0;
+        const soil = land.soil ? land.soil[i] : 0;
+        const snow = land.snow ? land.snow[i] : 0;
+        const fBare = Math.max(0, 1 - veg);
+        const fDry = Math.max(0, 1 - surf / o.surfDryCap) * Math.max(0, 1 - soil / (o.soilDryShare * soilCap));
+        const fSnow = Math.max(0, 1 - snow / o.snowMask);
+        const eDust = o.dustEmission * fBare * fDry * fSnow * w * w * (w - o.dustWindThreshold);
+        colDust[K - 1] += eDust * dt / mBot;
+      } else if (!onLand && !onLake && w > 0) {
+        const conc = seaIce ? seaIce.concentration[i] : 0;
+        const open = Math.max(0, 1 - conc);
+        const eSalt = o.saltEmission * open * Math.pow(w, o.saltWindPower);
+        colSalt[K - 1] += eSalt * dt / mBot;
+      }
+      if (mix && nMix > 1) {
+        let hasMix = false;
+        for (let j = 0; j < nMix; j++) {
+          const k = kTop + j;
+          const mass = piVal * dSigma[k] / g;
+          const up = j > 0 ? dt * mix[(k - 1) * C + i] / mass : 0;
+          const dn = k < K - 1 ? dt * mix[k * C + i] / mass : 0;
+          upper[j] = up; lower[j] = dn;
+          if (up > 0 || dn > 0) hasMix = true;
+        }
+        if (hasMix) {
+          const dSub = colDust.subarray(kTop, K), sSub = colSalt.subarray(kTop, K);
+          solveThomas(nMix, upper, lower, dSub, gain);
+          solveThomas(nMix, upper, lower, sSub, gain);
+        }
+      }
+      const ustar = ustarArr ? ustarArr[i] : 0;
+      let fallDust = 0, fallSalt = 0;
+      for (let k = 0; k < K; k++) {
+        const idx = k * C + i;
+        const mass = piVal * dSigma[k] / g;
+        const T = theta[idx] * exnerLayer[idx];
+        const rho = piVal * sigmaMid[k] / (R * T);
+        let qd = Math.max(0, colDust[k]) + fallDust / mass;
+        let qs = Math.max(0, colSalt[k]) + fallSalt / mass;
+        const vD = k === K - 1 ? o.dustSettle + o.dustDryDep * ustar : o.dustSettle;
+        const vS = k === K - 1 ? o.saltSettle + o.saltDryDep * ustar : o.saltSettle;
+        const fD = 1 - Math.exp(-vD * rho * dt / mass);
+        const fS = 1 - Math.exp(-vS * rho * dt / mass);
+        fallDust = qd * mass * fD;
+        fallSalt = qs * mass * fS;
+        colDust[k] = qd * (1 - fD);
+        colSalt[k] = qs * (1 - fS);
+      }
+      const stepRain = rain ? Math.max(0, rain[i]) : 0;
+      if (stepRain > 0) {
+        const keepD = Math.exp(-o.dustScavenge * stepRain);
+        const keepS = Math.exp(-o.saltScavenge * stepRain);
+        for (let k = 0; k < K; k++) {
+          if (sigmaMid[k] >= o.scavengeMinSigma) {
+            colDust[k] *= keepD;
+            colSalt[k] *= keepS;
+          }
+        }
+      }
+      for (let k = 0; k < K; k++) {
+        dust[k * C + i] = Math.max(0, colDust[k]);
+        salt[k * C + i] = Math.max(0, colSalt[k]);
+      }
+      writeOptics(i, piVal);
+    }
+  }
+
+  function load(savedDust, savedSalt, pi = null) {
+    if (savedDust && savedDust.length === dust.length) dust.set(savedDust); else dust.fill(0);
+    if (savedSalt && savedSalt.length === salt.length) salt.set(savedSalt); else salt.fill(0);
+    syncOptics(pi);
+  }
+
+  syncOptics(null);
+  return { prognostic: true, dust, salt, fields, options: o, step, syncOptics, load, update: () => false };
+}

@@ -1,6 +1,6 @@
 import { R_DRY, VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
 import { cellVector } from '../dynamics/operators.module.js';
-import { aerosolPhaseExponent } from '../aerosol.module.js';
+import { aerosolPhaseExponent, aerosolInpFactor } from '../aerosol.module.js';
 
 export const LATENT_HEAT = 2.5e6;
 export const EPSILON = 0.622;
@@ -727,7 +727,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
   if (iceFallMelt !== 'ramp' && iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${iceFallMelt}`);
-  if (bergeronScaling !== 'temperature' && bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${bergeronScaling}`);
+  if (bergeronScaling !== 'temperature' && bergeronScaling !== 'iceFraction' && bergeronScaling !== 'inp') throw new Error(`bergeronScaling must be 'temperature', 'iceFraction' or 'inp', not ${bergeronScaling}`);
   if (typeof marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${marineStratiform}`);
   if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
   const useAerosolPhase = aerosolPhase === undefined ? aerosolFields !== null : aerosolPhase;
@@ -1103,7 +1103,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         continue;
       }
       const temperature = theta[idx] * exnerLayer[idx];
-      const bfScale = bergeronScaling === 'iceFraction' ? 1 - liquidFraction(temperature, liquidTemperature, iceTemperature, cellPhaseExponent) : 1;
+      const bfScale = bergeronScaling === 'iceFraction' ? 1 - liquidFraction(temperature, liquidTemperature, iceTemperature, cellPhaseExponent) : bergeronScaling === 'inp' ? aerosolInpFactor(aerosolFields, C, i) : 1;
       const bergeron = bergeronAutoconversion && !iceDeposition && temperature < IFS_PRECIPITATION.bergeron ? 1 + bfScale * 0.5 * Math.sqrt(Math.min(IFS_PRECIPITATION.bergeron - temperature, IFS_PRECIPITATION.bergeron - IFS_PRECIPITATION.ice)) : 1;
       const excess = Math.max(0, liquid - autoconversionThreshold / bergeron);
       let lifetime = upperCloudLifetime !== null && pi[i] * sigmaMid[k] < shallowTop ? upperCloudLifetime : cloudLifetime;

@@ -25,7 +25,7 @@ export const LAYERED_SLOTS = 9;
 const x = (v) => { if (!Number.isFinite(v)) throw new Error(`the layered table holds ${v}`); return v.toPrecision(9); };
 
 function slices(o) {
-  const mac = o.aerosol === 'mac';
+  const mac = o.aerosol === 'mac' || o.aerosol === 'prognostic';
   const mixing = { co2: o.carbonDioxide * NEAR_INFRARED_MOLAR.co2, ch4: o.methane * NEAR_INFRARED_MOLAR.ch4, o2: OXYGEN.mixingRatio * NEAR_INFRARED_MOLAR.o2 };
   const rayleigh = o.rayleighDepth != null ? [[1, o.rayleighDepth]] : o.rayleighBands;
   const out = [];
@@ -57,7 +57,7 @@ const chain = (list) => list.map((s, n) => `${n ? ' else ' : ''}if (s == ${n}) {
 const COEFFICIENTS = (name, table, field, pick) => `if (sb == 0) { ${name} = ${x(table[field][0][pick])}; } else if (sb == 1) { ${name} = ${x(table[field][1][pick])}; } else if (sb == 2) { ${name} = ${x(table[field][2][pick])}; } else { ${name} = ${x(table[field][3][pick])}; }`;
 
 export const layeredKernel = (o, held, stashText) => {
-  const list = slices(o), mac = o.aerosol === 'mac';
+  const list = slices(o), mac = o.aerosol === 'mac' || o.aerosol === 'prognostic';
   const ultraviolet = OZONE_SHARES.slice(0, ULTRAVIOLET_BANDS).map((share, b) => `${x(share)} * (1.0 - exp(-${x(OZONE_COEFFICIENTS[b])} * ozonePath))`).join(' + ');
   const aerosolAlbedo = o.aerosolAlbedo, aerosolAsymmetry = o.aerosolAsymmetry;
   const outputs = held ? `    PH[PH_RADSW + k * C + i] += weightL * dh[k];` : `    OUT[LWS_FLUX + k * C + i] += weightL * dh[k];`;

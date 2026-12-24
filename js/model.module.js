@@ -4,7 +4,8 @@ import { createSigmaCore, sigmaInterfaces, sigmaGridName, DIVERGENCE_DAMPING, dy
 import { spongeRates, spongeSigmaFor, SPONGE, lidFrictionRates, lidFrictionFor } from './dynamics/sponge.module.js';
 import { createRK4Arrays } from './dynamics/integrators.module.js';
 import { createRadiation, memoryLimitMismatch } from './physics/radiation.module.js';
-import { createAerosolSampler, loadAerosol, climatologyOn } from './aerosol.module.js';
+import { createAerosolSampler, loadAerosol, climatologyOn, prognosticAerosolOn } from './aerosol.module.js';
+import { createPrognosticAerosol } from './physics/prognosticAerosol.module.js';
 import { createSurface, relativeWindOf, SEA_DRAG, LAND_DRAG, TOP_DRAG } from './physics/surface.module.js';
 import { createMoistPhysics } from './physics/moist.module.js';
 import { createSeaIce, MELTING_POINT, iceExchangeOptions } from './physics/ice.module.js';
@@ -129,7 +130,7 @@ export function createModel(gridOrMesh, {
   const formDrag = subgridFields && subgridFields.filtered && formDragOptions !== false ? { ...formDragOptions, sigma: Float64Array.from(subgridFields.filtered, (value, i) => (geography.land[i] ? value : 0)) } : null;
   const exchange = geography || rough ? createSurfaceExchange(mesh, core, { ...surfaceOptions, geography, vegetated: landOptions.vegetation !== false, mode, seaDrag: surfaceOptions.dragCoefficient ?? SEA_DRAG, landDrag: landOptions.dragCoefficient ?? LAND_DRAG, gustiness: surfaceOptions.gustiness ?? 3, buffers: buffers ? buffers.exchange : null }) : null;
   const dragCoefficients = exchange ? exchange.drag : null, heatCoefficients = exchange ? exchange.heat : null, gusty = !!(exchange && exchange.gusty);
-  const aerosol = physics && climatologyOn(radiationOptions) ? createAerosolSampler(mesh, loadAerosol(radiationOptions.aerosolData)) : null;
+  const aerosol = !physics ? null : climatologyOn(radiationOptions) ? createAerosolSampler(mesh, loadAerosol(radiationOptions.aerosolData)) : prognosticAerosolOn(radiationOptions) ? createPrognosticAerosol(mesh, core, radiationOptions.prognosticAerosol) : null;
   const gustiness = surfaceOptions.gustiness ?? 3;
   const virtualDensity = surfaceOptions.virtualDensity !== false;
   const twoTileIce = !!(rough && exchange && exchange.seaIceTiles === 'two');
@@ -410,6 +411,7 @@ export function createModel(gridOrMesh, {
     phases.adjust(0, C, dt);
     phases.mixMomentum(0, E, dt);
     phases.dissipate(0, C);
+    if (aerosol && aerosol.prognostic) aerosol.step(state, dt, { landMask, iceSheet: geography ? geography.iceSheet : null, lakeCell, land, seaIce, wind: gusty ? exchange.wind : surface.windSpeed, boundaryLayer, rain: moist ? moistPhysics.rain : null });
     if (land) land.advance(dt);
     model.time += dt;
     model.radiationSteps++;

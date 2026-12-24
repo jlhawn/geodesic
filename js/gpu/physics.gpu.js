@@ -234,12 +234,13 @@ ${NIR_SHIELDED_STUB}`}`;
 export function physicsConstants(o) {
   if (o.cloudPhase !== undefined && o.cloudPhase !== 'ramp' && o.cloudPhase !== 'memory') throw new Error(`cloudPhase must be 'ramp' or 'memory', not ${o.cloudPhase}`);
   if (o.iceFallMelt !== undefined && o.iceFallMelt !== 'ramp' && o.iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${o.iceFallMelt}`);
-  if (o.bergeronScaling !== undefined && o.bergeronScaling !== 'temperature' && o.bergeronScaling !== 'iceFraction') throw new Error(`bergeronScaling must be 'temperature' or 'iceFraction', not ${o.bergeronScaling}`);
+  if (o.bergeronScaling !== undefined && o.bergeronScaling !== 'temperature' && o.bergeronScaling !== 'iceFraction' && o.bergeronScaling !== 'inp') throw new Error(`bergeronScaling must be 'temperature', 'iceFraction' or 'inp', not ${o.bergeronScaling}`);
   if (o.marineStratiform !== undefined && typeof o.marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${o.marineStratiform}`);
   if (o.phaseExponent !== undefined && !(o.phaseExponent > 0 && Number.isFinite(o.phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${o.phaseExponent}`);
-  const aerosolPhase = o.aerosolPhase === undefined ? o.aerosol === 'mac' : o.aerosolPhase;
+  const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
+  const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
   if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
-  if (aerosolPhase && o.aerosol !== 'mac') throw new Error("aerosolPhase needs aerosol 'mac'");
+  if (aerosolPhase && !spectralAerosol) throw new Error("aerosolPhase needs aerosol 'mac' or 'prognostic'");
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
   if (o.cloudPhase === 'memory' && !o.iceDeposition) throw new Error("cloudPhase 'memory' needs iceDeposition: the memory is the share of each layer's cloud that is ice");
   if (o.plumeEntrainmentLaw !== 'ifs' && o.plumeEntrainmentLaw !== 'gregory') throw new Error(`plumeEntrainmentLaw must be 'ifs' or 'gregory', not ${o.plumeEntrainmentLaw}`);
@@ -319,8 +320,8 @@ export function physicsConstants(o) {
   if (o.vaporShielding !== 'none' && o.vaporShielding !== 'cloudTop') throw new Error(`vaporShielding must be 'none' or 'cloudTop', not ${o.vaporShielding}`);
   const shielding = o.vaporShielding === 'cloudTop';
   const nir = o.nearInfrared === 'bands' ? nearInfraredWgsl(o) : null;
-  const mac = o.aerosol === 'mac';
-  if ((o.aerosol ?? 'flat') !== 'flat' && !mac) throw new Error(`aerosol must be 'flat' or 'mac', not ${o.aerosol}`);
+  const mac = o.aerosol === 'mac' || o.aerosol === 'prognostic';
+  if ((o.aerosol ?? 'flat') !== 'flat' && !mac) throw new Error(`aerosol must be 'flat', 'mac' or 'prognostic', not ${o.aerosol}`);
   if (mac && o.solarGases !== 'clirad') throw new Error(`aerosol 'mac' needs solarGases 'clirad', not ${o.solarGases}: give aerosol: 'flat' to use it`);
   if (mac && shielding) throw new Error(`aerosol 'mac' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it`);
   if (o.ozoneProfile) throw new Error('the GPU radiation takes its ozone from its climatology, not an ozoneProfile');
@@ -449,17 +450,23 @@ function applyPhaseCurve(text) {
   return text.replace(PHASE_RE, 'phaseLiquid($1)');
 }
 export const physicsFunctions = (o) => {
-  let text = o.aerosol === 'mac' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
+  let text = o.aerosol === 'mac' || o.aerosol === 'prognostic' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
   if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
   if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
     const p = wgslFloat(o.phaseExponent);
-    const aerosolPhase = o.aerosolPhase === undefined ? o.aerosol === 'mac' : o.aerosolPhase;
+    const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
+    const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
     if (aerosolPhase) {
       const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(AEROSOL_PHASE_SCALE);
       text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = macField(0, i) + 10.0 * macField(1, i) * macField(3, i); PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return PHASE_EXP_CELL * pow(max(0.0, 1.0 - u), PHASE_EXP_CELL - 1.0) * span; }\n` + applyPhaseCurve(text);
     } else {
       text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return ${p} * pow(max(0.0, 1.0 - u), ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
     }
+  }
+  if (o.bergeronScaling === 'inp') {
+    const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
+    const sc = wgslFloat(AEROSOL_PHASE_SCALE);
+    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * macField(3, i); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
   }
   return text;
 };
@@ -3316,11 +3323,18 @@ export function midLevelPlume(body, retype = false) {
   const text = replaceOnce(MID_LEVEL_PLUME, body, 'mid-level');
   return `const MID_FE: f32 = ${wgslFloat(MID_LEVEL.entrainment)}; const MID_RH: f32 = ${wgslFloat(MID_LEVEL.humidity)}; const MID_HEIGHT: f32 = ${wgslFloat(MID_LEVEL.height)}; const MID_BUOYANCY: f32 = ${wgslFloat(MID_LEVEL.buoyancy)}; const MID_BASE_RH: f32 = ${wgslFloat(MID_LEVEL.baseHumidity)}; const MID_CAP: f32 = ${wgslFloat(MID_LEVEL.entrainmentCap)}; const MID_GATE: f32 = ${wgslFloat(MID_LEVEL.entrainmentBuoyancy)}; const MID_FALLBACK: f32 = ${wgslFloat(MID_LEVEL.interfaceFallback)}; const MID_CFL: f32 = ${wgslFloat(MID_LEVEL.courant)}; const MID_OVERSHOOT: f32 = ${wgslFloat(MID_LEVEL.overshootBuoyancy)}; const MID_LAPSE: f32 = ${wgslFloat(MID_LEVEL.overshootLapse)}; const MID_SPEED: f32 = ${wgslFloat(MID_LEVEL.speedFloor)};\n` + (retype ? replaceOnce([[RETYPE_TEST, 'if (PL_RETYPE && !middle && cloudy && top >= 1']], text, 'mid-level retype exemption') : text);
 }
-export function bergeronRain(body, iceFraction = false) {
-  const pairs = iceFraction ? [
+export function bergeronRain(body, scaling = 'temperature') {
+  const mode = scaling === true ? 'iceFraction' : scaling || 'temperature';
+  const pairs = mode === 'iceFraction' ? [
     ['    let excess = max(0.0, liquid - AUTO_T);\n', `    let temperature = IN[S_TH + idx] * D[D_EXM + idx];
     var bergeron = 1.0;
     if (temperature < SQ_BF) { let iceShare = 1.0 - clamp((temperature - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); bergeron = 1.0 + iceShare * 0.5 * sqrt(min(SQ_BF - temperature, SQ_BF - SQ_ICE)); }
+    let excess = max(0.0, liquid - AUTO_T / bergeron);\n`],
+    BERGERON_RAIN[1],
+  ] : mode === 'inp' ? [
+    ['    let excess = max(0.0, liquid - AUTO_T);\n', `    let temperature = IN[S_TH + idx] * D[D_EXM + idx];
+    var bergeron = 1.0;
+    if (temperature < SQ_BF) { let bfInp = aerosolInp(i); bergeron = 1.0 + bfInp * 0.5 * sqrt(min(SQ_BF - temperature, SQ_BF - SQ_ICE)); }
     let excess = max(0.0, liquid - AUTO_T / bergeron);\n`],
     BERGERON_RAIN[1],
   ] : BERGERON_RAIN;
