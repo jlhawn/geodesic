@@ -1,10 +1,10 @@
 .DS_Store
 
 runs/*
-!runs/pacific128_day8395.parts.json
-!runs/pacific128_day8395.bin.gz.*
-!runs/pacific64_day1460.parts.json
-!runs/pacific64_day1460.bin.gz.*
+!runs/so128_day8760.parts.json
+!runs/so128_day8760.bin.gz.*
+!runs/so64_day2190.parts.json
+!runs/so64_day2190.bin.gz.*
 !runs/twelve192_day0020.parts.json
 !runs/twelve192_day0020.bin.gz.*
 node_modules/
