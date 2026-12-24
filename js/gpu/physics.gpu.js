@@ -466,7 +466,7 @@ export const physicsFunctions = (o) => {
   if (o.bergeronScaling === 'inp') {
     const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
     const sc = wgslFloat(AEROSOL_PHASE_SCALE);
-    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * macField(3, i); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
+    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - 0.003); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
   }
   return text;
 };

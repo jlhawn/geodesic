@@ -95,11 +95,11 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   const C = mesh.nCells, K = cpu.core.K;
   for (let a = 0; a < init.length; a++) { cpu.state[a].set(init[a]); gpu.state[a].set(init[a]); }
   for (const m of [cpu, gpu]) {
-    m.land.vegetation.fill(0);
-    m.land.surface.fill(0);
-    m.land.soil.fill(10);
-    m.land.snow.fill(0);
     for (let i = 0; i < C; i++) {
+      m.land.vegetation[i] = i % 3 === 0 ? 0.8 : 0;
+      m.land.surface[i] = 0;
+      m.land.soil[i] = 10;
+      m.land.snow[i] = 0;
       if (!m.geography.land[i] && Math.abs(mesh.latCell[i]) > 1.1) { m.state[6][i] = 1.2; m.seaIce.concentration[i] = 0.6; }
     }
     m.seaIce.load(m.state[6], m.seaIce.concentration);
@@ -126,16 +126,19 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   await gpu.settle();
   await gpu.sync();
 
-  let maxDust = 0, maxSalt = 0, dustPeak = 0, saltPeak = 0, maxAer = 0, maxTs = 0, nans = 0;
+  let maxDust = 0, maxSalt = 0, maxBio = 0, dustPeak = 0, saltPeak = 0, bioPeak = 0, maxAer = 0, maxTs = 0, nans = 0;
   for (let idx = 0; idx < K * C; idx++) {
     const cd = cpu.aerosol.dust[idx], gd = gpu.aerosol.dust[idx];
     const cs = cpu.aerosol.salt[idx], gs = gpu.aerosol.salt[idx];
-    if (!Number.isFinite(gd) || !Number.isFinite(gs)) nans++;
-    assert.ok(gd >= 0 && gs >= 0, 'non-negative tracers on GPU');
+    const cb = cpu.aerosol.bio[idx], gb = gpu.aerosol.bio[idx];
+    if (!Number.isFinite(gd) || !Number.isFinite(gs) || !Number.isFinite(gb)) nans++;
+    assert.ok(gd >= 0 && gs >= 0 && gb >= 0, 'non-negative tracers on GPU');
     dustPeak = Math.max(dustPeak, cd);
     saltPeak = Math.max(saltPeak, cs);
+    bioPeak = Math.max(bioPeak, cb);
     maxDust = Math.max(maxDust, Math.abs(gd - cd));
     maxSalt = Math.max(maxSalt, Math.abs(gs - cs));
+    maxBio = Math.max(maxBio, Math.abs(gb - cb));
   }
   for (let idx = 0; idx < AEROSOL_FIELDS * C; idx++) {
     const ca = cpu.aerosol.fields[idx], ga = gpu.aerosol.fields[idx];
@@ -143,11 +146,12 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
     maxAer = Math.max(maxAer, Math.abs(ga - ca));
   }
   for (let i = 0; i < C; i++) maxTs = Math.max(maxTs, Math.abs(gpu.state[3][i] - cpu.state[3][i]));
-  console.log(`prognostic parity (1 step / 4 steps): s1Dust=${(100 * s1Dust / s1DustPeak).toFixed(5)}%, s1Salt=${(100 * s1Salt / s1SaltPeak).toFixed(5)}%, s4Dust=${(100 * maxDust / dustPeak).toFixed(4)}%, s4Salt=${(100 * maxSalt / saltPeak).toFixed(4)}%, maxAer=${maxAer.toExponential(2)}, maxTs=${maxTs.toExponential(2)} K`);
+  console.log(`prognostic parity (1 step / 4 steps): s1Dust=${(100 * s1Dust / s1DustPeak).toFixed(5)}%, s1Salt=${(100 * s1Salt / s1SaltPeak).toFixed(5)}%, s4Dust=${(100 * maxDust / dustPeak).toFixed(4)}%, s4Salt=${(100 * maxSalt / saltPeak).toFixed(4)}%, s4Bio=${(100 * maxBio / bioPeak).toFixed(4)}%, maxAer=${maxAer.toExponential(2)}, maxTs=${maxTs.toExponential(2)} K`);
   assert.equal(nans, 0);
-  assert.ok(dustPeak > 1e-10 && saltPeak > 1e-11, 'both dust and salt actively generated');
+  assert.ok(dustPeak > 1e-10 && saltPeak > 1e-11 && bioPeak > 1e-11, 'dust, salt, and bio all actively generated');
   assert.ok(maxDust < 5e-3 * dustPeak, `dust parity ${maxDust} vs peak ${dustPeak}`);
   assert.ok(maxSalt < 5e-3 * saltPeak, `salt parity ${maxSalt} vs peak ${saltPeak}`);
+  assert.ok(maxBio < 1e-2 * bioPeak, `bio parity ${maxBio} vs peak ${bioPeak}`);
   assert.ok(maxAer < 1e-2, `aerosolFields parity ${maxAer}`);
   assert.ok(maxTs < 0.05, `surfaceT parity ${maxTs}`);
   gpu.destroy();

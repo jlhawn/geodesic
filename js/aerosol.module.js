@@ -41,7 +41,7 @@ export function aerosolPhaseExponent(fields, C, i, maxExponent) {
 }
 export function aerosolInpFactor(fields, C, i) {
   if (!fields) return 1;
-  const inp = fields[i] + 10 * fields[C + i] * fields[3 * C + i];
+  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - 0.003);
   return 1 - Math.exp(-inp / AEROSOL_PHASE_SCALE);
 }
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
