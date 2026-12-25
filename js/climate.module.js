@@ -858,8 +858,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (settings.view === 'space') for (const name of ['cloud', 'cloudTop', 'cloudBase', 'ice', 'concentration', 'soil', 'snow', 'vegetation']) fields.add(name);
     else {
       const overlay = OVERLAYS[settings.overlay];
-      if (overlay.fields) for (const name of overlay.fields) if (!(name in geographyFields)) fields.add(name);
-      else if (overlay.field && !(overlay.field in geographyFields)) fields.add(overlay.field);
+      for (const name of overlay.fields ?? (overlay.field ? [overlay.field] : [])) {
+        if (!(name in geographyFields)) fields.add(name);
+      }
       if (settings.animate !== 'none') fields.add(settings.view === 'ocean' && (!ready || ready.ocean) ? 'currents' : 'wind');
       if (settings.isobars === 'on') fields.add(isolinesFor(activeLevel()).subscribe);
       if (settings.view === 'atmosphere' && HEIGHT_OVERLAYS.has(settings.overlay) && activeLevel() !== 'surface') fields.add('ps');
