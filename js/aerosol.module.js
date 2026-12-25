@@ -26,7 +26,7 @@ import { monthWeights } from './ocean/climatology.module.js';
  * one infinitely high, the lowest the ground).
  * aerosolScale of the radiation multiplies the depths.
  */
-export const DEFAULT_AEROSOL = 'mac';
+export const DEFAULT_AEROSOL = 'prognostic';
 export const climatologyOn = (radiation) => (radiation?.aerosol ?? DEFAULT_AEROSOL) === 'mac';
 export const prognosticAerosolOn = (radiation) => (radiation?.aerosol ?? DEFAULT_AEROSOL) === 'prognostic';
 export const spectralAerosolOn = (radiation) => climatologyOn(radiation) || prognosticAerosolOn(radiation);

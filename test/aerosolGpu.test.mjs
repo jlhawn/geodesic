@@ -27,14 +27,14 @@ const MAC_TEXT = /mac[A-Z]|MAC_|PH_AER|light: vec4/;
  * radiation, and without the option the generated WGSL has none of it.
  */
 
-test('the engine\'s default aerosol is \'mac\'; without it no WGSL of the aerosol is generated and the physics buffer and the stash are the previous engine\'s, and with it they grow by the eight fields and an array', () => {
+test('the engine\'s default aerosol is \'prognostic\'; under \'flat\' no WGSL of the aerosol is generated and the physics buffer and the stash are the previous engine\'s, and with \'mac\' they grow by the eight fields and an array', () => {
   const base = { ...PHYSICS_DEFAULTS, ...PREVIOUS_AEROSOL, phaseExponent: 1, R: 287 }, mac = { ...base, aerosol: 'mac' };
-  assert.equal(DEFAULT_AEROSOL, 'mac');
+  assert.equal(DEFAULT_AEROSOL, 'prognostic');
   assert.equal(PHYSICS_DEFAULTS.aerosol, DEFAULT_AEROSOL);
   assert.equal(base.aerosol, 'flat');
   assert.equal(PHYSICS_DEFAULTS.aerosolScale, 1);
   assert.ok(!MAC_TEXT.test(physicsConstants(base)) && !MAC_TEXT.test(physicsFunctions(base)), 'the constants and functions');
-  assert.equal(physicsFunctions(base), PHYSICS_FUNCTIONS);
+  assert.equal(physicsFunctions({ ...base, bergeronScaling: 'temperature' }), PHYSICS_FUNCTIONS);
   for (const held of [false, true]) for (const layered of [false, true]) assert.ok(!MAC_TEXT.test(radiationKernel(held, layered)) && !MAC_TEXT.test(radiationKernel(held, layered, false)), `radiation kernel held ${held} layered ${layered}`);
   for (const skin of [false, true]) assert.ok(!MAC_TEXT.test(physicsKernel(skin)) && !MAC_TEXT.test(physicsKernel(skin, false)), `physics kernel with skin ${skin}`);
   for (const held of [false, true]) assert.ok(!MAC_TEXT.test(layeredPass(base, held)), `layered pass held ${held}`);
@@ -58,13 +58,13 @@ test('the GPU refuses the options the CPU radiation refuses, with the same words
   assert.doesNotThrow(() => given({ aerosol: 'mac', shortwave: 'sequential', nearInfrared: 'clirad', aerosolScale: 2.5 }));
   assert.doesNotThrow(() => given({ aerosol: 'flat', shortwave: 'sequential', solarGases: 'lacisHansen' }));
   assert.doesNotThrow(() => given({ aerosol: 'flat', shortwave: 'sequential', vaporShielding: 'cloudTop' }));
-  const gases = /aerosol 'mac' needs solarGases 'clirad', not lacisHansen: give aerosol: 'flat' to use it/, shielding = /aerosol 'mac' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it/;
-  for (const [bad, message] of [[{ aerosol: 'dust' }, /aerosol must be 'flat' or 'mac', not dust/], [{ aerosol: 'mac', solarGases: 'lacisHansen' }, gases], [{ solarGases: 'lacisHansen' }, gases],
+  const gases = /aerosol '(?:mac|prognostic)' needs solarGases 'clirad', not lacisHansen: give aerosol: 'flat' to use it/, shielding = /aerosol '(?:mac|prognostic)' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it/;
+  for (const [bad, message] of [[{ aerosol: 'dust' }, /aerosol must be 'flat', 'mac' or 'prognostic', not dust/], [{ aerosol: 'mac', solarGases: 'lacisHansen' }, gases], [{ solarGases: 'lacisHansen' }, gases],
     [{ aerosol: 'mac', shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ aerosol: 'mac', aerosolScale: -1 }, /aerosolScale must be a factor of the aerosol's depth, 0 or more, not -1/]]) assert.throws(() => given(bad), message, JSON.stringify(bad));
 });
 
 test('a cold start is the same state on both engines and without physics, whatever the climatology', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
-  const cpu = createModel(new Grid(N), { ocean: false }), gpu = await createGpuModel(new Grid(N), { ocean: false }), bare = createModel(new Grid(N), { ocean: false, physics: false });
+  const cpu = createModel(new Grid(N), { ocean: false, radiation: { aerosol: 'mac' } }), gpu = await createGpuModel(new Grid(N), { ocean: false, radiation: { aerosol: 'mac' } }), bare = createModel(new Grid(N), { ocean: false, physics: false });
   assert.ok(cpu.radiation.aerosolFields.some((value) => value > 0), 'the CPU radiation has the climatology');
   const fromCpu = initializeState(cpu, {}), fromGpu = initializeState(gpu, {}), fromBare = initializeState(bare, {});
   fromCpu.forEach((values, a) => assert.ok(values.every((value, x) => value === fromGpu[a][x] && value === fromBare[a][x]), `state array ${a}`));

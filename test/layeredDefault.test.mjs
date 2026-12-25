@@ -32,7 +32,7 @@ function cloudyColumn(radiation) {
 }
 
 function coldLiquid(moist) {
-  const model = createModel(new Grid(16), { ocean: false, moist });
+  const model = createModel(new Grid(16), { ocean: false, moist: { bergeronScaling: 'temperature', ...moist } });
   initializeState(model, {}).forEach((values, a) => model.state[a].set(values));
   const { core, moist: physics } = model, { K, C, sigmaMid, exnerLayer } = core.diagnostics, [pi, theta, , , q, qc] = model.state;
   let k = 0;
@@ -96,12 +96,13 @@ test('land.soil defaults to the layers and the previous default is the slab: a m
   assert.deepEqual([previous.land.layered, previous.land.deepNames], [false, []]);
 });
 
-test('radiation.aerosol defaults to the MACv2 climatology and the previous default is the flat aerosol: a model built without the option has the sampler and one asked for the previous option has none, and a state records the default', () => {
-  assert.equal(DEFAULT_AEROSOL, 'mac');
+test('radiation.aerosol defaults to prognostic aerosols and the previous default is the flat aerosol: a model built without the option has the aerosol module and one asked for the previous option has none, and a state records the default', () => {
+  assert.equal(DEFAULT_AEROSOL, 'prognostic');
+  assert.equal(MOIST_DEFAULTS.bergeronScaling, 'inp');
   assert.deepEqual(PREVIOUS_AEROSOL, { aerosol: 'flat' });
   assert.equal(PREVIOUS_RADIATION.aerosol, 'flat');
   const plain = createModel(new Grid(16), { ocean: false }), previous = createModel(new Grid(16), { ocean: false, radiation: PREVIOUS_AEROSOL });
-  assert.ok(plain.aerosol !== null && plain.radiation.aerosolFields === plain.aerosol.fields && previous.aerosol === null && previous.radiation.aerosolFields === null);
+  assert.ok(plain.aerosol !== null && plain.aerosol.prognostic && plain.radiation.aerosolFields === plain.aerosol.fields && previous.aerosol === null && previous.radiation.aerosolFields === null);
   assert.deepEqual(recordedOptions().radiation, { shortwave: DEFAULT_SHORTWAVE, aerosol: DEFAULT_AEROSOL });
   assert.deepEqual(recordedOptions({ radiation: PREVIOUS_AEROSOL }).radiation, { shortwave: DEFAULT_SHORTWAVE, aerosol: 'flat' });
 });
@@ -128,7 +129,8 @@ test('the GPU engine takes the same defaults: PHYSICS_DEFAULTS names the layered
   assert.deepEqual([land.gpu.physics.soilColumn.depths.length, land.land.deepNames], [4, ['soilT2', 'soilT3', 'soilT4']]);
   assert.deepEqual([slab.gpu.physics.soilColumn, slab.land.deepNames, slab.gpu.layout.PH.SOILT2], [null, [], undefined]);
   assert.equal(PHYSICS_DEFAULTS.aerosol, DEFAULT_AEROSOL);
+  assert.equal(PHYSICS_DEFAULTS.bergeronScaling, 'inp');
   const flat = await createGpuModel(new Grid(16), { ocean: false, radiation: PREVIOUS_AEROSOL });
-  assert.deepEqual([plain.gpu.physics.aerosol, flat.gpu.physics.aerosol], ['mac', 'flat']);
-  assert.ok(plain.gpu.layout.PH.AER > 0 && flat.gpu.layout.PH.AER === undefined, 'the climatology\'s eight fields are in the default physics buffer and not in the flat one');
+  assert.deepEqual([plain.gpu.physics.aerosol, flat.gpu.physics.aerosol], ['prognostic', 'flat']);
+  assert.ok(plain.gpu.layout.PH.AER > 0 && plain.gpu.layout.PH.DUST > 0 && flat.gpu.layout.PH.AER === undefined, 'the aerosol fields are in the default physics buffer and not in the flat one');
 });

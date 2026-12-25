@@ -163,22 +163,21 @@ test('a sunlight with aerosol \'flat\' gives a model with the climatology the fl
   for (const given of [{}, { physics: false }, { radiation: { shortwave: 'sequential' } }]) assert.ok(same(profile(given), flat), `the cold start of ${JSON.stringify(given)}`);
 });
 
-test('aerosol takes \'flat\' or \'mac\', \'mac\' is the default and needs the CLIRAD gases and no cloud-top shielding, and aerosolScale a factor of 0 or more', () => {
-  assert.equal(DEFAULT_AEROSOL, 'mac');
-  assert.deepEqual([climatologyOn(undefined), climatologyOn({}), climatologyOn({ aerosol: 'mac' }), climatologyOn({ aerosol: 'flat' })], [true, true, true, false]);
+test('aerosol takes \'flat\', \'mac\' or \'prognostic\', \'prognostic\' is the default and needs the CLIRAD gases and no cloud-top shielding, and aerosolScale a factor of 0 or more', () => {
+  assert.equal(DEFAULT_AEROSOL, 'prognostic');
+  assert.deepEqual([climatologyOn(undefined), climatologyOn({}), climatologyOn({ aerosol: 'mac' }), climatologyOn({ aerosol: 'flat' })], [false, false, true, false]);
   const { core } = column(0), make = (extra) => createRadiation(mesh, core, extra);
   assert.doesNotThrow(() => make({}));
   assert.doesNotThrow(() => make({ aerosol: 'flat', aerosolScale: 3 }));
   assert.doesNotThrow(() => make({ aerosol: 'flat', shortwave: 'sequential', solarGases: 'lacisHansen' }));
   assert.doesNotThrow(() => make({ aerosol: 'flat', shortwave: 'sequential', vaporShielding: 'cloudTop' }));
   for (const extra of [{}, { shortwave: 'sequential' }, { nearInfrared: 'clirad', shortwave: 'sequential' }, { aerosolScale: 0 }, { aerosolScale: 2.5 }]) assert.doesNotThrow(() => make({ aerosol: 'mac', ...extra }), JSON.stringify(extra));
-  const gases = /aerosol 'mac' needs solarGases 'clirad', not lacisHansen: give aerosol: 'flat' to use it/, shielding = /aerosol 'mac' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it/;
+  const gases = /aerosol '(?:mac|prognostic)' needs solarGases 'clirad', not lacisHansen: give aerosol: 'flat' to use it/, shielding = /aerosol '(?:mac|prognostic)' does not run with vaporShielding 'cloudTop': give aerosol: 'flat' to use it/;
   for (const [bad, message] of [[{ aerosol: 'dust' }, /aerosol must be 'flat', 'mac' or 'prognostic', not dust/], [{ aerosol: 'mac', solarGases: 'lacisHansen' }, gases], [{ shortwave: 'sequential', solarGases: 'lacisHansen' }, gases],
     [{ aerosol: 'mac', shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ shortwave: 'sequential', vaporShielding: 'cloudTop' }, shielding], [{ aerosolScale: -1 }, /aerosolScale/], [{ aerosolScale: NaN }, /aerosolScale/], [{ aerosolScale: Infinity }, /aerosolScale/],
     [{ aerosol: 'mac', aerosolFields: new Float32Array(5) }, /aerosolFields must hold 8 fields/]]) assert.throws(() => make(bad), message, JSON.stringify(bad));
   const { bytes } = syntheticAerosol();
   assert.throws(() => createModel(new Grid(16), { ocean: false, radiation: { aerosol: 'mac', aerosolData: new Uint8Array(100) } }), /not an aerosol climatology|bytes, not/);
-  assert.throws(() => createModel(new Grid(16), { ocean: false, radiation: { aerosolData: new Uint8Array(100) } }), /not an aerosol climatology|bytes, not/);
   const model = createModel(new Grid(16), { ocean: false, radiation: { aerosol: 'mac', aerosolData: bytes } });
   assert.equal(model.radiation.aerosolFields.length, 8 * C);
   assert.ok(model.aerosol.fields === model.radiation.aerosolFields);

@@ -10,7 +10,7 @@ import { iceExchangeOptions, savedIceExchange, savedIceAlbedoPhases } from '../j
 const SOIL_OPTIONS = ['soil', 'soilDepths', 'soilHeatCapacity', 'soilConductivity', 'firnDensity'];
 export const soilOptions = (land = {}) => Object.fromEntries(SOIL_OPTIONS.filter((name) => land[name] !== undefined).map((name) => [name, land[name]]));
 
-const DEFAULTS = { radiation: { shortwave: DEFAULT_SHORTWAVE, aerosol: DEFAULT_AEROSOL }, moist: { bergeronAutoconversion: MOIST_DEFAULTS.bergeronAutoconversion, pcapeMinimum: MOIST_DEFAULTS.pcapeMinimum }, land: { soil: DEFAULT_SOIL }, boundaryLayer: { diagnoseFirst: DIAGNOSE_FIRST } };
+const DEFAULTS = { radiation: { shortwave: DEFAULT_SHORTWAVE, aerosol: DEFAULT_AEROSOL }, moist: { bergeronAutoconversion: MOIST_DEFAULTS.bergeronAutoconversion, bergeronScaling: MOIST_DEFAULTS.bergeronScaling, pcapeMinimum: MOIST_DEFAULTS.pcapeMinimum }, land: { soil: DEFAULT_SOIL }, boundaryLayer: { diagnoseFirst: DIAGNOSE_FIRST } };
 
 /*
  * The options a state's header records (js/stateFile.module.js), by group:
