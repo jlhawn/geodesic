@@ -132,5 +132,6 @@ test('the GPU engine takes the same defaults: PHYSICS_DEFAULTS names the layered
   assert.equal(PHYSICS_DEFAULTS.bergeronScaling, 'inp');
   const flat = await createGpuModel(new Grid(16), { ocean: false, radiation: PREVIOUS_AEROSOL });
   assert.deepEqual([plain.gpu.physics.aerosol, flat.gpu.physics.aerosol], ['prognostic', 'flat']);
+  assert.ok(plain.aerosol && plain.aerosol.prognostic && flat.aerosol === null);
   assert.ok(plain.gpu.layout.PH.AER > 0 && plain.gpu.layout.PH.DUST > 0 && flat.gpu.layout.PH.AER === undefined, 'the aerosol fields are in the default physics buffer and not in the flat one');
 });

@@ -147,7 +147,7 @@ export async function createGpuModel(gridOrMesh, {
   const model = { skin, mesh, core, seaIce, radiation: radiationCpu, surface: surfaceCpu, geography, geographyRecord: geographyRecordOf(topography, geographyOptions), subgridOrography: subgrid, exchange, surfaceGeopotential: phis, seaFlow, state, time: 0, energyRecord: createEnergyRecord(), physics: true, moistOn: true, gpu, engine: 'gpu', get oceanCounter() { return oceanCounter; } };
   const cumulusLength = gpu.layout.PH.CUWATER - gpu.layout.PH.CUCOVER;
   model.moist = { columnWater: moistCpu.columnWater, latentHeat: LATENT_HEAT, budget: moistCpu.budget, convectiveRain: moistCpu.convectiveRain, largeScaleRain: moistCpu.largeScaleRain, fogRain: moistCpu.fogRain, cumulusK0: K - cumulusLength / C, cumulusCover: new Float64Array(cumulusLength), cumulusWater: new Float64Array(cumulusLength), subcloudVirtual: new Float64Array(gpu.physics.subcloudLayers * C), cloudIceShare: moistCpu.cloudIceShare, liquidTemperature: moistCpu.liquidTemperature, iceTemperature: moistCpu.iceTemperature };
-  const prognosticAerosol = physics.aerosol === 'prognostic' ? createPrognosticAerosol(mesh, core, physics.prognosticAerosol) : null;
+  const prognosticAerosol = gpu.physics.aerosol === 'prognostic' ? createPrognosticAerosol(mesh, core, gpu.physics.prognosticAerosol) : null;
   model.aerosol = prognosticAerosol ?? gpu.aerosol;
   model.boundaryLayer = { depth: new Float64Array(C), mixingTop: new Float64Array(C), regime: new Float64Array(C), buoyancyFlux: new Float64Array(C), diagnoseFirst: physics.diagnoseFirst ?? DIAGNOSE_FIRST };
   model.oceanEngine = gpuOcean;
