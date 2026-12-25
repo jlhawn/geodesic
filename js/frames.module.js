@@ -60,6 +60,7 @@ export const FIELDS = {
   meridionalStress: 'northward surface stress of the air on the surface, reconstructed at the cell from the edges\' as the wind is, N/m²',
   dust: 'column mineral dust optical depth at 550 nm',
   seaSalt: 'column sea-salt optical depth at 550 nm',
+  smoke: 'column wildfire smoke optical depth at 550 nm',
   aerosol: 'column total aerosol optical depth at 550 nm (fine plus coarse)',
 };
 

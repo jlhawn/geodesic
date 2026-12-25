@@ -79,7 +79,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
     if (want.has('zonalStress')) out.zonalStress = Float32Array.from({ length: C }, (_, i) => -Math.sin(lonCell[i]) * stress[3 * i] + Math.cos(lonCell[i]) * stress[3 * i + 1]);
     if (want.has('meridionalStress')) out.meridionalStress = Float32Array.from({ length: C }, (_, i) => { const s = Math.sin(latCell[i]); return -s * Math.cos(lonCell[i]) * stress[3 * i] - s * Math.sin(lonCell[i]) * stress[3 * i + 1] + Math.cos(latCell[i]) * stress[3 * i + 2]; });
   }
-  if (want.has('dust') || want.has('seaSalt') || want.has('aerosol')) {
+  if (want.has('dust') || want.has('seaSalt') || want.has('smoke') || want.has('aerosol')) {
     if (model.aerosol && model.aerosol.fields) {
       if (model.aerosol.update) model.aerosol.update(time);
       const f = model.aerosol.fields;
@@ -88,10 +88,11 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
         f.subarray(AEROSOL_FIELD.coarseDepth * C, (AEROSOL_FIELD.coarseDepth + 1) * C),
         f.subarray(AEROSOL_FIELD.coarseAbsorption * C, (AEROSOL_FIELD.coarseAbsorption + 1) * C),
         C,
+        f.subarray(AEROSOL_FIELD.fineAbsorption * C, (AEROSOL_FIELD.fineAbsorption + 1) * C),
       );
-      for (const name of ['dust', 'seaSalt', 'aerosol']) if (want.has(name)) out[name] = parts[name];
+      for (const name of ['dust', 'seaSalt', 'smoke', 'aerosol']) if (want.has(name)) out[name] = parts[name];
     } else {
-      for (const name of ['dust', 'seaSalt', 'aerosol']) if (want.has(name)) out[name] = new Float32Array(C);
+      for (const name of ['dust', 'seaSalt', 'smoke', 'aerosol']) if (want.has(name)) out[name] = new Float32Array(C);
     }
   }
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;

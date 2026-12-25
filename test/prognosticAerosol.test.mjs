@@ -51,6 +51,8 @@ test('prognostic dust emits only on bare dry snow-free land, salt emits only on 
   assert.ok(desertCell !== undefined && seaCell !== undefined && iceCell !== undefined);
 
   model.land.vegetation.fill(0);
+  model.land.canopy.fill(0);
+  model.land.soilCarbon.fill(0);
   model.land.surface.fill(0);
   model.land.soil.fill(0);
   model.land.snow.fill(0);
@@ -81,39 +83,107 @@ test('prognostic dust emits only on bare dry snow-free land, salt emits only on 
   assert.ok(model.aerosol.salt[b + seaCell] < 0.15 * saltBefore, 'rain scrubs salt faster than dust');
 });
 
-test('aerosolComponents and CPU frame fields separate dust, sea salt, and total AOD across prognostic, mac, and flat modes', () => {
-  assert.ok('dust' in FIELDS && 'seaSalt' in FIELDS && 'aerosol' in FIELDS);
-  const fine = Float32Array.of(0.22 * 0.40, 0.0, 0.22 * 0.30 + 0.10, 0.05);
+test('canopy above snow, organic soil humus, and dry-warm wildfire smoke emit prognostically and scrub with rain', () => {
+  const mesh = buildMesh(new Grid(16));
+  const model = createModel(mesh, { topography, ocean: false, levels: sigmaInterfaces('bl48'), radiation: { aerosol: 'prognostic' }, moist: { bergeronScaling: 'inp' } });
+  initializeState(model, {}).forEach((a, k) => model.state[k].set(a));
+  const C = mesh.nCells, K = model.core.K, b = (K - 1) * C, { land, iceSheet } = model.geography;
+  const landCells = [...Array(C).keys()].filter((i) => land[i] && !iceSheet[i]);
+  assert.ok(landCells.length >= 5);
+  const [borealCell, snowGrassCell, humusCell, fireCell, wetForestCell] = landCells;
+
+  model.land.vegetation.fill(0);
+  model.land.canopy.fill(0);
+  model.land.soilCarbon.fill(0);
+  model.land.surface.fill(0);
+  model.land.soil.fill(150);
+  model.land.snow.fill(0);
+
+  model.land.canopy[borealCell] = 0.7;
+  model.land.vegetation[borealCell] = 0.2;
+  model.land.snow[borealCell] = 25;
+  model.state[3][borealCell] = 268.15;
+
+  model.land.canopy[snowGrassCell] = 0;
+  model.land.vegetation[snowGrassCell] = 0.8;
+  model.land.snow[snowGrassCell] = 25;
+  model.state[3][snowGrassCell] = 268.15;
+
+  model.land.canopy[humusCell] = 0;
+  model.land.vegetation[humusCell] = 0;
+  model.land.soilCarbon[humusCell] = 8.0;
+  model.land.surface[humusCell] = 0;
+  model.land.soil[humusCell] = 280;
+  model.state[3][humusCell] = 282.15;
+
+  model.land.canopy[fireCell] = 0.6;
+  model.land.vegetation[fireCell] = 0.7;
+  model.land.surface[fireCell] = 0;
+  model.land.soil[fireCell] = 30;
+  model.state[3][fireCell] = 302.15;
+
+  model.land.canopy[wetForestCell] = 0.6;
+  model.land.vegetation[wetForestCell] = 0.7;
+  model.land.surface[wetForestCell] = 0;
+  model.land.soil[wetForestCell] = 240;
+  model.state[3][wetForestCell] = 302.15;
+
+  const wind = new Float64Array(C).fill(8);
+  const rain = new Float64Array(C);
+  model.core.diagnose(model.state[0], model.state[1], model.state[4], model.state[5]);
+  model.aerosol.step(model.state, 900, { landMask: land, iceSheet, lakeCell: null, land: model.land, seaIce: model.seaIce, wind, boundaryLayer: null, rain });
+
+  assert.ok(model.aerosol.bio[b + borealCell] > 0, 'boreal canopy emits bio even under deep snow');
+  assert.equal(model.aerosol.bio[b + snowGrassCell], 0, 'snow-buried grass emits no bio');
+  assert.ok(model.aerosol.bio[b + humusCell] > 0, 'organic soil humus emits bio under wind even when root zone is wet');
+  assert.equal(model.aerosol.smoke[b + borealCell], 0, 'snow-covered cold boreal forest emits no smoke');
+  assert.equal(model.aerosol.smoke[b + wetForestCell], 0, 'wet forest emits no smoke');
+  assert.ok(model.aerosol.smoke[b + fireCell] > 0, 'dry warm forest emits wildfire smoke');
+  assert.ok(model.aerosol.fields[AEROSOL_FIELD.fineAbsorption * C + fireCell] > 0.08, 'smoke raises fine-mode absorption');
+
+  const smokeBefore = model.aerosol.smoke[b + fireCell];
+  wind.fill(0);
+  rain.fill(5.0);
+  model.aerosol.step(model.state, 900, { landMask: land, iceSheet, lakeCell: null, land: model.land, seaIce: model.seaIce, wind, boundaryLayer: null, rain });
+  assert.ok(model.aerosol.smoke[b + fireCell] < 0.45 * smokeBefore, 'rain scrubs smoke');
+});
+
+test('aerosolComponents and CPU frame fields separate dust, sea salt, smoke, and total AOD across prognostic, mac, and flat modes', () => {
+  assert.ok('dust' in FIELDS && 'seaSalt' in FIELDS && 'smoke' in FIELDS && 'aerosol' in FIELDS);
+  const fine = Float32Array.of(0.22 * 0.40, 0.0, 0.22 * 0.30 + 0.08 + 0.12, 0.05);
   const coarse = Float32Array.of(0.78 * 0.40, 0.20, 0.78 * 0.30 + 0.15, 0.20);
   const coarseAbs = Float32Array.of(0.085, 0.003, (0.78 * 0.30 * 0.085 + 0.15 * 0.003) / (0.78 * 0.30 + 0.15), 0.12);
-  const parts = aerosolComponents(fine, coarse, coarseAbs, 4);
-  assert.ok(Math.abs(parts.dust[0] - 0.40) < 1e-5 && Math.abs(parts.seaSalt[0]) < 1e-6 && Math.abs(parts.aerosol[0] - 0.40) < 1e-5);
-  assert.ok(Math.abs(parts.dust[1]) < 1e-6 && Math.abs(parts.seaSalt[1] - 0.20) < 1e-5 && Math.abs(parts.aerosol[1] - 0.20) < 1e-5);
-  assert.ok(Math.abs(parts.dust[2] - 0.30) < 1e-5 && Math.abs(parts.seaSalt[2] - 0.15) < 1e-5 && Math.abs(parts.aerosol[2] - 0.55) < 1e-5);
-  assert.ok(parts.dust[3] <= parts.aerosol[3] + 1e-6 && parts.seaSalt[3] >= 0);
+  const fineAbs = Float32Array.of(0.070, 0.040, (0.22 * 0.30 * 0.070 + 0.08 * 0.040 + 0.12 * 0.120) / (0.22 * 0.30 + 0.08 + 0.12), 0.040);
+  const parts = aerosolComponents(fine, coarse, coarseAbs, 4, fineAbs);
+  assert.ok(Math.abs(parts.dust[0] - 0.40) < 1e-5 && Math.abs(parts.seaSalt[0]) < 1e-6 && Math.abs(parts.smoke[0]) < 1e-6 && Math.abs(parts.aerosol[0] - 0.40) < 1e-5);
+  assert.ok(Math.abs(parts.dust[1]) < 1e-6 && Math.abs(parts.seaSalt[1] - 0.20) < 1e-5 && Math.abs(parts.smoke[1]) < 1e-6 && Math.abs(parts.aerosol[1] - 0.20) < 1e-5);
+  assert.ok(Math.abs(parts.dust[2] - 0.30) < 1e-5 && Math.abs(parts.seaSalt[2] - 0.15) < 1e-5 && Math.abs(parts.smoke[2] - 0.12) < 1e-5 && Math.abs(parts.aerosol[2] - 0.65) < 1e-5);
+  assert.ok(parts.dust[3] <= parts.aerosol[3] + 1e-6 && parts.seaSalt[3] >= 0 && parts.smoke[3] >= 0);
 
   const mesh = buildMesh(new Grid(16));
   const C = mesh.nCells;
   const prog = createModel(mesh, { topography, ocean: false, levels: sigmaInterfaces('bl48'), radiation: { aerosol: 'prognostic' }, moist: { bergeronScaling: 'inp' } });
   initializeState(prog, {}).forEach((a, k) => prog.state[k].set(a));
-  prog.land.vegetation.fill(0); prog.land.surface.fill(0); prog.land.soil.fill(0); prog.land.snow.fill(0);
+  prog.land.vegetation.fill(0); prog.land.canopy.fill(0); prog.land.soilCarbon.fill(0); prog.land.surface.fill(0); prog.land.soil.fill(0); prog.land.snow.fill(0);
+  const fireIdx = [...Array(C).keys()].find((i) => prog.geography.land[i] && !prog.geography.iceSheet[i]);
+  prog.land.canopy[fireIdx] = 0.7; prog.land.vegetation[fireIdx] = 0.8; prog.state[3][fireIdx] = 302;
   prog.core.diagnose(prog.state[0], prog.state[1], prog.state[4], prog.state[5]);
   prog.aerosol.step(prog.state, 900, { landMask: prog.geography.land, iceSheet: prog.geography.iceSheet, lakeCell: null, land: prog.land, seaIce: prog.seaIce, wind: new Float64Array(C).fill(10), boundaryLayer: null, rain: new Float64Array(C) });
-  const pf = cpuFrameFields(prog, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  const pf = cpuFrameFields(prog, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
   assert.equal(frameIsFinite(pf), true);
-  assert.ok(pf.dust.some((v) => v > 0) && pf.seaSalt.some((v) => v > 0) && pf.aerosol.some((v) => v > 0));
+  assert.ok(pf.dust.some((v) => v > 0) && pf.seaSalt.some((v) => v > 0) && pf.smoke.some((v) => v > 0) && pf.aerosol.some((v) => v > 0));
 
   const mac = createModel(mesh, { topography, ocean: false, radiation: { aerosol: 'mac' } });
   initializeState(mac, {}).forEach((a, k) => mac.state[k].set(a));
-  const mf = cpuFrameFields(mac, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  const mf = cpuFrameFields(mac, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
   assert.equal(frameIsFinite(mf), true);
   assert.ok(mf.dust.some((v) => v > 0.01) && mf.seaSalt.some((v) => v > 0.01) && mf.aerosol.some((v) => v > 0.05));
 
   const flat = createModel(mesh, { topography, ocean: false, radiation: { aerosol: 'flat' } });
   initializeState(flat, {}).forEach((a, k) => flat.state[k].set(a));
-  const ff = cpuFrameFields(flat, { fields: ['dust', 'seaSalt', 'aerosol'] });
+  const ff = cpuFrameFields(flat, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
   assert.equal(frameIsFinite(ff), true);
-  assert.ok(ff.dust.every((v) => v === 0) && ff.seaSalt.every((v) => v === 0) && ff.aerosol.every((v) => v === 0));
+  assert.ok(ff.dust.every((v) => v === 0) && ff.seaSalt.every((v) => v === 0) && ff.smoke.every((v) => v === 0) && ff.aerosol.every((v) => v === 0));
 });
 
 test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across normal and held radiation steps', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
@@ -134,9 +204,12 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   for (const m of [cpu, gpu]) {
     for (let i = 0; i < C; i++) {
       m.land.vegetation[i] = i % 3 === 0 ? 0.8 : 0;
+      m.land.canopy[i] = i % 3 === 0 ? 0.5 : 0;
+      m.land.soilCarbon[i] = i % 2 === 0 ? 6.0 : 0;
       m.land.surface[i] = 0;
       m.land.soil[i] = 10;
-      m.land.snow[i] = 0;
+      m.land.snow[i] = i % 6 === 0 ? 12 : 0;
+      if (i % 3 === 0 && m.geography.land[i] && !m.geography.iceSheet[i]) m.state[3][i] = Math.max(m.state[3][i], 298);
       if (!m.geography.land[i] && Math.abs(mesh.latCell[i]) > 1.1) { m.state[6][i] = 1.2; m.seaIce.concentration[i] = 0.6; }
     }
     m.seaIce.load(m.state[6], m.seaIce.concentration);
@@ -163,19 +236,22 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   await gpu.settle();
   await gpu.sync();
 
-  let maxDust = 0, maxSalt = 0, maxBio = 0, dustPeak = 0, saltPeak = 0, bioPeak = 0, maxAer = 0, maxTs = 0, nans = 0;
+  let maxDust = 0, maxSalt = 0, maxBio = 0, maxSmoke = 0, dustPeak = 0, saltPeak = 0, bioPeak = 0, smokePeak = 0, maxAer = 0, maxTs = 0, nans = 0;
   for (let idx = 0; idx < K * C; idx++) {
     const cd = cpu.aerosol.dust[idx], gd = gpu.aerosol.dust[idx];
     const cs = cpu.aerosol.salt[idx], gs = gpu.aerosol.salt[idx];
     const cb = cpu.aerosol.bio[idx], gb = gpu.aerosol.bio[idx];
-    if (!Number.isFinite(gd) || !Number.isFinite(gs) || !Number.isFinite(gb)) nans++;
-    assert.ok(gd >= 0 && gs >= 0 && gb >= 0, 'non-negative tracers on GPU');
+    const ck = cpu.aerosol.smoke[idx], gk = gpu.aerosol.smoke[idx];
+    if (!Number.isFinite(gd) || !Number.isFinite(gs) || !Number.isFinite(gb) || !Number.isFinite(gk)) nans++;
+    assert.ok(gd >= 0 && gs >= 0 && gb >= 0 && gk >= 0, 'non-negative tracers on GPU');
     dustPeak = Math.max(dustPeak, cd);
     saltPeak = Math.max(saltPeak, cs);
     bioPeak = Math.max(bioPeak, cb);
+    smokePeak = Math.max(smokePeak, ck);
     maxDust = Math.max(maxDust, Math.abs(gd - cd));
     maxSalt = Math.max(maxSalt, Math.abs(gs - cs));
     maxBio = Math.max(maxBio, Math.abs(gb - cb));
+    maxSmoke = Math.max(maxSmoke, Math.abs(gk - ck));
   }
   for (let idx = 0; idx < AEROSOL_FIELDS * C; idx++) {
     const ca = cpu.aerosol.fields[idx], ga = gpu.aerosol.fields[idx];
@@ -183,19 +259,20 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
     maxAer = Math.max(maxAer, Math.abs(ga - ca));
   }
   for (let i = 0; i < C; i++) maxTs = Math.max(maxTs, Math.abs(gpu.state[3][i] - cpu.state[3][i]));
-  console.log(`prognostic parity (1 step / 4 steps): s1Dust=${(100 * s1Dust / s1DustPeak).toFixed(5)}%, s1Salt=${(100 * s1Salt / s1SaltPeak).toFixed(5)}%, s4Dust=${(100 * maxDust / dustPeak).toFixed(4)}%, s4Salt=${(100 * maxSalt / saltPeak).toFixed(4)}%, s4Bio=${(100 * maxBio / bioPeak).toFixed(4)}%, maxAer=${maxAer.toExponential(2)}, maxTs=${maxTs.toExponential(2)} K`);
+  console.log(`prognostic parity (1 step / 4 steps): s1Dust=${(100 * s1Dust / s1DustPeak).toFixed(5)}%, s1Salt=${(100 * s1Salt / s1SaltPeak).toFixed(5)}%, s4Dust=${(100 * maxDust / dustPeak).toFixed(4)}%, s4Salt=${(100 * maxSalt / saltPeak).toFixed(4)}%, s4Bio=${(100 * maxBio / bioPeak).toFixed(4)}%, s4Smoke=${(100 * maxSmoke / smokePeak).toFixed(4)}%, maxAer=${maxAer.toExponential(2)}, maxTs=${maxTs.toExponential(2)} K`);
   assert.equal(nans, 0);
-  assert.ok(dustPeak > 1e-10 && saltPeak > 1e-11 && bioPeak > 1e-11, 'dust, salt, and bio all actively generated');
+  assert.ok(dustPeak > 1e-10 && saltPeak > 1e-11 && bioPeak > 1e-11 && smokePeak > 1e-11, 'dust, salt, bio, and smoke all actively generated');
   assert.ok(maxDust < 5e-3 * dustPeak, `dust parity ${maxDust} vs peak ${dustPeak}`);
   assert.ok(maxSalt < 5e-3 * saltPeak, `salt parity ${maxSalt} vs peak ${saltPeak}`);
   assert.ok(maxBio < 1e-2 * bioPeak, `bio parity ${maxBio} vs peak ${bioPeak}`);
+  assert.ok(maxSmoke < 1e-2 * smokePeak, `smoke parity ${maxSmoke} vs peak ${smokePeak}`);
   assert.ok(maxAer < 1e-2, `aerosolFields parity ${maxAer}`);
   assert.ok(maxTs < 0.05, `surfaceT parity ${maxTs}`);
 
-  const cpuAerFrame = cpuFrameFields(cpu, { fields: ['dust', 'seaSalt', 'aerosol'] });
-  const gpuAerFrame = (await gpu.beginFrame({ fields: ['dust', 'seaSalt', 'aerosol'] })).fields;
-  const gpuAerSample = (await gpu.sampleFrame({ fields: ['dust', 'seaSalt', 'aerosol'] })).fields;
-  for (const name of ['dust', 'seaSalt', 'aerosol']) {
+  const cpuAerFrame = cpuFrameFields(cpu, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
+  const gpuAerFrame = (await gpu.beginFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] })).fields;
+  const gpuAerSample = (await gpu.sampleFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] })).fields;
+  for (const name of ['dust', 'seaSalt', 'smoke', 'aerosol']) {
     let maxDiff = 0, maxSample = 0;
     for (let i = 0; i < C; i++) {
       maxDiff = Math.max(maxDiff, Math.abs(gpuAerFrame[name][i] - cpuAerFrame[name][i]));

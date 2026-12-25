@@ -20,13 +20,25 @@ export const PROGNOSTIC_AEROSOL = {
   saltMec: 3000,
   saltAbs: 0.003,
   saltAsy: 0.75,
-  bioEmission: 8.0e-11,
+  bioEmission: 1.6e-10,
+  bioCanopyEmission: 2.8e-10,
+  bioCanopyWindGain: 0.08,
+  humusEmission: 2.5e-12,
+  humusScale: 6.0,
   bioSettle: 2.0e-4,
   bioDryDep: 3.0e-4,
   bioScavenge: 0.30,
   bioMec: 4000,
   bioAbs: 0.040,
   bioAsy: 0.66,
+  smokeEmission: 9.0e-10,
+  smokeSoilThreshold: 0.45,
+  smokeSettle: 1.5e-4,
+  smokeDryDep: 2.5e-4,
+  smokeScavenge: 0.25,
+  smokeMec: 5000,
+  smokeAbs: 0.120,
+  smokeAsy: 0.62,
   surfDryCap: 3.75,
   soilDryShare: 0.90,
   snowMask: 2.0,
@@ -62,18 +74,20 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
   const dust = new Float64Array(K * C);
   const salt = new Float64Array(K * C);
   const bio = new Float64Array(K * C);
+  const smoke = new Float64Array(K * C);
   const dustNext = new Float64Array(K * C);
   const saltNext = new Float64Array(K * C);
   const bioNext = new Float64Array(K * C);
+  const smokeNext = new Float64Array(K * C);
   const fields = new Float32Array(AEROSOL_FIELDS * C);
-  const colDust = new Float64Array(K), colSalt = new Float64Array(K), colBio = new Float64Array(K);
+  const colDust = new Float64Array(K), colSalt = new Float64Array(K), colBio = new Float64Array(K), colSmoke = new Float64Array(K);
   const upper = new Float64Array(K), lower = new Float64Array(K), gain = new Float64Array(K);
   const hMin = HEIGHT_RANGE[0], hMax = HEIGHT_RANGE[1];
 
   function writeOptics(i, piVal) {
     const bottom = (K - 1) * C + i;
     const surface = geopotential[bottom] - cp * thetaV[bottom] * (exnerLower[bottom] - exnerLayer[bottom]);
-    let dustMass = 0, dustZ = 0, saltMass = 0, saltZ = 0, bioMass = 0, bioZ = 0;
+    let dustMass = 0, dustZ = 0, saltMass = 0, saltZ = 0, bioMass = 0, bioZ = 0, smokeMass = 0, smokeZ = 0;
     for (let k = 0; k < K; k++) {
       const idx = k * C + i;
       const mass = piVal * dSigma[k] / g;
@@ -81,27 +95,31 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
       const dm = mass * Math.max(0, dust[idx]);
       const sm = mass * Math.max(0, salt[idx]);
       const bm = mass * Math.max(0, bio[idx]);
+      const km = mass * Math.max(0, smoke[idx]);
       dustMass += dm; dustZ += dm * zKm;
       saltMass += sm; saltZ += sm * zKm;
       bioMass += bm; bioZ += bm * zKm;
+      smokeMass += km; smokeZ += km * zKm;
     }
     const tauDust = o.dustMec * dustMass;
     const tauSalt = o.saltMec * saltMass;
     const tauBio = o.bioMec * bioMass;
+    const tauSmoke = o.smokeMec * smokeMass;
     const hDust = Math.min(hMax, Math.max(hMin, dustMass > 1e-12 ? dustZ / dustMass : 1.5));
     const hSalt = Math.min(hMax, Math.max(hMin, saltMass > 1e-12 ? saltZ / saltMass : 0.8));
     const hBio = Math.min(hMax, Math.max(hMin, bioMass > 1e-12 ? bioZ / bioMass : 1.6));
+    const hSmoke = Math.min(hMax, Math.max(hMin, smokeMass > 1e-12 ? smokeZ / smokeMass : 2.0));
     const fineDustTau = o.dustFineShare * tauDust;
-    const fineTau = fineDustTau + tauBio;
+    const fineTau = fineDustTau + tauBio + tauSmoke;
     const coarseDustTau = (1 - o.dustFineShare) * tauDust;
     const coarseTau = coarseDustTau + tauSalt;
     fields[AEROSOL_FIELD.fineDepth * C + i] = fineTau;
     fields[AEROSOL_FIELD.coarseDepth * C + i] = coarseTau;
-    fields[AEROSOL_FIELD.fineAbsorption * C + i] = fineTau > 1e-9 ? (fineDustTau * o.dustFineAbs + tauBio * o.bioAbs) / fineTau : o.bioAbs;
+    fields[AEROSOL_FIELD.fineAbsorption * C + i] = fineTau > 1e-9 ? (fineDustTau * o.dustFineAbs + tauBio * o.bioAbs + tauSmoke * o.smokeAbs) / fineTau : o.bioAbs;
     fields[AEROSOL_FIELD.coarseAbsorption * C + i] = coarseTau > 1e-9 ? (coarseDustTau * o.dustCoarseAbs + tauSalt * o.saltAbs) / coarseTau : o.saltAbs;
-    fields[AEROSOL_FIELD.fineAsymmetry * C + i] = fineTau > 1e-9 ? (fineDustTau * o.dustFineAsy + tauBio * o.bioAsy) / fineTau : o.bioAsy;
+    fields[AEROSOL_FIELD.fineAsymmetry * C + i] = fineTau > 1e-9 ? (fineDustTau * o.dustFineAsy + tauBio * o.bioAsy + tauSmoke * o.smokeAsy) / fineTau : o.bioAsy;
     fields[AEROSOL_FIELD.coarseAsymmetry * C + i] = coarseTau > 1e-9 ? (coarseDustTau * o.dustCoarseAsy + tauSalt * o.saltAsy) / coarseTau : o.saltAsy;
-    fields[AEROSOL_FIELD.fineHeight * C + i] = fineTau > 1e-9 ? (fineDustTau * hDust + tauBio * hBio) / fineTau : hBio;
+    fields[AEROSOL_FIELD.fineHeight * C + i] = fineTau > 1e-9 ? (fineDustTau * hDust + tauBio * hBio + tauSmoke * hSmoke) / fineTau : hBio;
     fields[AEROSOL_FIELD.coarseHeight * C + i] = coarseTau > 1e-9 ? (coarseDustTau * hDust + tauSalt * hSalt) / coarseTau : hSalt;
   }
 
@@ -114,7 +132,7 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
       const area = areaCell[i], nEdges = nEdgesOnCell[i], edgeBase = maxEdges * i, piHere = pi[i];
       for (let k = 0; k < K; k++) {
         const idx = k * C + i, ds = dSigma[k], m0 = piHere * ds;
-        let outFlow = 0, inFlow = 0, inDust = 0, inSalt = 0, inBio = 0;
+        let outFlow = 0, inFlow = 0, inDust = 0, inSalt = 0, inBio = 0, inSmoke = 0;
         const row = k * C, uRow = k * E;
         for (let m = 0; m < nEdges; m++) {
           const e = edgesOnCell[edgeBase + m];
@@ -130,6 +148,7 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
             inDust += amt * dust[row + j];
             inSalt += amt * salt[row + j];
             inBio += amt * bio[row + j];
+            inSmoke += amt * smoke[row + j];
           }
         }
         const fTop = k > 0 ? piSigmaDot[k * C + i] * dt : 0;
@@ -139,6 +158,7 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
           inDust += fTop * dust[idx - C];
           inSalt += fTop * salt[idx - C];
           inBio += fTop * bio[idx - C];
+          inSmoke += fTop * smoke[idx - C];
         } else if (fTop < 0) {
           outFlow += -fTop;
         }
@@ -150,6 +170,7 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
           inDust += amt * dust[idx + C];
           inSalt += amt * salt[idx + C];
           inBio += amt * bio[idx + C];
+          inSmoke += amt * smoke[idx + C];
         }
         const keep = Math.max(0, m0 - outFlow);
         const denom = keep + inFlow;
@@ -157,10 +178,12 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
           dustNext[idx] = Math.max(0, (keep * dust[idx] + inDust) / denom);
           saltNext[idx] = Math.max(0, (keep * salt[idx] + inSalt) / denom);
           bioNext[idx] = Math.max(0, (keep * bio[idx] + inBio) / denom);
+          smokeNext[idx] = Math.max(0, (keep * smoke[idx] + inSmoke) / denom);
         } else {
           dustNext[idx] = dust[idx];
           saltNext[idx] = salt[idx];
           bioNext[idx] = bio[idx];
+          smokeNext[idx] = smoke[idx];
         }
       }
     }
@@ -181,6 +204,7 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
         colDust[k] = dustNext[k * C + i];
         colSalt[k] = saltNext[k * C + i];
         colBio[k] = bioNext[k * C + i];
+        colSmoke[k] = smokeNext[k * C + i];
       }
       const onLand = !!(landMask && landMask[i]);
       const onIceSheet = !!(iceSheet && iceSheet[i]);
@@ -189,20 +213,48 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
       const mBot = piVal * dSigma[K - 1] / g;
       if (onLand && !onIceSheet && land) {
         const veg = land.vegetation ? land.vegetation[i] : 0;
+        const canopy = land.vegetation ? (land.canopy ? land.canopy[i] : veg) : 0;
+        const soilC = land.soilCarbon ? land.soilCarbon[i] : 0;
         const surf = land.surface ? land.surface[i] : 0;
         const soil = land.soil ? land.soil[i] : 0;
         const snow = land.snow ? land.snow[i] : 0;
         const fSnow = Math.max(0, 1 - snow / o.snowMask);
-        if (w > o.dustWindThreshold) {
+        const fDrySkin = Math.max(0, 1 - surf / o.surfDryCap);
+        const soilFill = Math.min(1, Math.max(0, soil / soilCap));
+        const wCap = Math.min(w, 15);
+        if (w > o.dustWindThreshold && fSnow > 0) {
+          const wTerm = w * w * (w - o.dustWindThreshold);
           const fBare = Math.max(0, 1 - veg);
-          const fDry = Math.max(0, 1 - surf / o.surfDryCap) * Math.max(0, 1 - soil / (o.soilDryShare * soilCap));
-          const eDust = o.dustEmission * fBare * fDry * fSnow * w * w * (w - o.dustWindThreshold);
+          const fDry = fDrySkin * Math.max(0, 1 - soil / (o.soilDryShare * soilCap));
+          const eDust = o.dustEmission * fBare * fDry * fSnow * wTerm;
           colDust[K - 1] += eDust * dt / mBot;
+          if (soilC > 0 && fDrySkin > 0) {
+            const fHumus = Math.min(1, soilC / o.humusScale);
+            const fOpen = Math.max(0, 1 - canopy);
+            const eHumus = o.humusEmission * fHumus * fOpen * fDrySkin * fSnow * wTerm;
+            colBio[K - 1] += eHumus * dt / mBot;
+          }
         }
-        if (veg > 0 && fSnow > 0) {
-          const fTemp = Math.min(1.5, Math.max(0.15, (surfaceT[i] - 268.15) / 25));
-          const eBio = o.bioEmission * veg * fSnow * fTemp;
-          colBio[K - 1] += eBio * dt / mBot;
+        if (canopy > 0) {
+          const fTempCanopy = Math.min(1.5, Math.max(0.20, (surfaceT[i] - 260.15) / 28));
+          const eCanopy = o.bioCanopyEmission * canopy * fTempCanopy * (1 + o.bioCanopyWindGain * wCap);
+          colBio[K - 1] += eCanopy * dt / mBot;
+        }
+        const understory = Math.max(0, veg - canopy);
+        if (understory > 0 && fSnow > 0) {
+          const fTempGrass = Math.min(1.5, Math.max(0.15, (surfaceT[i] - 268.15) / 25));
+          const fMoistGrass = 0.5 + 0.8 * soilFill;
+          const eGrass = o.bioEmission * understory * fSnow * fTempGrass * fMoistGrass;
+          colBio[K - 1] += eGrass * dt / mBot;
+        }
+        const fuel = canopy + 0.5 * understory;
+        if (fuel > 0 && fSnow > 0 && fDrySkin > 0) {
+          const fWarm = Math.min(1.5, Math.max(0, (surfaceT[i] - 285.15) / 15));
+          const fDryRoot = Math.min(1, Math.max(0, (o.smokeSoilThreshold - soilFill) / o.smokeSoilThreshold));
+          if (fWarm > 0 && fDryRoot > 0) {
+            const eSmoke = o.smokeEmission * fuel * fSnow * fWarm * fDryRoot * fDryRoot * fDrySkin * (0.4 + 0.12 * wCap);
+            colSmoke[K - 1] += eSmoke * dt / mBot;
+          }
         }
       } else if (!onLand && !onLake && w > 0) {
         const conc = seaIce ? seaIce.concentration[i] : 0;
@@ -224,10 +276,11 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
           solveThomas(nMix, upper, lower, colDust.subarray(kTop, K), gain);
           solveThomas(nMix, upper, lower, colSalt.subarray(kTop, K), gain);
           solveThomas(nMix, upper, lower, colBio.subarray(kTop, K), gain);
+          solveThomas(nMix, upper, lower, colSmoke.subarray(kTop, K), gain);
         }
       }
       const ustar = ustarArr ? ustarArr[i] : 0;
-      let fallDust = 0, fallSalt = 0, fallBio = 0;
+      let fallDust = 0, fallSalt = 0, fallBio = 0, fallSmoke = 0;
       for (let k = 0; k < K; k++) {
         const idx = k * C + i;
         const mass = piVal * dSigma[k] / g;
@@ -236,29 +289,36 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
         const qd = Math.max(0, colDust[k]) + fallDust / mass;
         const qs = Math.max(0, colSalt[k]) + fallSalt / mass;
         const qb = Math.max(0, colBio[k]) + fallBio / mass;
+        const qk = Math.max(0, colSmoke[k]) + fallSmoke / mass;
         const vD = k === K - 1 ? o.dustSettle + o.dustDryDep * ustar : o.dustSettle;
         const vS = k === K - 1 ? o.saltSettle + o.saltDryDep * ustar : o.saltSettle;
         const vB = k === K - 1 ? o.bioSettle + o.bioDryDep * ustar : o.bioSettle;
+        const vK = k === K - 1 ? o.smokeSettle + o.smokeDryDep * ustar : o.smokeSettle;
         const fD = 1 - Math.exp(-vD * rho * dt / mass);
         const fS = 1 - Math.exp(-vS * rho * dt / mass);
         const fB = 1 - Math.exp(-vB * rho * dt / mass);
+        const fK = 1 - Math.exp(-vK * rho * dt / mass);
         fallDust = qd * mass * fD;
         fallSalt = qs * mass * fS;
         fallBio = qb * mass * fB;
+        fallSmoke = qk * mass * fK;
         colDust[k] = qd * (1 - fD);
         colSalt[k] = qs * (1 - fS);
         colBio[k] = qb * (1 - fB);
+        colSmoke[k] = qk * (1 - fK);
       }
       const stepRain = rain ? Math.max(0, rain[i]) : 0;
       if (stepRain > 0) {
         const keepD = Math.exp(-o.dustScavenge * stepRain);
         const keepS = Math.exp(-o.saltScavenge * stepRain);
         const keepB = Math.exp(-o.bioScavenge * stepRain);
+        const keepK = Math.exp(-o.smokeScavenge * stepRain);
         for (let k = 0; k < K; k++) {
           if (sigmaMid[k] >= o.scavengeMinSigma) {
             colDust[k] *= keepD;
             colSalt[k] *= keepS;
             colBio[k] *= keepB;
+            colSmoke[k] *= keepK;
           }
         }
       }
@@ -266,18 +326,20 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
         dust[k * C + i] = Math.max(0, colDust[k]);
         salt[k * C + i] = Math.max(0, colSalt[k]);
         bio[k * C + i] = Math.max(0, colBio[k]);
+        smoke[k * C + i] = Math.max(0, colSmoke[k]);
       }
       writeOptics(i, piVal);
     }
   }
 
-  function load(savedDust, savedSalt, pi = null, savedBio = null) {
+  function load(savedDust, savedSalt, pi = null, savedBio = null, savedSmoke = null) {
     if (savedDust && savedDust.length === dust.length) dust.set(savedDust); else dust.fill(0);
     if (savedSalt && savedSalt.length === salt.length) salt.set(savedSalt); else salt.fill(0);
     if (savedBio && savedBio.length === bio.length) bio.set(savedBio); else bio.fill(0);
+    if (savedSmoke && savedSmoke.length === smoke.length) smoke.set(savedSmoke); else smoke.fill(0);
     syncOptics(pi);
   }
 
   syncOptics(null);
-  return { prognostic: true, dust, salt, bio, fields, options: o, step, syncOptics, load, update: () => false };
+  return { prognostic: true, dust, salt, bio, smoke, fields, options: o, step, syncOptics, load, update: () => false };
 }

@@ -38,18 +38,29 @@ export const PROGNOSTIC_PHASE_SCALE = 0.008;
 export const SALT_ABSORPTION_FLOOR = 0.003;
 export const DUST_COARSE_ABSORPTION = 0.085;
 export const DUST_FINE_SHARE = 0.22;
-export function aerosolComponents(fine, coarse, coarseAbs, C) {
-  const dust = new Float32Array(C), seaSalt = new Float32Array(C), aerosol = new Float32Array(C);
+export const DUST_FINE_ABSORPTION = 0.070;
+export const BIO_ABSORPTION = 0.040;
+export const SMOKE_ABSORPTION = 0.120;
+export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null) {
+  const dust = new Float32Array(C), seaSalt = new Float32Array(C), smoke = new Float32Array(C), aerosol = new Float32Array(C);
   const span = DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR, coarseShare = 1 - DUST_FINE_SHARE;
+  const smokeSpan = SMOKE_ABSORPTION - BIO_ABSORPTION;
   for (let i = 0; i < C; i++) {
     const f = Math.max(0, fine[i]), c = Math.max(0, coarse[i]);
     const share = Math.min(1, Math.max(0, (coarseAbs[i] - SALT_ABSORPTION_FLOOR) / span));
     const coarseDust = c * share;
     seaSalt[i] = c - coarseDust;
     dust[i] = Math.min(coarseDust / coarseShare, coarseDust + f);
+    const fineDust = Math.min(f, dust[i] * DUST_FINE_SHARE);
+    const fineOther = Math.max(0, f - fineDust);
+    if (fineAbs && fineOther > 1e-9) {
+      const otherAbs = (f * Math.max(0, fineAbs[i]) - fineDust * DUST_FINE_ABSORPTION) / fineOther;
+      const smokeShare = Math.min(1, Math.max(0, (otherAbs - BIO_ABSORPTION) / smokeSpan));
+      smoke[i] = fineOther * smokeShare;
+    }
     aerosol[i] = f + c;
   }
-  return { dust, seaSalt, aerosol };
+  return { dust, seaSalt, smoke, aerosol };
 }
 export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0) {
   if (!fields || maxExponent === 1) return maxExponent;
