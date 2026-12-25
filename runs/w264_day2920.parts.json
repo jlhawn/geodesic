@@ -1,0 +1,61 @@
+{
+ "name": "w264_day2920",
+ "id": "08fd835db6ebdc557bdec30c2c96142586d2282ebd3395b3761922554e76db61",
+ "parts": [
+  {
+   "file": "w264_day2920.bin.gz.000",
+   "bytes": 10485760,
+   "sha256": "79cd98dd93092112f74be6b87c5e162a708a85cb63b9399751c22250b64de681"
+  },
+  {
+   "file": "w264_day2920.bin.gz.001",
+   "bytes": 10485760,
+   "sha256": "547943bab128dc1777255d5e9a5ee70f3ebc17f18c67ea58908d0e2170c86410"
+  },
+  {
+   "file": "w264_day2920.bin.gz.002",
+   "bytes": 10485760,
+   "sha256": "1def8c4339ef4d0c5d714b7a917d5139ba1ae16d8927f274f7559759ccf4ec90"
+  },
+  {
+   "file": "w264_day2920.bin.gz.003",
+   "bytes": 10485760,
+   "sha256": "5b1db51eba30a8762fcabc932cc840da3e8eaa6ee11685a3d5d734e2e13ea4af"
+  },
+  {
+   "file": "w264_day2920.bin.gz.004",
+   "bytes": 10485760,
+   "sha256": "366bf5f47a58422c157df9d7d8f368407134338ec49ed428b4b76f8669722e7b"
+  },
+  {
+   "file": "w264_day2920.bin.gz.005",
+   "bytes": 10485760,
+   "sha256": "92ee26e197bae25a6dfb67d2f6f8003d1db81f096d1733ced4c4b10c01c81769"
+  },
+  {
+   "file": "w264_day2920.bin.gz.006",
+   "bytes": 10485760,
+   "sha256": "0fd029e8a9461a863e131eb7f784999ca8c7a70ea57dbb49bff29f2864ee0e7f"
+  },
+  {
+   "file": "w264_day2920.bin.gz.007",
+   "bytes": 10485760,
+   "sha256": "9875ab0c37c368f043645761210ef511206f1f24efc518707de42fa47a24ec37"
+  },
+  {
+   "file": "w264_day2920.bin.gz.008",
+   "bytes": 10485760,
+   "sha256": "f4536e120978887cc9ad1e45131b03e0bcc9116765df9c883877f6d1de06030a"
+  },
+  {
+   "file": "w264_day2920.bin.gz.009",
+   "bytes": 10485760,
+   "sha256": "c17273d6eb82f3a9ca9ee615762ef9af9c77833a7d27ab314e4d692f8218bf16"
+  },
+  {
+   "file": "w264_day2920.bin.gz.010",
+   "bytes": 5122490,
+   "sha256": "910186601ffd92c73712c2abffad8519c4db17c92dce55221ddb76e9eddc1606"
+  }
+ ]
+}
