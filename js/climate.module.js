@@ -112,7 +112,7 @@ const OVERLAYS = {
 };
 const MODE_OVERLAYS = {
   atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'snow', 'soil', 'veg']],
-  ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh']],
+  ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh'], ['ice', 'icecover']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
 
@@ -636,15 +636,23 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * uploads the field only when a new one arrives. Until the frame
    * carries the chosen field, the globe and legend keep the last one.
    */
-  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, values: null };
+  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, sea: null, values: null }, iceCoverCache = { cover: null, sea: null, values: null };
   function overlayValues(overlay) {
     if (overlay.field === 'ice' && latest.ice && latest.concentration) {
-      if (iceCache.ice !== latest.ice || iceCache.cover !== latest.concentration) {
+      if (iceCache.ice !== latest.ice || iceCache.cover !== latest.concentration || iceCache.sea !== seaCells) {
         const ice = latest.ice, cover = latest.concentration, out = new Float32Array(ice.length);
-        for (let i = 0; i < ice.length; i++) out[i] = ice[i] * cover[i];
-        iceCache = { ice, cover, values: out };
+        for (let i = 0; i < ice.length; i++) out[i] = seaCells && !seaCells[i] ? NaN : ice[i] * cover[i];
+        iceCache = { ice, cover, sea: seaCells, values: out };
       }
       return iceCache.values;
+    }
+    if (overlay.field === 'concentration' && latest.concentration) {
+      if (iceCoverCache.cover !== latest.concentration || iceCoverCache.sea !== seaCells) {
+        const cover = latest.concentration, out = new Float32Array(cover.length);
+        for (let i = 0; i < cover.length; i++) out[i] = seaCells && !seaCells[i] ? NaN : cover[i];
+        iceCoverCache = { cover, sea: seaCells, values: out };
+      }
+      return iceCoverCache.values;
     }
     return aloft(latest[overlay.field]);
   }
@@ -925,6 +933,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, AOD: 2, '': 2 };
   function valueAt(overlay, i) {
     if (!overlay.field) return null;
+    if (seaCells && !seaCells[i] && (overlay.field === 'ice' || overlay.field === 'concentration')) return NaN;
     if (overlay.field === 'ice' && latest.ice && latest.concentration) {
       return latest.ice.length > i && latest.concentration.length > i ? latest.ice[i] * latest.concentration[i] * overlay.scale : NaN;
     }
