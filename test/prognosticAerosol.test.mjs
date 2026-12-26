@@ -139,7 +139,7 @@ test('canopy above snow, organic soil humus, and dry-warm wildfire smoke emit pr
   assert.equal(model.aerosol.smoke[b + borealCell], 0, 'snow-covered cold boreal forest emits no smoke');
   assert.equal(model.aerosol.smoke[b + wetForestCell], 0, 'wet forest emits no smoke');
   assert.ok(model.aerosol.smoke[b + fireCell] > 0, 'dry warm forest emits wildfire smoke');
-  assert.ok(model.aerosol.fields[AEROSOL_FIELD.fineAbsorption * C + fireCell] > 0.08, 'smoke raises fine-mode absorption');
+  assert.ok(model.aerosol.fields[AEROSOL_FIELD.fineAbsorption * C + fireCell] > model.aerosol.fields[AEROSOL_FIELD.fineAbsorption * C + wetForestCell] + 0.02, 'smoke raises fine-mode absorption above wet forest');
 
   const smokeBefore = model.aerosol.smoke[b + fireCell];
   wind.fill(0);
