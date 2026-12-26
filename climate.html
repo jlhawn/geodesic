@@ -169,6 +169,8 @@
     <div class="options" id="animateOptions" data-setting="animate"><div class="segmented"><button data-value="particles">Particles</button><button data-value="arrows">Vectors</button><button data-value="none">None</button></div></div>
     <span class="label" id="heightLabel">Height</span>
     <div class="options" id="heightOptions"><div class="segmented"><button id="levelSurface" data-tip="The lowest layer, about 60 m up">Surface</button><label class="range" id="levelRange" data-tip="A pressure level from 1000 up to 10 hPa; where the ground rises above it, the map shows its relief"><input type="range" id="levelSlider" min="0" max="1" step="0.005"><span class="unit" id="levelReadout"></span></label></div></div>
+    <span class="label hidden" id="tempScaleLabel">Temperature scale</span>
+    <div class="options hidden" id="tempScaleOptions" data-setting="tempScale"><div class="segmented"><button data-value="fixed" data-tip="Consistent −85 to +45 °C color scale across every vertical layer">Fixed</button><button data-value="level" data-tip="Auto-stretched to the chosen altitude's own temperature range">Per level</button></div></div>
     <span class="label" id="depthLabel">Depth</span>
     <div class="options" id="depthOptions"><div class="segmented"><button id="depthSurface" data-tip="The mixed layer">Surface</button><label class="range" id="depthRange" data-tip="A depth from 1 down to 5500 m; where the sea floor rises above it, the map shows its relief"><input type="range" id="depthSlider" min="0" max="1" step="0.005"><span class="unit" id="depthReadout"></span></label></div></div>
     <span class="label" id="overlayLabel">Overlay</span>

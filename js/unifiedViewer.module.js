@@ -1927,7 +1927,16 @@ uniform float uReferenceSpeed;
   return {
     updateColors, updateSurface, updateSlopes, updateValues, updateTerrain, setColorMap,
     setSpace({ enabled, sun: direction = null, sidereal = null, frame = null, ambient = 0.004, intensity = 1, perspective = enabled } = {}) {
+      if (space.enabled && !enabled) {
+        if (space.turn) {
+          sphereQuaternion.multiply(frameTurn.setFromAxisAngle(POLE, space.turn)).normalize();
+          space.turn = 0;
+        }
+        space.spin = null;
+        updateRotation();
+      }
       space.enabled = enabled;
+      if (!enabled) space.spin = null;
       if (frame !== null) space.frame = Math.min(Math.max(frame, 0), 1);
       if (state.perspective !== perspective) { state.perspective = perspective; viewState.version++; }
       lighting.uLighting.value = enabled ? 1 : 0;
