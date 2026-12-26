@@ -575,7 +575,7 @@ export function createBoundaryLayer(mesh, core, {
     const buoyancy = surfaceBuoyancy(i, pi, theta, surfaceT, q);
     buoyancyFlux[i] = buoyancy;
     if (nonlocal) surfaceFluxes(i, pi, theta, surfaceT, q);
-    let surfaceDepth = depth[i] - zb, cumulusBase = -1;
+    let surfaceDepth = depth[i] - zb, cumulusBase = -1, surfaceLevel = -1;
     if (buoyancy > 0 && q && qc && cumulusDepth > 0) {
       const mixed = Math.cbrt(friction[i] ** 3 + 0.6 * buoyancy * Math.max(0, surfaceDepth));
       const level = theta[base] - latentHeat * qc[base] / (cp * exnerLayer[base]) + excessCoefficient * buoyancy * thetaV[base] / (g * mixed), total = q[base] + qc[base];
@@ -589,6 +589,7 @@ export function createBoundaryLayer(mesh, core, {
         const parcelTop = k >= kTop ? interfaceZ(k) : Infinity, cloudBase = interfaceZ(condensation);
         if (parcelTop - cloudBase <= cumulusDepth && parcelTop <= cloudTopHeight && parcelTop > surfaceDepth) {
           surfaceDepth = parcelTop;
+          surfaceLevel = k;
           depth[i] = zb + parcelTop;
         } else if (cumulusCapped && parcelTop - cloudBase > cumulusDepth) cumulusBase = cloudBase;
       }
@@ -596,7 +597,9 @@ export function createBoundaryLayer(mesh, core, {
     let top = -1, cooling = 0, runBottom = -1;
     if (longwave && q && qc) {
       for (let k = bottom; k > kTop; k--) {
-        if (interfaceZ(k - 1) > cloudTopHeight) break;
+        const zTop = interfaceZ(k - 1);
+        if (zTop > cloudTopHeight) break;
+        if (surfaceLevel >= 0 ? k - 1 > surfaceLevel : zTop < surfaceDepth) continue;
         if (qc[k * C + i] > cloudThreshold && !(qc[(k - 1) * C + i] > cloudThreshold)) { top = k; break; }
       }
       if (top >= 0) {
@@ -613,10 +616,10 @@ export function createBoundaryLayer(mesh, core, {
       while (k <= bottom && parcelVirtual(level, total, k, i, pi) < thetaV[k * C + i] && !(capped && (k === bottom || interfaceZ(k) < floor))) k++;
       lowest = k - 1;
       base0 = k > bottom ? 0 : interfaceZ(k - 1);
-      coupled = !capped && (k > bottom || base0 <= surfaceDepth);
+      coupled = !capped && (k > bottom || (surfaceLevel >= 0 ? k - 1 >= surfaceLevel : base0 <= surfaceDepth));
       if (coupled) base0 = 0;
     }
-    let h = coupled ? cloudTopZ : surfaceDepth;
+    let h = coupled ? Math.max(surfaceDepth, cloudTopZ) : surfaceDepth;
     depth[i] = zb + h;
     if (deckTop && deckTop[i] > 0) h = Math.max(h, deckTop[i] - zb);
     regime[i] = top >= 0 ? (coupled ? REGIME.COUPLED : REGIME.DECOUPLED) : buoyancy > 0 ? REGIME.SURFACE : REGIME.STABLE;

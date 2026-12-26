@@ -3495,7 +3495,9 @@ fn blMoist(i: i32, pi: f32, richardsonDepth: f32, zb: f32, buoyancy: f32, fricti
   }
   var top = -1; var cooling = 0.0;
   for (var k = bottom; k > KTOP; k--) {
-    if (blInterface(k - 1, i, zb) > CT_HMAX) { break; }
+    let zTop = blInterface(k - 1, i, zb);
+    if (zTop > CT_HMAX) { break; }
+    if (select((zTop < surfaceDepth), (k - 1 > surfaceLevel), surfaceLevel >= 0)) { continue; }
     if (IN[S_QC + k * C + i] > CT_THRESH && !(IN[S_QC + (k - 1) * C + i] > CT_THRESH)) { top = k; break; }
   }
   var runBottom = -1;
@@ -3524,7 +3526,7 @@ fn blMoist(i: i32, pi: f32, richardsonDepth: f32, zb: f32, buoyancy: f32, fricti
     coupled = !capped && (k > bottom || select(base0 <= surfaceDepth, k - 1 >= surfaceLevel, surfaceLevel >= 0));
     if (coupled) { base0 = 0.0; }
   }
-  var h = select(surfaceDepth, cloudTopZ, coupled);
+  var h = select(surfaceDepth, max(surfaceDepth, cloudTopZ), coupled);
   PH[PH_DEPTH + i] = zb + h;
   if (MLM_PROGNOSTIC && PH[PH_MLMTOP + i] > 0.0) { h = max(h, PH[PH_MLMTOP + i] - zb); }
   PH[PH_REGIME + i] = select(select(0.0, 1.0, buoyancy > 0.0), select(2.0, 3.0, coupled), top >= 0);
