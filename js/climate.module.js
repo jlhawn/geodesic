@@ -91,7 +91,8 @@ const OVERLAYS = {
   albedo: { label: 'Surface albedo', short: 'ALB', unit: '', kind: 'sequential', palette: 'viridis', field: 'albedo', scale: 1, range: () => [0, 0.8] },
   swdown: { label: 'Surface sunlight', short: 'SSI', unit: 'W/m²', kind: 'sequential', palette: 'plasma', field: 'shortwave', scale: 1, range: () => [0, 1200] },
   olr: { label: 'Outgoing longwave radiation', short: 'OLR', unit: 'W/m²', kind: 'sequential', palette: 'inferno', field: 'longwave', scale: 1, range: () => [100, 320] },
-  ice: { label: 'Sea ice thickness', short: 'ICE', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'ice', scale: 1, decimals: 2, range: () => [0, 3] },
+  ice: { label: 'Sea ice thickness', short: 'ICE', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'ice', fields: ['ice', 'concentration'], scale: 1, decimals: 2, range: () => [0, 3] },
+  icecover: { label: 'Sea ice cover', short: 'ICEC', unit: '%', kind: 'sequential', palette: 'moisture', field: 'concentration', scale: 100, decimals: 0, range: () => [0, 100] },
   mslp: { label: 'Sea-level pressure', short: 'MSLP', unit: 'hPa', kind: 'diverging', palette: 'blue-gray-red', field: 'mslp', scale: 0.01, range: () => [960, 1060] },
   ps: { label: 'Surface pressure', short: 'PS', unit: 'hPa', kind: 'sequential', palette: 'viridis', field: 'ps', scale: 0.01, range: () => [500, 1050] },
   soil: { label: 'Soil water', short: 'SOIL', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'soil', scale: 1, range: () => [0, 600] },
@@ -108,7 +109,7 @@ const OVERLAYS = {
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
-  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'aod'], ['inp', 'ccn'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'snow', 'soil', 'veg']],
+  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'aod'], ['inp', 'ccn'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'snow', 'soil', 'veg']],
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
@@ -367,7 +368,8 @@ const VIEW_NOTES = [
   ['Recent rain', 'Rain from convection and from cloud that rained out, as an exponentially weighted accumulation with a three-hour memory: steady rain settles at its three-hour total and a shower fades over the hours after it.'],
   ['Total precipitable water', 'All the vapor in the column, as the depth of rain it would make.'],
   ['Total cloud water', 'All the condensed water in the column, plus the marine stratocumulus deck\'s water weighted by the part of the cell it covers, so a patchy deck shows as a fainter sheet.'],
-  ['Sea ice thickness', 'Sea-ice thickness.'],
+  ['Sea ice thickness', 'Cell-mean effective sea-ice thickness (ice cover times floe thickness), in metres.'],
+  ['Sea ice cover', 'Fraction of each ocean cell covered by sea ice (0 to 100%).'],
   ['Surface albedo', 'The surface albedo for diffuse light: 0.06 over water, rising to 0.5 over half a meter of ice.'],
   ['Surface sunlight', 'Shortwave reaching the surface, direct and diffuse, before the surface reflects its share. The gases, the cloud and the airborne aerosols take their shares on the way down: dust lifted from dry deserts, sea salt sprayed by ocean waves, and continental biogenic particles carried by the model\'s winds.'],
   ['Outgoing longwave radiation', 'Infrared leaving the top of the atmosphere: low over cold cloud tops and the poles, high over clear warm regions.'],
@@ -628,7 +630,18 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * uploads the field only when a new one arrives. Until the frame
    * carries the chosen field, the globe and legend keep the last one.
    */
-  let overlayLabel = '', uploaded = null;
+  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, values: null };
+  function overlayValues(overlay) {
+    if (overlay.field === 'ice' && latest.ice && latest.concentration) {
+      if (iceCache.ice !== latest.ice || iceCache.cover !== latest.concentration) {
+        const ice = latest.ice, cover = latest.concentration, out = new Float32Array(ice.length);
+        for (let i = 0; i < ice.length; i++) out[i] = ice[i] * cover[i];
+        iceCache = { ice, cover, values: out };
+      }
+      return iceCache.values;
+    }
+    return aloft(latest[overlay.field]);
+  }
   function defaultPaletteFor(overlay) {
     if (overlay.field === 'temperature' && settings.tempScale === 'level') return 'spectrum';
     return overlay.palette ?? (overlay.kind === 'clouds' ? 'cloud white' : overlay.kind === 'plumes' ? 'RGB plumes' : 'viridis');
@@ -644,7 +657,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       return;
     }
     if (overlay.kind === 'plumes' && settings.palette === 'auto') { paintAerosolPlumes(); return; }
-    const values = aloft(latest[overlay.field]);
+    const values = overlayValues(overlay);
     if (!values) return;
     const [min, max] = overlay.range(settings.view === 'ocean' ? shownDepth() : shownLevel(), settings);
     if (overlay.kind === 'clouds' && settings.palette === 'auto') {
@@ -656,7 +669,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       const stops = PALETTES[paletteName] ?? PALETTES.viridis;
       viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), missing: NO_DATA, terrain: hasLand });
       renderScale(stops, min, max, overlay.unit);
-      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'aerosol', 'inp', 'ccn', 'ice', 'albedo', 'shortwave', 'longwave', 'soil', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
+      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'aerosol', 'inp', 'ccn', 'ice', 'concentration', 'albedo', 'shortwave', 'longwave', 'soil', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
     scaleRow.classList.remove('hidden');
@@ -906,6 +919,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, AOD: 2, '': 2 };
   function valueAt(overlay, i) {
     if (!overlay.field) return null;
+    if (overlay.field === 'ice' && latest.ice && latest.concentration) {
+      return latest.ice.length > i && latest.concentration.length > i ? latest.ice[i] * latest.concentration[i] * overlay.scale : NaN;
+    }
     const field = latest[overlay.field];
     return field && field.length > i ? field[i] * overlay.scale + (overlay.offset || 0) : NaN;
   }
@@ -923,6 +939,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       const d = latest.dust && latest.dust.length > selected ? latest.dust[selected] : NaN;
       const s = latest.seaSalt && latest.seaSalt.length > selected ? latest.seaSalt[selected] : NaN;
       if (!Number.isNaN(d) && !Number.isNaN(s)) text = `${overlay.label}: ${value.toFixed(2)} AOD (dust ${d.toFixed(2)} · salt ${s.toFixed(2)})`;
+    }
+    if (overlay && overlay.field === 'ice' && value !== null && !Number.isNaN(value) && latest.concentration && latest.concentration.length > selected) {
+      text = `${overlay.label}: ${value.toFixed(2)} m (cover ${(100 * latest.concentration[selected]).toFixed(0)}%)`;
     }
     return `<div class="value">${text}</div><div>${positionText(selected)}</div>`;
   }
