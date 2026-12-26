@@ -151,7 +151,7 @@ test('canopy above snow, organic soil humus, and dry-warm wildfire smoke emit pr
 });
 
 test('aerosolComponents and CPU frame fields separate dust, sea salt, smoke, and total AOD across prognostic, mac, and flat modes', () => {
-  assert.ok('dust' in FIELDS && 'seaSalt' in FIELDS && 'smoke' in FIELDS && 'aerosol' in FIELDS);
+  assert.ok('dust' in FIELDS && 'seaSalt' in FIELDS && 'smoke' in FIELDS && 'aerosol' in FIELDS && 'inp' in FIELDS && 'ccn' in FIELDS && 'dropletRadius' in FIELDS);
   const fine = Float32Array.of(0.22 * 0.40, 0.0, 0.22 * 0.30 + 0.08 + 0.12, 0.05);
   const coarse = Float32Array.of(0.78 * 0.40, 0.20, 0.78 * 0.30 + 0.15, 0.20);
   const coarseAbs = Float32Array.of(0.085, 0.003, (0.78 * 0.30 * 0.085 + 0.15 * 0.003) / (0.78 * 0.30 + 0.15), 0.12);
@@ -171,9 +171,10 @@ test('aerosolComponents and CPU frame fields separate dust, sea salt, smoke, and
   prog.land.canopy[fireIdx] = 0.7; prog.land.vegetation[fireIdx] = 0.8; prog.state[3][fireIdx] = 302;
   prog.core.diagnose(prog.state[0], prog.state[1], prog.state[4], prog.state[5]);
   prog.aerosol.step(prog.state, 900, { landMask: prog.geography.land, iceSheet: prog.geography.iceSheet, lakeCell: null, land: prog.land, seaIce: prog.seaIce, wind: new Float64Array(C).fill(10), boundaryLayer: null, rain: new Float64Array(C) });
-  const pf = cpuFrameFields(prog, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
+  const pf = cpuFrameFields(prog, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'] });
   assert.equal(frameIsFinite(pf), true);
   assert.ok(pf.dust.some((v) => v > 0) && pf.seaSalt.some((v) => v > 0) && pf.smoke.some((v) => v > 0) && pf.aerosol.some((v) => v > 0));
+  assert.ok(pf.inp.some((v) => v > 0.01) && pf.ccn.some((v) => v > 0) && pf.dropletRadius.every((v) => v >= 8.5 && v <= 15));
 
   const mac = createModel(mesh, { topography, ocean: false, radiation: { aerosol: 'mac' } });
   initializeState(mac, {}).forEach((a, k) => mac.state[k].set(a));
@@ -271,10 +272,10 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
   assert.ok(maxAer < 1e-2, `aerosolFields parity ${maxAer}`);
   assert.ok(maxTs < 0.05, `surfaceT parity ${maxTs}`);
 
-  const cpuAerFrame = cpuFrameFields(cpu, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] });
-  const gpuAerFrame = (await gpu.beginFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] })).fields;
-  const gpuAerSample = (await gpu.sampleFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol'] })).fields;
-  for (const name of ['dust', 'seaSalt', 'smoke', 'aerosol']) {
+  const cpuAerFrame = cpuFrameFields(cpu, { fields: ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'] });
+  const gpuAerFrame = (await gpu.beginFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'] })).fields;
+  const gpuAerSample = (await gpu.sampleFrame({ fields: ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'] })).fields;
+  for (const name of ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius']) {
     let maxDiff = 0, maxSample = 0;
     for (let i = 0; i < C; i++) {
       maxDiff = Math.max(maxDiff, Math.abs(gpuAerFrame[name][i] - cpuAerFrame[name][i]));
