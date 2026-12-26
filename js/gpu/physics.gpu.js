@@ -15,7 +15,7 @@ import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SKIN, SEA_RHO_CP } from '../physics/skin.module.js';
 import { layeredKernel, LAYERED_SLOTS } from './layered.gpu.js';
 import { soilConstants, soilStep, SOIL_SKIN } from './soil.gpu.js';
-import { AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR } from '../aerosol.module.js';
+import { AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, DUST_COARSE_ABSORPTION, TWOMEY_DROPLET } from '../aerosol.module.js';
 import { aerosolConstants, aerosolLight, macProfiles, macGasAbove } from './aerosol.gpu.js';
 
 /*
@@ -241,6 +241,9 @@ export function physicsConstants(o) {
   const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
   if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
   if (aerosolPhase && !spectralAerosol) throw new Error("aerosolPhase needs aerosol 'mac' or 'prognostic'");
+  const aerosolDroplet = o.aerosolDroplet ?? false;
+  if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
+  if (aerosolDroplet && !spectralAerosol) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
   if (o.cloudPhase === 'memory' && !o.iceDeposition) throw new Error("cloudPhase 'memory' needs iceDeposition: the memory is the share of each layer's cloud that is ice");
   if (o.plumeEntrainmentLaw !== 'ifs' && o.plumeEntrainmentLaw !== 'gregory') throw new Error(`plumeEntrainmentLaw must be 'ifs' or 'gregory', not ${o.plumeEntrainmentLaw}`);
@@ -470,6 +473,20 @@ export const physicsFunctions = (o) => {
     const spectralAerosol = o.aerosol === 'mac' || prognostic;
     const sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
     text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
+  }
+  if (o.aerosolDroplet && (o.aerosol === 'mac' || o.aerosol === 'prognostic')) {
+    const t = TWOMEY_DROPLET, span = wgslFloat(DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR);
+    text = `var<private> DROP_CELL: f32 = DROP_SEA;
+fn aerosolDroplet(i: i32, continental: bool) -> f32 {
+  let fine = max(0.0, macField(0, i));
+  let coarse = max(0.0, macField(1, i));
+  let dustShare = clamp((macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}) / ${span}, 0.0, 1.0);
+  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;
+  if (continental) { return clamp(${wgslFloat(t.landBase)} * pow(${wgslFloat(t.landRef)} / max(${wgslFloat(t.landMin)}, ccn), ${wgslFloat(t.landExp)}), ${wgslFloat(t.landRange[0])}, ${wgslFloat(t.landRange[1])}); }
+  return clamp(DROP_SEA * pow(${wgslFloat(t.seaRef)} / max(${wgslFloat(t.seaMin)}, ccn), ${wgslFloat(t.seaExp)}), ${wgslFloat(t.seaRange[0])}, ${wgslFloat(t.seaRange[1])});
+}
+fn setAerosolDroplet(i: i32) { DROP_CELL = aerosolDroplet(i, PH[PH_LAND + i] > 0.5 && !(PH[PH_LAND + i] > 1.5)); }
+` + patchOnce(text, ['let droplet = select(DROP_SEA, DROP_LAND, continental);', 'let droplet = DROP_CELL;'], 'aerosolDroplet');
   }
   return text;
 };
@@ -3363,6 +3380,16 @@ export function phaseCurveKernels(bodies, aerosolPhase = false) {
       text = text.replace('let i = i32(id.x); if (i >= C) { return; }', 'let i = i32(id.x); if (i >= C) { return; }\n  setAerosolPhase(i);');
     }
     if (text !== body) out[name] = text;
+  }
+  return out;
+}
+export function aerosolDropletKernels(bodies) {
+  const out = {};
+  for (const [name, body] of Object.entries(bodies)) {
+    if (typeof body !== 'string') continue;
+    if (body.includes('let i = i32(id.x); if (i >= C) { return; }') && body.includes('cloudOptics(')) {
+      out[name] = body.replace('let i = i32(id.x); if (i >= C) { return; }', 'let i = i32(id.x); if (i >= C) { return; }\n  setAerosolDroplet(i);');
+    }
   }
   return out;
 }

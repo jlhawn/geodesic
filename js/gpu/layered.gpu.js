@@ -102,7 +102,7 @@ fn twoStream(tau: f32, co: f32, g: f32, mu0: f32) -> Layer {
   let pi = IN[S_PI + i];
   let muEff = sqrt(1224.0 * mu * mu + 1.0) / 35.0; let pressureScale = pi / ${x(REFERENCE_PRESSURE)};
   let continental = PH[PH_LAND + i] > 0.5 && !(PH[PH_LAND + i] > 1.5);
-  let liquidRadius = select(DROP_SEA, DROP_LAND, continental);
+  let liquidRadius = ${o.aerosolDroplet && mac ? 'aerosolDroplet(i, continental)' : 'select(DROP_SEA, DROP_LAND, continental)'};
   var airV: array<f32, K>; var airD: array<f32, K>; var airP2: array<f32, K>; var airDT: array<f32, K>; var airLn: array<f32, K>; var airE: array<f32, K>;
   var vis: array<f32, K>; var wat: array<f32, K>; var gas: array<f32, K>;
   var rd: array<f32, K>; var td: array<f32, K>; var rb: array<f32, K>; var tb: array<f32, K>; var tt: array<f32, K>;

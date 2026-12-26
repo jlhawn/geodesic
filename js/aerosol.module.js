@@ -72,6 +72,22 @@ export function aerosolInpFactor(fields, C, i, scale = AEROSOL_PHASE_SCALE, salt
   const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
   return 1 - Math.exp(-inp / scale);
 }
+export const TWOMEY_DROPLET = {
+  seaRef: 0.040, seaExp: 0.25, seaMin: 0.015, seaRange: [10.0, 15.0],
+  landBase: 10.5, landRef: 0.08, landExp: 0.20, landMin: 0.015, landRange: [8.5, 12.5],
+  fineWeight: 0.5,
+};
+export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8) {
+  const fine = Math.max(0, fields[i]), coarse = Math.max(0, fields[C + i]);
+  const dustShare = Math.min(1, Math.max(0, (fields[3 * C + i] - SALT_ABSORPTION_FLOOR) / (DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR)));
+  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * fine;
+  if (continental) {
+    const r = TWOMEY_DROPLET.landBase * Math.pow(TWOMEY_DROPLET.landRef / Math.max(TWOMEY_DROPLET.landMin, ccn), TWOMEY_DROPLET.landExp);
+    return Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));
+  }
+  const r = seaBase * Math.pow(TWOMEY_DROPLET.seaRef / Math.max(TWOMEY_DROPLET.seaMin, ccn), TWOMEY_DROPLET.seaExp);
+  return Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(TWOMEY_DROPLET.seaRange[0], r));
+}
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
 export const MIXED_DEPTH = [1.5, 1.0];
 export const HEIGHT_RANGE = [0.3, 6];

@@ -6,7 +6,9 @@ import { createModel } from '../js/model.module.js';
 import { sigmaInterfaces } from '../js/dynamics/sigmaCore.module.js';
 import { initializeState } from '../js/physics/init.module.js';
 import { syntheticTopography } from '../js/geography.module.js';
-import { aerosolComponents, aerosolInpFactor, aerosolPhaseExponent, AEROSOL_FIELD, AEROSOL_FIELDS, climatologyOn, prognosticAerosolOn, spectralAerosolOn } from '../js/aerosol.module.js';
+import { aerosolComponents, aerosolDropletRadius, aerosolInpFactor, aerosolPhaseExponent, AEROSOL_FIELD, AEROSOL_FIELDS, climatologyOn, prognosticAerosolOn, spectralAerosolOn } from '../js/aerosol.module.js';
+import { PHYSICS_DEFAULTS } from '../js/gpu/core.gpu.js';
+import { physicsConstants, physicsFunctions, layeredPass } from '../js/gpu/physics.gpu.js';
 import { cpuFrameFields } from '../js/cpuFrame.module.js';
 import { FIELDS, frameIsFinite } from '../js/frames.module.js';
 
@@ -282,4 +284,109 @@ test('CPU and GPU match on prognostic aerosols and INP-scaled Bergeron across no
     assert.ok(maxSample < 1e-6, `sample ${name} matches frame ${maxSample}`);
   }
   gpu.destroy();
+});
+
+test('aerosolDropletRadius scales cloud droplet size with CCN and validates options', () => {
+  const C = 5, fields = new Float32Array(AEROSOL_FIELDS * C);
+  fields[AEROSOL_FIELD.fineDepth * C + 0] = 0.002;
+  fields[AEROSOL_FIELD.coarseDepth * C + 0] = 0.058;
+  fields[AEROSOL_FIELD.coarseAbsorption * C + 0] = 0.003;
+  fields[AEROSOL_FIELD.fineDepth * C + 1] = 0.004;
+  fields[AEROSOL_FIELD.coarseDepth * C + 1] = 0.018;
+  fields[AEROSOL_FIELD.coarseAbsorption * C + 1] = 0.003;
+  fields[AEROSOL_FIELD.fineDepth * C + 2] = 0.14;
+  fields[AEROSOL_FIELD.coarseDepth * C + 2] = 0.12;
+  fields[AEROSOL_FIELD.coarseAbsorption * C + 2] = 0.085;
+  fields[AEROSOL_FIELD.fineDepth * C + 3] = 0.04;
+  fields[AEROSOL_FIELD.coarseDepth * C + 3] = 0.01;
+  fields[AEROSOL_FIELD.coarseAbsorption * C + 3] = 0.05;
+  fields[AEROSOL_FIELD.fineDepth * C + 4] = 0.45;
+  fields[AEROSOL_FIELD.coarseDepth * C + 4] = 0.02;
+  fields[AEROSOL_FIELD.coarseAbsorption * C + 4] = 0.05;
+
+  const rSO = aerosolDropletRadius(fields, C, 0, false);
+  const rTrop = aerosolDropletRadius(fields, C, 1, false);
+  const rOutflow = aerosolDropletRadius(fields, C, 2, false);
+  const rBoreal = aerosolDropletRadius(fields, C, 3, true);
+  const rSmoke = aerosolDropletRadius(fields, C, 4, true);
+
+  assert.ok(rSO > 10.5 && rSO < 11.4, `stormy Southern Ocean droplet radius ${rSO}`);
+  assert.ok(rTrop > 13.5 && rTrop <= 15.0, `calm tropical ocean droplet radius ${rTrop}`);
+  assert.ok(rOutflow >= 10.0 && rOutflow < rSO, `polluted outflow ocean droplet radius ${rOutflow}`);
+  assert.ok(rBoreal > 11.8 && rBoreal <= 12.5, `clean boreal land droplet radius ${rBoreal}`);
+  assert.ok(rSmoke >= 8.5 && rSmoke < 9.2, `smoky land droplet radius ${rSmoke}`);
+
+  const mesh = buildMesh(new Grid(16));
+  assert.throws(() => createModel(mesh, { radiation: { aerosol: 'flat', aerosolPhase: false, aerosolDroplet: true } }), /aerosolDroplet needs/);
+  assert.throws(() => createModel(mesh, { radiation: { aerosol: 'prognostic', aerosolDroplet: 'yes' } }), /aerosolDroplet is true or false/);
+  const base = { ...PHYSICS_DEFAULTS, R: 287 };
+  assert.throws(() => physicsConstants({ ...base, aerosol: 'flat', aerosolPhase: false, aerosolDroplet: true }), /aerosolDroplet needs/);
+  assert.throws(() => physicsConstants({ ...base, aerosolDroplet: 'yes' }), /aerosolDroplet is true or false/);
+  assert.ok(!physicsFunctions(base).includes('aerosolDroplet'));
+  assert.ok(!layeredPass(base, false).includes('aerosolDroplet'));
+  const on = { ...base, aerosolDroplet: true };
+  assert.ok(physicsFunctions(on).includes('fn aerosolDroplet(') && physicsFunctions(on).includes('let droplet = DROP_CELL;'));
+  assert.ok(layeredPass(on, false).includes('aerosolDroplet(i, continental)'));
+});
+
+test('CPU and GPU match with aerosolDroplet enabled across layered and sequential shortwave', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const { createGpuModel } = await import('../js/gpu/model.gpu.js');
+  for (const shortwave of ['layered', 'sequential']) {
+    const mesh = buildMesh(new Grid(16));
+    const C = mesh.nCells;
+    const baseOpts = {
+      topography,
+      ocean: false,
+      levels: sigmaInterfaces('bl48'),
+      radiation: { aerosol: 'prognostic', shortwave, aerosolDroplet: true, radiationEvery: 2 },
+      moist: { bergeronScaling: 'inp' },
+    };
+    const offOpts = { ...baseOpts, radiation: { ...baseOpts.radiation, aerosolDroplet: false } };
+    const cpuOff = createModel(mesh, offOpts);
+    const cpuOn = createModel(mesh, baseOpts);
+    const gpuOn = await createGpuModel(mesh, baseOpts);
+    const init = initializeState(cpuOn, {});
+    const K = cpuOn.core.K, { sigmaMid, exnerLayer } = cpuOn.core.diagnostics;
+    for (let k = 0; k < K; k++) {
+      if (sigmaMid[k] < 0.72 || sigmaMid[k] > 0.92) continue;
+      for (let i = 0; i < C; i++) {
+        if (i % 2 !== 0) continue;
+        init[5][k * C + i] = 3e-4;
+      }
+    }
+    for (const m of [cpuOff, cpuOn, gpuOn]) {
+      for (let a = 0; a < init.length; a++) m.state[a].set(init[a]);
+      for (let i = 0; i < C; i++) {
+        m.land.vegetation[i] = 0.5; m.land.canopy[i] = 0.4; m.land.soilCarbon[i] = 3; m.land.surface[i] = 0; m.land.soil[i] = 60; m.land.snow[i] = 0;
+        if (!m.geography.land[i]) {
+          m.aerosol.salt[(K - 1) * C + i] = Math.abs(mesh.latCell[i]) > 0.8 ? 8e-8 : 1.5e-8;
+        } else {
+          m.aerosol.bio[(K - 1) * C + i] = 1e-8;
+        }
+      }
+      m.core.diagnose(m.state[0], m.state[1], m.state[4], m.state[5]);
+      m.aerosol.syncOptics(m.state[0]);
+    }
+    gpuOn.load();
+    for (let s = 0; s < 3; s++) { cpuOff.step(900); cpuOn.step(900); await gpuOn.step(900); }
+    await gpuOn.settle();
+    await gpuOn.sync();
+    const ph = await gpuOn.gpu.downloadPhysics();
+    let area = 0, swOff = 0, swOn = 0, swGpu = 0, maxTop = 0, maxTs = 0;
+    for (let i = 0; i < C; i++) {
+      const a = mesh.areaCell[i]; area += a;
+      swOff += a * cpuOff.radiation.summed.absorbedSolar[i];
+      swOn += a * cpuOn.radiation.summed.absorbedSolar[i];
+      swGpu += a * ph.ABSSUM[i];
+      maxTop = Math.max(maxTop, Math.abs(cpuOn.radiation.summed.absorbedSolar[i] - ph.ABSSUM[i]));
+      maxTs = Math.max(maxTs, Math.abs(cpuOn.state[3][i] - gpuOn.state[3][i]));
+    }
+    swOff /= area; swOn /= area; swGpu /= area;
+    const shiftCpu = swOn - swOff, shiftGpu = swGpu - swOff;
+    console.log(`aerosolDroplet (${shortwave}): shiftCpu=${shiftCpu.toFixed(3)} W/m2, shiftGpu=${shiftGpu.toFixed(3)} W/m2, maxTop=${maxTop.toExponential(2)}, maxTs=${maxTs.toExponential(2)} K`);
+    assert.ok(shiftCpu > 0.2, `aerosolDroplet warms clean clouds (${shiftCpu} W/m2)`);
+    assert.ok(Math.abs(shiftGpu - shiftCpu) < 0.05 * Math.abs(shiftCpu) + 0.05, `GPU shift ${shiftGpu} vs CPU ${shiftCpu}`);
+    assert.ok(maxTs < 0.05, `surfaceT parity ${maxTs}`);
+    gpuOn.destroy();
+  }
 });
