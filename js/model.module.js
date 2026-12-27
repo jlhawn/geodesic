@@ -317,6 +317,7 @@ export function createModel(gridOrMesh, {
         }
       }
       surface.convectiveAdjustment(state[0], state[1], iFrom, iTo, moist ? state[4] : null, moist ? state[5] : null);
+      if (moist && moistPhysics.bechtold) for (let i = iFrom; i < iTo; i++) moistPhysics.saveSubcloud(i, state[1], state[4], state[5]);
     },
     mixMomentum(eFrom, eTo, dt) {
       if (physics && boundaryLayer) boundaryLayer.mixEdges(state[0], state[2], eFrom, eTo, dt, core.arrays.dissipation);

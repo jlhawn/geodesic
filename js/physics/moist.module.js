@@ -933,13 +933,14 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
    * Returns the autoconversion rain that reaches the ground (kg/m²).
    */
   function longCloudShare(i, k, pi, iced) {
-    if (cumulusBaseFlux[i] > 0 && pi[i] * sigmaMid[k] >= cumulusTop[i]) return 0;
+    const rampDown = cumulusBaseFlux[i] > 0 && pi[i] * sigmaMid[k] >= cumulusTop[i] ? Math.max(0, 1 - cumulusBaseFlux[i] / 1e-3) : 1;
+    if (!(rampDown > 0)) return 0;
     let share = 0;
     if (boundaryTop !== null) {
       if (!(geopotential[k * C + i] / g < boundaryTop[i])) share = stratiform !== null ? stratiform[i] : 0;
       else if ((boundaryRegime !== null && boundaryRegime[i] === COUPLED_REGIME) || (marineStratiform && !(land && land[i]))) share = 1;
     }
-    return Math.max(share, iced);
+    return rampDown * Math.max(share, iced);
   }
 
   function autoconvertColumn(i, pi, theta, q, qc, dt, stream = null, iced = 0, frozenStream = null) {
@@ -1780,7 +1781,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       if (j > stackBottom) { upS = envS[j - 1]; upQ = envQ[j - 1]; }
       else if (j > source) {
         belowMass += dp[j]; belowS += dp[j] * envS[j]; belowQ += dp[j] * envQ[j];
-        upS = parcelLowest ? sourceS : belowS / belowMass; upQ = parcelLowest ? sourceQ : belowQ / belowMass;
+        upS = parcelLowest ? sourceS : belowS / belowMass + cp * deep.excessT; upQ = parcelLowest ? sourceQ : belowQ / belowMass + deep.excessQ;
       }
       fluxS[j] = cumulusFlux[j] * (upS - envS[j - 1]) + share * draftFlux[j] * (draftS[j] - envS[j]);
       fluxQ[j] = cumulusFlux[j] * (upQ - envQ[j - 1]) + share * draftFlux[j] * (draftQ[j] - envQ[j]);
@@ -1976,6 +1977,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       const traced = trace.convection || trace.largeScale;
       if (traced) mark(i, theta);
       condenseColumn(i, pi, theta, q, qc);
+      core.diagnoseColumn(i, pi, theta, q, qc);
       if (traced) charge(trace.largeScale, i, theta);
       const produced = cumulusMemory > 0 ? rememberedPlume(i, pi, theta, q, qc, dt, u) : plumeColumn(i, pi, theta, q, qc, dt, u);
       if (traced) charge(trace.convection, i, theta);
@@ -2036,7 +2038,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     condensation: settings, plumeExits, adjust, useSeaIce, condenseColumn, autoconvertColumn, storeIce, cumulusColumn, plumeColumn, transportMomentum, fillColumn, columnWater, readRain,
     plumeAir(energy, water, height, pressure, guess) { plumeState(energy, water, height, pressure, guess); return { ...plume }; },
     precipitation, rain, convectivePrecipitation, largeScalePrecipitation, fogPrecipitation, convectiveRain, largeScaleRain, fogRain, convectiveSnow, budget, latentHeat, trace, falling,
-    cumulus, cumulusCover, cumulusWater, cumulusCloudPath, cumulusBaseFlux, cumulusTop, cumulusOvershootShare, cumulusFlux, deep, subcloudVirtual, cloudIceShare: cloudIce, liquidTemperature, iceTemperature, phaseExponent, subcloudLayers: KL, saveSubcloud, deepSigma: shallowTop / DEEP_REFERENCE, cumulusK0, convectiveFall, convectiveFrozen, convectiveMelted, plumeFrozen, plumeCarried, plumeInterfaceT, plumeInterfaceExcess, draftFlux, plumeSpeed, plumeRain, plumeBuoyancy, plumeEntrained, plumeDetrained, envHumidity, plumeCounted, resolutionScale,
+    cumulus, cumulusCover, cumulusWater, cumulusCloudPath, cumulusBaseFlux, cumulusTop, cumulusOvershootShare, cumulusFlux, deep, subcloudVirtual, cloudIceShare: cloudIce, liquidTemperature, iceTemperature, phaseExponent, subcloudLayers: KL, bechtold, saveSubcloud, deepSigma: shallowTop / DEEP_REFERENCE, cumulusK0, convectiveFall, convectiveFrozen, convectiveMelted, plumeFrozen, plumeCarried, plumeInterfaceT, plumeInterfaceExcess, draftFlux, plumeSpeed, plumeRain, plumeBuoyancy, plumeEntrained, plumeDetrained, envHumidity, plumeCounted, resolutionScale,
     momentum: { up: momentumUp, upKeep: momentumUpKeep, down: momentumDown, downKeep: momentumDownKeep, source: momentumSource },
     shared: { ...(cloudIceBuffer ? { cloudIceShare: cloudIceBuffer } : {}), momentumUp: momentumBuffers.up, momentumUpKeep: momentumBuffers.upKeep, momentumDown: momentumBuffers.down, momentumDownKeep: momentumBuffers.downKeep, momentumSource: momentumBuffers.source, precipitation: precipBuffer, rain: rainBuffer, convectivePrecipitation: convectiveBuffer, largeScalePrecipitation: largeScaleBuffer, fogPrecipitation: fogBuffer, cumulusCover: cumulusCoverBuffer, cumulusWater: cumulusWaterBuffer, cumulusBaseFlux: baseFluxBuffer, cumulusTop: cumulusTopBuffer, subcloudVirtual: subcloudBuffer },
   };

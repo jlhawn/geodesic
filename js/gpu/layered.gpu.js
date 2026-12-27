@@ -117,7 +117,7 @@ fn twoStream(tau: f32, co: f32, g: f32, mu0: f32) -> Layer {
     airV[k] = a.vapour; airD[k] = a.dry; airP2[k] = a.p2; airDT[k] = a.dT; airLn[k] = a.lnT; airE[k] = a.vapourE;
     let idx = k * C + i; let mass = pi * LV[L_DS + k] / GRAV; let q = max(0.0, IN[S_Q + idx]); let p = pi * LV[L_SM + k];
     vis[k] = q * mass * 0.1 * pow(p / SCALE_P, SCALE_N) * (1.0 + 0.00135 * (a.dT + 10.0)); ozoneSum += OUT[LWS_OZONE + idx];
-    wat[k] = max(0.0, IN[S_QC + idx]) * mass + cumulusCloud(k, i).y * mass;
+    wat[k] = max(0.0, IN[S_QC + idx]) * mass${o.cumulusSubcolumn ? '' : ' + cumulusCloud(k, i).y * mass'};
   }
   let ozonePath = ozoneSum / muEff; let ultraviolet = ${ultraviolet};
   let visShare = 1.0 - ${x(NEAR_INFRARED_SHARE)} - ultraviolet; let ozoneStrength = ${x(VISIBLE_OZONE_ABSORPTION)} / visShare; let vaporStrength = ${x(VISIBLE_VAPOR.share)} * VIS_H2O_K * VIS_STRENGTH / visShare;

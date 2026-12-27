@@ -353,7 +353,7 @@ const VARIANCE_COVER: bool = ${moistTurbulence && o.boundaryCover === 'variance'
 const MLM_BL_GATE: bool = ${o.deckRegime === 'boundaryLayer'}; const MLM_BYPASS: bool = ${!!o.deckBypass};
 const S0: f32 = ${o.solarConstant}; const KEPLER: bool = ${o.orbit === 'kepler'}; fn sunDistance() -> f32 { return select(1.0, P[8], KEPLER); } const STEFAN: f32 = 5.670374419e-8; const LHEAT: f32 = ${o.latentHeat}; const EPSILON: f32 = 0.622; const RVAP: f32 = ${o.R / 0.622};
 const PDF_COVER: bool = ${o.cloudCover === 'pdf'}; const VISIBLE_PATH: f32 = ${VISIBLE_PATH}; const RHC: f32 = ${o.criticalHumidity}; const RHC_BL: f32 = ${o.boundaryCriticalHumidity}; const COVER_FLOOR: f32 = ${o.coverFloor ?? 0.01}; const BOUND_WIDTH: bool = ${o.overcastWater != null}; const OVERCAST_WATER: f32 = ${o.overcastWater ?? 0}; const OVERCAST_FIX: bool = ${!!o.overcastFix}; const LOW_CLOUD_P: f32 = 68000.0; const OVERCAST_EIS: f32 = ${o.overcastInversion[0]}; const OVERCAST_RAMP: f32 = ${o.overcastInversion[1] - o.overcastInversion[0]}; const RANDOM_OVERLAP: bool = ${o.cloudOverlap === 'maximumRandom'}; const EXP_OVERLAP: bool = ${o.cloudOverlap === 'exponentialRandom'}; const DECOR_LEN: f32 = ${o.decorrelationLength}; const DECOR_SLOPE: f32 = ${o.decorrelationSlope};
-const COLUMNS: bool = ${!!o.cloudColumns}; const SPREAD: f32 = ${o.cloudSpread ?? 0}; const SPREAD2: f32 = ${(o.cloudSpread ?? 0) ** 2}; const CORR_SPREAD: bool = ${!!o.correlatedSpread}; const DECK_SOLAR_FIX: bool = ${!!o.deckSolarFix}; const DECK_FIX: bool = ${!!o.deckFix};
+const COLUMNS: bool = ${!!o.cloudColumns}; const SPREAD: f32 = ${o.cloudSpread ?? 0}; const SPREAD2: f32 = ${(o.cloudSpread ?? 0) ** 2}; const CORR_SPREAD: bool = ${!!o.correlatedSpread}; const DECK_SOLAR_FIX: bool = ${!!o.deckSolarFix}; const DECK_FIX: bool = ${!!o.deckFix}; const SMOOTH_STAND_DOWN: bool = ${!!o.smoothStandDown}; const CU_SUBCOL: bool = ${!!o.cumulusSubcolumn};
 fn transmitted(depth: f32) -> f32 { return ${lognormalNodes((o.cloudSpread ?? 0) ** 2).map(([x, w]) => `${w} * exp(-depth * ${x})`).join(' + ')}; }
 const CLOUD_ABS: f32 = ${o.cloudAbsorption ?? 0}; const CLOUD_SCAT: f32 = ${o.cloudScattering ?? 0}; const GRAY_LW: bool = ${o.cloudAbsorption != null}; const GRAY_SW: bool = ${o.cloudScattering != null};
 const LIQUID_T: f32 = ${o.liquidTemperature}; const ICE_T: f32 = ${o.iceTemperature}; const DROP_SEA: f32 = ${o.seaDropletRadius}; const DROP_LAND: f32 = ${o.landDropletRadius}; const LIQUID_IR: f32 = ${o.liquidInfrared}; const IR_DIFFUSIVITY: f32 = ${o.diffusivity}; const ICE_WARMEST: f32 = ${o.iceFitWarmest}; const ICE_COLDEST: f32 = ${o.iceFitColdest};
@@ -1201,7 +1201,7 @@ fn mlmColumn(i: i32, pi: f32, mixedDepth: f32, sensible: f32, evaporation: f32, 
       let hdx = home * C + i; let mass = pi * LV[L_DS + home] / GRAV;
       var layerWater = max(0.0, IN[S_QC + hdx]) * mass;
       let cu = cumulusCloud(home, i);
-      if (cu.y * mass > 0.0) { layerWater += cu.y * mass; }
+      if (!CU_SUBCOL && cu.y * mass > 0.0) { layerWater += cu.y * mass; }
       light.layer = layerWater; light.clear = sun.rate * layerWater; light.unit = cloudOptics(IN[S_TH + hdx] * D[D_EXM + hdx], sun.continental).x;
     }
   }
@@ -1214,7 +1214,7 @@ fn mlmColumn(i: i32, pi: f32, mixedDepth: f32, sensible: f32, evaporation: f32, 
   }
   var gate = passed;
   if (MLM_GATEMEM > 0.0) { gate = PH[PH_MLMGATE + i] + (passed - PH[PH_MLMGATE + i]) * mlmFresh(dt / MLM_GATEMEM); }
-  if (standDown) { gate = 0.0; }
+  if (standDown && !SMOOTH_STAND_DOWN) { gate = 0.0; }
   PH[PH_MLMGATE + i] = gate;
   if (!(gate > MLM_UNDECIDED || (gate == MLM_UNDECIDED && passed > 0.0)) || MLM_BYPASS) { mlmRest(i, resting, dt); return none; }
   if (!sinking) { now = mlmDiagnose(start, pi, sensible, evaporation, thetaAbove, qtAbove, light); }
@@ -1686,12 +1686,13 @@ ${twoTile ? `    let maxEx = pi * LV[L_DS + K - 1] / (GRAV * max(P[0], 1e-6));
         var water = max(0.0, IN[S_QC + k * C + i]) * mass;
         var f = layerCover(k * C + i, k, bottom, pi, water, mixedDepth, stratiform, mixTop);
         let cu = cumulusCloud(k, i);
-        if (cu.y * mass > 0.0) { f = select(cu.x, max(f, cu.x), water > 0.0); water += cu.y * mass; }
+        if (!CU_SUBCOL && cu.y * mass > 0.0) { f = select(cu.x, max(f, cu.x), water > 0.0); water += cu.y * mass; }
         path += water;
         let optics = cloudOptics(IN[S_TH + k * C + i] * D[D_EXM + k * C + i], continental);
         depth += optics.x * water;
         if (k == STRATUS_K) { layer = water; unit = optics.x; }
-        let shadeSeen = plumeSeen(select(0.0, f * smallRate(water / VISIBLE_PATH), PDF_COVER && water > 0.0), cu, mass);
+        let resSeen = select(0.0, f * smallRate(water / VISIBLE_PATH), PDF_COVER && water > 0.0);
+        let shadeSeen = select(plumeSeen(resSeen, cu, mass), resSeen, CU_SUBCOL);
         overlap(shadeSeen, k == K - 1, &shadeBlocks);
         if (COLUMNS) { let shadeAlpha = overlapAlpha(i, k); ${columnStep('shadeSeen', 'shadeAlpha', 'shadeLayered.y', 'optics.x * water', 'water', 'shadeIn', 'shadeOut', 'shadeCov')} }
         if (EXP_OVERLAP) { overlapLayer(shadeSeen, overlapAlpha(i, k), &shadeLayered); }
@@ -1753,7 +1754,7 @@ ${aerosol ? `      var deckLight = vec4<f32>(0.0, 0.0, 0.0, 0.0);
   stash(9, i, ts); stash(10, i, warmth); stash(11, i, wetness); stash(12, i, bareShare); stash(13, i, surfaceEmission);
   stash(22, i, landAlbedo); stash(23, i, stratiform); stash(24, i, ozoneColumn); stash(25, i, adir);${twoTile ? ' stash(26, i, iceAero); stash(27, i, leadAero);' : ''}
 }`;
-const TRACE_CHAIN_WGSL = `    if (LW_CHAIN && TRACE_CHAIN && chainF[k] > 0.0 && water < f * TRACE_PATH) { chainF[k] *= max(water / (f * TRACE_PATH), min(1.0, TRACE_FLOOR / chainF[k])); }
+const TRACE_CHAIN_WGSL = `    if (LW_CHAIN && TRACE_CHAIN && chainF[k] > 0.0 && totalW < fUnion * TRACE_PATH) { chainF[k] *= max(totalW / (fUnion * TRACE_PATH), min(1.0, TRACE_FLOOR / chainF[k])); }
 `;
 export const radiationKernel = (held, layered = false, aerosol = false, trace = false, twoTile = false) => `${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
   if (!CU_CLOUD || k < CU_K0) { return vec2<f32>(0.0, 0.0); }
@@ -1776,6 +1777,7 @@ ${held ? '' : `  let mu = stashed(2, i); let beam = stashed(3, i); let adir = st
   let mixTop = PH[PH_MIXTOP + i] - (D[D_GEO + bottom] + LV[L_GABS + K - 1]) / GRAV;
   var vaporE: array<f32, K>; var mixedE: array<f32, K>; var cloudE: array<f32, K>; var clearE: array<f32, K>; var temperature: array<f32, K>; var netFlux: array<f32, K>; var chainF: array<f32, K>; var shieldLoss: array<f32, K>;
   var cloudPath = 0.0; var cloudDepth = 0.0; var deckUnit = 0.0; var blocks = vec3<f32>(0.0, 1.0, 0.0); var layered = vec2<f32>(0.0, 0.0);
+  var cuFraction = 0.0; var cuPath = 0.0; var cuDepth = 0.0;
   var columnIn = vec4<f32>(0.0, 0.0, 0.0, 0.0); var columnOut = vec4<f32>(1.0, 0.0, 0.0, 0.0); var columnCov = vec2<f32>(0.0, 0.0);
   var aboveCover = 0.0; var aboveIn = vec4<f32>(0.0, 0.0, 0.0, 0.0); var aboveOut = vec4<f32>(1.0, 0.0, 0.0, 0.0); var abovePath = 0.0; var aboveSolar = 0.0;
 ${held ? HELD_OPEN : SOLAR_OPEN}  for (var k = 0; k < K; k++) {
@@ -1788,21 +1790,39 @@ ${held ? HELD_OPEN : SOLAR_OPEN}  for (var k = 0; k < K; k++) {
     var water = max(0.0, IN[S_QC + idx]) * mass;
     var f = layerCover(idx, k, bottom, pi, water, mixedDepth, stratiform, mixTop);
     let cu = cumulusCloud(k, i);
-    if (cu.y * mass > 0.0) { f = select(cu.x, max(f, cu.x), water > 0.0); water += cu.y * mass; }
+    let cuW = cu.y * mass;
+    if (!CU_SUBCOL && cuW > 0.0) { f = select(cu.x, max(f, cu.x), water > 0.0); water += cuW; }
     cloudPath += water;
     let optics = cloudOptics(IN[S_TH + idx] * D[D_EXM + idx], continental);
     cloudDepth += optics.x * water;
     if (k == deckK) { deckUnit = optics.x; }
-    let seen = plumeSeen(select(0.0, f * smallRate(water / VISIBLE_PATH), PDF_COVER && water > 0.0), cu, mass);
+    if (CU_SUBCOL && cuW > 0.0) {
+      if (cu.x > cuFraction) { cuFraction = cu.x; }
+      cuPath += cuW;
+      cuDepth += select(optics.x, CLOUD_SCAT, GRAY_SW) * cuW;
+    }
+    let resSeen = select(0.0, f * smallRate(water / VISIBLE_PATH), PDF_COVER && water > 0.0);
+    let seen = select(plumeSeen(resSeen, cu, mass), resSeen, CU_SUBCOL);
     overlap(seen, k == K - 1, &blocks);
     let alpha = overlapAlpha(i, k);
     if (COLUMNS) ${columnStep('seen', 'alpha', 'layered.y', 'optics.x * water', 'water', 'columnIn', 'columnOut', 'columnCov')}
     if (EXP_OVERLAP) { overlapLayer(seen, alpha, &layered); }
     if (LW_CORRELATED && LW_CHAIN) { OUT[LWS_ALPHA + idx] = alpha; }
-    cloudE[k] = select(0.0, f * (1.0 - transmitted(optics.y * water / f)), water > 0.0);
-    if (STRATUS && k == deckK && deck > 0.0) { cloudE[k] = fraction * (1.0 - transmitted(optics.y * (select(water, 0.0, k >= replaced) + deck))) + (1.0 - fraction) * cloudE[k]; }
+    if (CU_SUBCOL && cuW > 0.0) {
+      if (water > 0.0) {
+        let fBoth = min(f, cu.x);
+        cloudE[k] = fBoth * (1.0 - transmitted(optics.y * (water / f + cuW / cu.x))) + (f - fBoth) * (1.0 - transmitted(optics.y * water / f)) + (cu.x - fBoth) * (1.0 - transmitted(optics.y * cuW / cu.x));
+      } else {
+        cloudE[k] = cu.x * (1.0 - transmitted(optics.y * cuW / cu.x));
+      }
+    } else {
+      cloudE[k] = select(0.0, f * (1.0 - transmitted(optics.y * water / f)), water > 0.0);
+    }
+    let totalW = water + select(0.0, cuW, CU_SUBCOL);
+    let fUnion = select(f, select(select(cu.x, f, water > 0.0), max(f, cu.x), water > 0.0 && cuW > 0.0), CU_SUBCOL);
+    if (STRATUS && k == deckK && deck > 0.0) { cloudE[k] = fraction * (1.0 - transmitted(optics.y * (select(totalW, 0.0, k >= replaced) + deck))) + (1.0 - fraction) * cloudE[k]; }
     else if (k >= replaced) { cloudE[k] *= 1.0 - fraction; }
-    if (LW_CHAIN) { chainF[k] = select(0.0, f * select(1.0, 1.0 - fraction, k >= replaced), water > 0.0 && !(STRATUS && k == deckK && deck > 0.0)); }
+    if (LW_CHAIN) { chainF[k] = select(0.0, fUnion * select(1.0, 1.0 - fraction, k >= replaced), totalW > 0.0 && !(STRATUS && k == deckK && deck > 0.0)); }
 ${trace ? TRACE_CHAIN_WGSL : ''}    let clear = 1.0 - cloudE[k];
     vaporE[k] = 1.0 - (1.0 - eps) * clear;
     mixedE[k] = 1.0 - (1.0 - LV[L_GASE + k]) * clear;
@@ -1889,11 +1909,13 @@ ${aerosol ? `  var light = vec4<f32>(0.0, 0.0, 0.0, 0.0); var aerosolHeating = 0
       }
     }
   }
+  let cuActive = CU_SUBCOL && cuFraction > 0.0 && cuPath > 0.0;
+  let cuFrac = select(0.0, cuFraction, cuActive);
 ${layered ? `  let layeredOn = solarOn && cloudPath > 0.0 && incident > 0.0;
   PH[PH_LYR + i] = select(0.0, 1.0, layeredOn);
   if (layeredOn) {
     PH[PH_LYR + C + i] = mu; PH[PH_LYR + 2 * C + i] = beam; PH[PH_LYR + 3 * C + i] = adir; PH[PH_LYR + 4 * C + i] = adif;
-    PH[PH_LYR + 5 * C + i] = columnCover; PH[PH_LYR + 6 * C + i] = select(0.0, moments.z, columns); PH[PH_LYR + 7 * C + i] = fraction; PH[PH_LYR + 8 * C + i] = aerosol;
+    PH[PH_LYR + 5 * C + i] = columnCover; PH[PH_LYR + 6 * C + i] = select(0.0, moments.z, columns); PH[PH_LYR + 7 * C + i] = 1.0 - (1.0 - fraction) * (1.0 - cuFrac); PH[PH_LYR + 8 * C + i] = aerosol;
   }
 ` : ''}  var shieldEsc = vec3<f32>(0.0, 0.0, 0.0); var shieldSplit = vec4<f32>(0.0, 0.0, 0.0, 0.0);
   var sw: vec4<f32>;
@@ -1906,6 +1928,16 @@ ${layered ? `  let layeredOn = solarOn && cloudPath > 0.0 && incident > 0.0;
   else { sw = shortwave(select(cloudDepth / columnCover, CLOUD_SCAT * cloudPath / columnCover, GRAY_SW), cloudKeep(cloudPath / columnCover), mu, adir, adif, light); }
   if (PDF_COVER && columnCover < 1.0${layered ? ' && !layeredOn' : ''}) { sw = columnCover * sw + (1.0 - columnCover) * shortwave(0.0, 1.0, mu, adir, adif, light); }
   var clearShare = select(0.0, incident * sw.w / cloudPath, cloudPath > 0.0);
+  var cuShare = 0.0;
+  if (cuActive) {
+    let cuInPath = cuPath / cuFrac; let cuInDepth = cuDepth / cuFrac; let cuAbsPath = 0.3 * (1.0 - exp(-cuInPath / 0.3));
+    var cuSw: vec4<f32>;
+    if (COLUMNS) { cuSw = deckedShortwave(resolved, vec3<f32>(moments.x, min(0.35 - cuAbsPath, moments.y), moments.z), cuInDepth, cuAbsPath, mu, adir, adif, light); }
+    else { cuSw = shortwave(select(cloudDepth + cuInDepth, CLOUD_SCAT * (cloudPath + cuInPath), GRAY_SW), cloudKeep(min(0.35, cloudPath + cuAbsPath)), mu, adir, adif, light); }
+    cuShare = cuFrac * incident * cuSw.w / (cloudPath + cuInPath);
+    clearShare *= 1.0 - cuFrac;
+    sw = cuFrac * cuSw + (1.0 - cuFrac) * sw;
+  }
   var deckShare = 0.0;
   if (deck > 0.0) {
     var decked: vec4<f32>;
@@ -1913,14 +1945,18 @@ ${layered ? `  let layeredOn = solarOn && cloudPath > 0.0 && incident > 0.0;
     else { decked = shortwave(select(overSolar + deckUnit * deck, CLOUD_SCAT * (overPath + deck), GRAY_SW), cloudKeep(overPath + deck), mu, adir, adif, light); }
     deckShare = fraction * incident * decked.w / (overPath + deck);
     clearShare *= 1.0 - fraction;
+    cuShare *= 1.0 - fraction;
     sw = fraction * decked + (1.0 - fraction) * sw;
   }
   var cloudHeating = 0.0;
   if (CLOUD_SW > 0.0 && incident > 0.0 && sw.w > 0.0) {
     for (var k = 0; k < K; k++) {
       let mass = pi * LV[L_DS + k] / GRAV;
-      let water = max(0.0, IN[S_QC + k * C + i]) * mass + cumulusCloud(k, i).y * mass;
-      let share = clearShare * water + deckShare * (select(water, 0.0, k >= replaced) + select(0.0, deck, k == deckK));
+      let resW = max(0.0, IN[S_QC + k * C + i]) * mass;
+      let cuW = cumulusCloud(k, i).y * mass;
+      let water = resW + select(cuW, 0.0, CU_SUBCOL);
+      let cuAdd = select(0.0, cuShare * (resW + cuW / max(cuFrac, 1e-12)), cuShare > 0.0);
+      let share = clearShare * water + cuAdd + deckShare * (select(water, 0.0, k >= replaced) + select(0.0, deck, k == deckK));
       netFlux[k] += share;
       cloudHeating += share;
     }
@@ -1939,6 +1975,13 @@ ${aerosol ? `    aerosolLoss = select(0.0, 1.0 - exp(-(1.0 - seq.omegaV) * seq.t
     else if (columns) { esc = columnsEscapes(moments.x, moments.y, moments.z, mu, adir, adif, light); }
     else { esc = escapes(select(cloudDepth / columnCover, CLOUD_SCAT * cloudPath / columnCover, GRAY_SW), cloudKeep(cloudPath / columnCover), mu, adir, adif, light); }
     if (PDF_COVER && columnCover < 1.0${layered ? ' && !layeredOn' : ''}) { esc = columnCover * esc + (1.0 - columnCover) * escapes(0.0, 1.0, mu, adir, adif, light); }
+    if (cuActive) {
+      let cuInPath = cuPath / cuFrac; let cuInDepth = cuDepth / cuFrac; let cuAbsPath = 0.3 * (1.0 - exp(-cuInPath / 0.3));
+      var cuEsc: vec3<f32>;
+      if (COLUMNS) { cuEsc = deckedEscapes(resolved, vec3<f32>(moments.x, min(0.35 - cuAbsPath, moments.y), moments.z), cuInDepth, cuAbsPath, mu, adir, adif, light); }
+      else { cuEsc = escapes(select(cloudDepth + cuInDepth, CLOUD_SCAT * (cloudPath + cuInPath), GRAY_SW), cloudKeep(min(0.35, cloudPath + cuAbsPath)), mu, adir, adif, light); }
+      esc = cuFrac * cuEsc + (1.0 - cuFrac) * esc;
+    }
     if (deck > 0.0) {
       var deckedEsc: vec3<f32>;
       if (COLUMNS) { deckedEsc = deckedEscapes(overCover, overMoments, select(deckUnit * deck, CLOUD_SCAT * deck, GRAY_SW), deck, mu, adir, adif, light); }
@@ -1986,7 +2029,7 @@ ${aerosol ? `    upwardAerosol = incident * esc.x * aerosolLoss;
   }
   var shieldHeating = 0.0;
   if (SHIELD && shieldOn) {
-    let weight = (1.0 - fraction) * columnCover;
+    let weight = (1.0 - fraction) * (1.0 - cuFrac) * columnCover;
     var nirBefore = 0.0;
     for (var k = 0; k < K; k++) {
       let nirNow = OUT[LWS_SHIELD_NIR + k * C + i]; let downward = nirNow - nirBefore; nirBefore = nirNow;
@@ -2233,13 +2276,14 @@ const ADJUST_FUNCTIONS = `fn upperInterface(i: i32, k: i32) -> f32 {
   return (D[D_GEO + idx] + LV[L_GABS + k] + CP * D[D_THV + idx] * (D[D_EXM + idx] - D[D_EXL + idx - C])) / GRAV;
 }
 fn longCloudShare(i: i32, k: i32, pi: f32, iced: f32) -> f32 {
-  if (PH[PH_CUMF + i] > 0.0 && pi * LV[L_SM + k] >= PH[PH_CUTOP + i]) { return 0.0; }
+  let rampDown = select(1.0, max(0.0, 1.0 - PH[PH_CUMF + i] / 1e-3), PH[PH_CUMF + i] > 0.0 && pi * LV[L_SM + k] >= PH[PH_CUTOP + i]);
+  if (!(rampDown > 0.0)) { return 0.0; }
   var share = 0.0;
   if (MOIST_BL) {
     if (!((D[D_GEO + k * C + i] + LV[L_GABS + k]) / GRAV < PH[PH_MIXTOP + i])) { share = PH[PH_STRAT + i]; }
     else if (PH[PH_REGIME + i] == 3.0) { share = 1.0; }
   }
-  return max(share, iced);
+  return rampDown * max(share, iced);
 }
 fn saturateColumn(i: i32, pi: f32) {
   for (var k = 0; k < K; k++) {
@@ -2543,6 +2587,7 @@ fn diagnosedPlume(i: i32, pi: f32, dt: f32) -> f32 {
   var sourceS = energy / mass; var sourceQ = water / mass;
   if (PL_LOWEST) { let env = plumeEnv(i, bottom); sourceS = env.x; sourceQ = env.y; }
   let surfaceT = plumeT(i, bottom); let surfaceP = layerP(pi, bottom); let surfaceZ = plumeZ(i, bottom);
+  var excessT = 0.0; var excessQ = 0.0;
   if (PL_SURFACE50) {
     let density = surfaceP / (RGAS * surfaceT);
     var velocity = 0.0;
@@ -2558,6 +2603,7 @@ fn diagnosedPlume(i: i32, pi: f32, dt: f32) -> f32 {
     if (velocity > 0.0) {
       var dT = min(EX_T, EX_COEF * PH[PH_SH + i] / (density * CP * velocity)); var dQ = min(EX_Q, EX_COEF * PH[PH_EVAP + i] / (density * velocity));
       if (EX_LAYER) { dT = max(0.0, dT); dQ = max(0.0, dQ); }
+      excessT = dT; excessQ = dQ;
       sourceS += CP * dT; sourceQ += dQ;
     }
   }
@@ -2760,7 +2806,7 @@ fn diagnosedPlume(i: i32, pi: f32, dt: f32) -> f32 {
     else if (j > source) {
       let dpj = layerDp(pi, j);
       belowMass += dpj; belowS += dpj * envJ.x; belowQ += dpj * envJ.y;
-      upS = select(belowS / belowMass, sourceS, PL_LOWEST); upQ = select(belowQ / belowMass, sourceQ, PL_LOWEST);
+      upS = select(belowS / belowMass + CP * excessT, sourceS, PL_LOWEST); upQ = select(belowQ / belowMass + excessQ, sourceQ, PL_LOWEST);
     }
     dS[j] = flux[j] * (upS - envUp.x) + share * dflux[j] * (dS[j] - envJ.x);
     dQ[j] = flux[j] * (upQ - envUp.y) + share * dflux[j] * (dQ[j] - envJ.y);
@@ -3359,12 +3405,12 @@ const SHALLOW_RETYPE = [['  if (!typed) { return cumulusColumn(i, pi, dt); }\n',
   if (!typed && lcl.y > pi * LV[L_SL + 0] && shallowCloudDepth(i, pi) > DEEP_DEPTH) {
     typed = true; deepened = true;
     let shallowOwn = shallowSource(i, pi);
-    sourceS = shallowOwn.x; sourceQ = shallowOwn.y; mass = shallowOwn.z; source = i32(shallowOwn.w); sourceBottom = bottom; rooted = true;
+    sourceS = shallowOwn.x; sourceQ = shallowOwn.y; mass = shallowOwn.z; source = i32(shallowOwn.w); sourceBottom = bottom; rooted = true; excessT = 0.0; excessQ = 0.0;
     lcl = condensationLevel((sourceS - GRAV * surfaceZ) / CP, sourceQ, surfaceP);
   }
   if (!typed) { return cumulusColumn(i, pi, dt); }
 `], ['  if (!cloudy || top < 1 || !(PL_PARCEL ||', '  if (deepened && cloudy && top >= 1 && !(pi * (LV[L_SU + base] - LV[L_SU + top + 1]) > DEEP_DEPTH)) { return cumulusColumn(i, pi, dt); }\n  if (!cloudy || top < 1 || !(PL_PARCEL ||'],
-  ['upS = select(belowS / belowMass, sourceS, PL_LOWEST); upQ = select(belowQ / belowMass, sourceQ, PL_LOWEST);', 'upS = select(belowS / belowMass, sourceS, select(PL_LOWEST, CU_LOWEST, deepened)); upQ = select(belowQ / belowMass, sourceQ, select(PL_LOWEST, CU_LOWEST, deepened));']];
+  ['upS = select(belowS / belowMass + CP * excessT, sourceS, PL_LOWEST); upQ = select(belowQ / belowMass + excessQ, sourceQ, PL_LOWEST);', 'upS = select(belowS / belowMass + CP * excessT, sourceS, select(PL_LOWEST, CU_LOWEST, deepened)); upQ = select(belowQ / belowMass + excessQ, sourceQ, select(PL_LOWEST, CU_LOWEST, deepened));']];
 export const shallowPlumeRetype = (body) => SHALLOW_DEPTH_WGSL + replaceOnce(SHALLOW_RETYPE, body, 'shallow re-typing');
 const SENT_BACK = [
   ['  var deepened = false;\n  if (!typed && lcl.y', '  for (var retypePass = 0; retypePass < 2; retypePass++) {\n  var deepened = false;\n  if (retypePass == 0 && !typed && lcl.y'],
@@ -3711,6 +3757,7 @@ fn blSeal(i: i32, pi: f32) {
   }
   diagnoseColumn(i);
   saturateColumn(i, pi);
+  diagnoseColumn(i);
   saturateOutOfLine(i, pi, dt);
 }`,
   adjustPlume: `${ADJUST_FUNCTIONS}
@@ -3868,12 +3915,6 @@ fn blSeal(i: i32, pi: f32) {
     }
     if (IN[off + bottom * C + i] < 0.0) { IN[off + bottom * C + i] = 0.0; }
   }
-  if (PL_BECHTOLD) {
-    for (var k = K - SUB_K; k < K; k++) {
-      let idx = k * C + i;
-      PH[PH_SUBTV + (k - K + SUB_K) * C + i] = IN[S_TH + idx] * D[D_EXM + idx] * (1.0 + PARCEL_VIRT * max(0.0, IN[S_Q + idx]) - CU_LOADING * max(0.0, IN[S_QC + idx]));
-    }
-  }
   PH[PH_RAIN + i] += rained + convected; PH[PH_COND + i] += rained; PH[PH_CONV + i] += convected; PH[PH_STEPRAIN + i] = rained + convected; PH[PH_FOG + i] += fogged;
   let airT = IN[S_TH + bottom * C + i] * D[D_EXM + bottom * C + i];
   if (PH[PH_LAND + i] < 0.5 && airT < MELTING && rained + convected > 0.0) {
@@ -3937,6 +3978,12 @@ fn blSeal(i: i32, pi: f32) {
         for (var k = top; k <= lowest; k++) { let idx = k * C + i; IN[S_TH + idx] = mixed; IN[S_Q + idx] = mq; IN[S_QC + idx] = mc; }
       }
       lowest = top - 1;
+    }
+  }
+  if (PL_BECHTOLD) {
+    for (var k = K - SUB_K; k < K; k++) {
+      let idx = k * C + i;
+      PH[PH_SUBTV + (k - K + SUB_K) * C + i] = IN[S_TH + idx] * D[D_EXM + idx] * (1.0 + PARCEL_VIRT * max(0.0, IN[S_Q + idx]) - CU_LOADING * max(0.0, IN[S_QC + idx]));
     }
   }
   saturateOutOfLine(i, pi, dt);
@@ -4091,7 +4138,7 @@ const MEMORY_COLUMN = [[`    let optics = cloudOptics(IN[S_TH + idx] * D[D_EXM +
     let optics = cloudOpticsAt(columnT, continental, memoryShare(idx, columnT, max(0.0, IN[S_QC + idx]), max(0.0, cu.y)));
     cloudDepth += optics.x * water;
     if (k == deckK) { deckUnit = rampOptics.x; }
-`], [`transmitted(optics.y * (select(water, 0.0, k >= replaced) + deck))`, `transmitted(optics.y * select(water, 0.0, k >= replaced) + rampOptics.y * deck)`]];
+`], [`transmitted(optics.y * (select(totalW, 0.0, k >= replaced) + deck))`, `transmitted(optics.y * select(totalW, 0.0, k >= replaced) + rampOptics.y * deck)`]];
 export function cloudPhaseKernels({ physics, radiation, layered }) {
   const out = {
     physics: MEMORY_SHARE_WGSL + patchOnce(physics, MEMORY_SHADE, 'physics'),
