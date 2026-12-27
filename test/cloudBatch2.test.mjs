@@ -39,8 +39,18 @@ test('overcastFix raises subsaturated low marine clouds under strong inversions 
     m.radiation.column(0, pi[0], theta, surfaceT[0], 5, undefined, undefined, q[(K - 1) * C], q, qc, 0.06, 0.06, 1, undefined, 1, 500, 0, 500);
   }
   const kLow = K - 4;
+  const openCover = newM.radiation.layerCover[kLow];
   assert.ok(oldM.radiation.layerCover[kLow] < 0.1, `old cover crushed to ${oldM.radiation.layerCover[kLow]}`);
-  assert.ok(newM.radiation.layerCover[kLow] > 0.9, `fixed cover rose to ${newM.radiation.layerCover[kLow]}`);
+  assert.ok(openCover > 0.9, `fixed cover rose to ${openCover}`);
+  const [piN, thetaN, , surfaceTN, qN, qcN] = newM.state;
+  const kHigh = Math.floor(K / 2);
+  assert.ok(piN[0] * sigmaMid[kHigh] < 60000, `kHigh pressure ${piN[0] * sigmaMid[kHigh]} Pa`);
+  const qsHigh = saturationHumidity(thetaN[kHigh * C] * exnerLayer[kHigh * C], piN[0] * sigmaMid[kHigh]);
+  qcN[kHigh * C] = 0.005 * qsHigh;
+  qN[kHigh * C] = 0.90 * qsHigh;
+  newM.radiation.column(0, piN[0], thetaN, surfaceTN[0], 5, undefined, undefined, qN[(K - 1) * C], qN, qcN, 0.06, 0.06, 1, undefined, 0, 500, 0, 500);
+  assert.ok(Math.abs(newM.radiation.layerCover[kLow] - openCover) < 1e-12, `surface-agnostic low cover ${newM.radiation.layerCover[kLow]} vs ${openCover}`);
+  assert.ok(newM.radiation.layerCover[kHigh] < 0.5, `high cloud not forced overcast by low inversion: ${newM.radiation.layerCover[kHigh]}`);
 });
 
 test('buoyancyLengthWind removes the discontinuity in turbulentCover across B0 = 0', () => {

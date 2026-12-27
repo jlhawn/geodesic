@@ -1648,7 +1648,7 @@ ${twoTile ? `  var iceAero = 0.0; var leadAero = 0.0;
   let mixTop = PH[PH_MIXTOP + i] - (D[D_GEO + bottom] + LV[L_GABS + K - 1]) / GRAV;
   let inversionShare = stratiformShare(i, bottom, pi);
   PH[PH_STRAT + i] = select(0.0, inversionShare, !onLand && 1.0 - cover > 0.0);
-  let stratiform = select(0.0, select(inversionShare, PH[PH_STRAT + i], OVERCAST_FIX), PDF_COVER && BOUND_WIDTH);
+  let stratiform = select(0.0, inversionShare, PDF_COVER && BOUND_WIDTH);
   if (STRATUS && MLM_DECK && !onLand && 1.0 - cover > 0.0 && mixedDepth > 0.0) {
     let airT = IN[S_TH + bottom] * D[D_EXM + bottom];
     let rho = pi * LV[L_SM + K - 1] / (RGAS * airT);

@@ -1574,7 +1574,7 @@ export function createRadiation(mesh, core, {
       }
     }
     budget.stratiform = openSea > 0 ? inversionShare : 0;
-    const stratiform = cloudCover === 'pdf' && overcastWater !== null ? (overcastFix ? budget.stratiform : inversionShare) : 0;
+    const stratiform = cloudCover === 'pdf' && overcastWater !== null ? inversionShare : 0;
     for (let k = 0; k < K; k++) {
       const idx = k * C + i;
       if (countOnce) { aboveCover[k] = cumulative; aboveDepth[k] = depthIn + depthOut; aboveSquare[k] = squareIn + squareOut; aboveColumn[k] = pathIn + pathOut; abovePath[k] = cloudPath; aboveSolar[k] = cloudDepth; }
