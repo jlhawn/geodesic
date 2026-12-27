@@ -92,11 +92,11 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
         f.subarray(AEROSOL_FIELD.coarseAbsorption * C, (AEROSOL_FIELD.coarseAbsorption + 1) * C),
         C,
         f.subarray(AEROSOL_FIELD.fineAbsorption * C, (AEROSOL_FIELD.fineAbsorption + 1) * C),
-        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land },
+        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined },
       );
       for (const name of aerNames) if (want.has(name)) out[name] = parts[name];
     } else {
-      for (const name of aerNames) if (want.has(name)) out[name] = new Float32Array(C);
+      for (const name of aerNames) if (want.has(name)) out[name] = name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C);
     }
   }
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;

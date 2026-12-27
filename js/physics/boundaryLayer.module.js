@@ -600,11 +600,11 @@ export function createBoundaryLayer(mesh, core, {
         const zTop = interfaceZ(k - 1);
         if (zTop > cloudTopHeight) break;
         if (surfaceLevel >= 0 ? k - 1 > surfaceLevel : zTop < surfaceDepth) continue;
-        if (qc[k * C + i] > cloudThreshold && !(qc[(k - 1) * C + i] > cloudThreshold)) { top = k; break; }
-      }
-      if (top >= 0) {
-        for (let k = top; k <= bottom && qc[k * C + i] > cloudThreshold; k++) { cooling -= longwave[k * C + i]; runBottom = k; }
-        if (!(cooling > 0)) { top = -1; cooling = 0; runBottom = -1; }
+        if (qc[k * C + i] > cloudThreshold && !(qc[(k - 1) * C + i] > cloudThreshold)) {
+          let c = 0, rb = k;
+          for (let m = k; m <= bottom && qc[m * C + i] > cloudThreshold; m++) { c -= longwave[m * C + i]; rb = m; }
+          if (c > 0) { top = k; cooling = c; runBottom = rb; break; }
+        }
       }
     }
     let coupled = false, lowest = bottom, base0 = 0, cloudTopZ = 0;
@@ -617,7 +617,7 @@ export function createBoundaryLayer(mesh, core, {
       lowest = k - 1;
       base0 = k > bottom ? 0 : interfaceZ(k - 1);
       coupled = !capped && (k > bottom || (surfaceLevel >= 0 ? k - 1 >= surfaceLevel : base0 <= surfaceDepth));
-      if (coupled) base0 = 0;
+      if (coupled) { base0 = 0; lowest = bottom; }
     }
     let h = coupled ? Math.max(surfaceDepth, cloudTopZ) : surfaceDepth;
     depth[i] = zb + h;

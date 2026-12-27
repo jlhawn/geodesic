@@ -1516,7 +1516,7 @@ export async function createGpuCore(mesh, {
     for (const store of stores) for (let i = 0; i < C; i++) out.soil[i] += store[i];
     if (AEROSOL_OUT.some((name) => wanted.includes(name))) {
       const parts = aer.fine && aer.coarse && aer.coarseAbs ? aerosolComponents(aer.fine, aer.coarse, aer.coarseAbs, C, aer.fineAbs, { phaseScale: prognosticAerosolOn ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land: aer.land ?? null, seaBase: phys.seaDropletRadius }) : null;
-      for (const name of AEROSOL_OUT) if (wanted.includes(name)) out[name] = parts ? parts[name] : new Float32Array(C);
+      for (const name of AEROSOL_OUT) if (wanted.includes(name)) out[name] = parts ? parts[name] : (name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C));
     }
     if (stress) {
       const { latCell, lonCell } = mesh;

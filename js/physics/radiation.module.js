@@ -1755,6 +1755,7 @@ export function createRadiation(mesh, core, {
       budget.layeredClearAbsorbed = beam * (clear.surface + clearHeat); budget.layeredClearSurface = beam * clear.surface;
       for (let k = 0; k < K; k++) layeredHeat[k] = cloudy.heat[k] - clear.heat[k];
       layeredStep.surface = cloudy.surface - clear.surface; layeredStep.reflected = cloudy.reflected - clear.reflected; layeredStep.down = cloudy.down - clear.down; layeredStep.direct = cloudy.direct - clear.direct;
+      layeredStep.clearDirect = clear.direct; layeredStep.cloudyDirect = cloudy.direct;
       layeredStep.active = true;
     }
     if (shield.active) {
@@ -1912,7 +1913,7 @@ export function createRadiation(mesh, core, {
         shieldHeating += weight * change;
       }
     }
-    let layeredHeating = 0, layeredClouds = 0, layeredSurface = 0, layeredDown = 0, layeredDirect = 0, layeredReflected = 0;
+    let layeredHeating = 0, layeredClouds = 0, layeredSurface = 0, layeredDown = 0, layeredDirectFactor = 1, layeredReflected = 0;
     if (layeredStep.active) {
       const weight = beam * (1 - fraction) * columnCover;
       for (let k = 0; k < K; k++) {
@@ -1922,7 +1923,7 @@ export function createRadiation(mesh, core, {
         if (cloudWater[k] > 0) layeredClouds += change;
       }
       layeredSurface = Math.max(weight * layeredStep.surface, -incident * sky.absorbed); layeredDown = Math.max(weight * layeredStep.down, -incident * sky.down);
-      layeredDirect = Math.max(weight * layeredStep.direct, -incident * sky.direct); layeredReflected = weight * layeredStep.reflected;
+      layeredDirectFactor = 1 - columnCover * (1 - (layeredStep.clearDirect > 0 ? layeredStep.cloudyDirect / layeredStep.clearDirect : 0)); layeredReflected = weight * layeredStep.reflected;
     }
     const absorbedSolar = incident * sky.absorbed + layeredSurface;
     beforeBands.set(netFlux);
@@ -2025,7 +2026,7 @@ export function createRadiation(mesh, core, {
     budget.insolation = beam;
     budget.reflectedSolar = shield.active || layeredStep.active ? beam - budget.absorbedSolar : incident - absorbedSolar - cloudHeating - upwardHeating;
     budget.surfaceShortwave = incident * sky.down + layeredDown;
-    budget.surfaceDirect = incident * sky.direct + layeredDirect;
+    budget.surfaceDirect = layeredStep.active ? Math.min(budget.surfaceShortwave, Math.max(0, incident * sky.direct * layeredDirectFactor)) : incident * sky.direct;
     budget.cloudReflectance = sky.reflectance + (layeredStep.active ? layeredReflected / incident : 0);
     budget.cloudCover = cloudPath > 0 ? columnCover : 0;
     const lowResolved = cloudCover !== 'pdf' ? (lowPath > 0 ? 1 : 0) : exponential ? lowCumulative : cloudOverlap === 'maximumRandom' ? 1 - lowClear : lowMaximum;
@@ -2269,5 +2270,5 @@ export function createRadiation(mesh, core, {
   }
 
   const deckGates = { subsidenceSmoothing, subsidenceMemory, stratusSubsidence, minimumInversion, ceilingInversion: ceilingJump, gateMemory, deckRest, deckReentry, cumulusCeiling, deckRegime, deckBypass, stratusWaterMax };
-  return { setTime, aerosolFields: macFields, aerosolProfiles: mac ? { heights: macHeights, fine: macFine, coarse: macCoarse, visible: macProfileV, nearInfrared: macProfileN, optics: macOptics } : null, sun, cosZenith, callCosZenith, radiationEvery, shortwave: shortwaveScheme, held, insolation, column, apply, readMeans, restartSums, summed, clearSkyPass, useCloudMask, useCondensation, solarDepth, infrared, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, meanShortwaveCloudEffect, meanLongwaveCloudEffect, useCumulus, useCloudIce, useBoundaryLayer, longwave, layerCover, lowCover, lowWater, deckGates, layerFlux: netFlux, surfaceFlux, outgoing, surfaceShortwave, surfaceDirect, surfaceSolar, evaporation, sensibleHeat, potentialEvaporation, surfaceBuoyancy, stratus: stratusPath, stratusFraction: stratusCover, stabilityIndex, mlmCover, mlmWater, mlmEntrainment, mlmSubsidence, mlmHeight, mlmGate, mlmTop, mlmLayer, mlmShare, deckLayer, deckFrom, deckInversion, deckCloud, deckResolved, stratiform: stratiformShare, stratusLayer, stabilityLayer, budget, emissivity, opticalDepth, ozoneFraction, shared: { outgoing: outgoingBuffer, surfaceShortwave: shortwaveBuffer, surfaceSolar: solarBuffer, evaporation: evaporationBuffer, sensibleHeat: sensibleBuffer, surfaceBuoyancy: surfaceBuoyancyBuffer, stratus: stratusBuffer, stratusFraction: coverBuffer, stabilityIndex: indexBuffer, mlmCover: mlmCoverBuffer, mlmWater: mlmWaterBuffer, mlmEntrainment: mlmEntrainmentBuffer, mlmSubsidence: mlmSubsidenceBuffer, mlmHeight: mlmHeightBuffer, mlmGate: mlmGateBuffer, mlmTop: mlmTopBuffer, mlmLayer: mlmLayerBuffer, mlmShare: mlmShareBuffer, deckLayer: deckLayerBuffer, deckFrom: deckFromBuffer, stratiform: stratiformBuffer, longwave: longwaveBuffer, summed: summedBuffers, held: heldBuffer } };
+  return { setTime, aerosolFields: macFields, aerosolProfiles: mac ? { heights: macHeights, fine: macFine, coarse: macCoarse, visible: macProfileV, nearInfrared: macProfileN, optics: macOptics } : null, seaDropletRadius: optics.seaDropletRadius, sun, cosZenith, callCosZenith, radiationEvery, shortwave: shortwaveScheme, held, insolation, column, apply, readMeans, restartSums, summed, clearSkyPass, useCloudMask, useCondensation, solarDepth, infrared, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, meanShortwaveCloudEffect, meanLongwaveCloudEffect, useCumulus, useCloudIce, useBoundaryLayer, longwave, layerCover, lowCover, lowWater, deckGates, layerFlux: netFlux, surfaceFlux, outgoing, surfaceShortwave, surfaceDirect, surfaceSolar, evaporation, sensibleHeat, potentialEvaporation, surfaceBuoyancy, stratus: stratusPath, stratusFraction: stratusCover, stabilityIndex, mlmCover, mlmWater, mlmEntrainment, mlmSubsidence, mlmHeight, mlmGate, mlmTop, mlmLayer, mlmShare, deckLayer, deckFrom, deckInversion, deckCloud, deckResolved, stratiform: stratiformShare, stratusLayer, stabilityLayer, budget, emissivity, opticalDepth, ozoneFraction, shared: { outgoing: outgoingBuffer, surfaceShortwave: shortwaveBuffer, surfaceSolar: solarBuffer, evaporation: evaporationBuffer, sensibleHeat: sensibleBuffer, surfaceBuoyancy: surfaceBuoyancyBuffer, stratus: stratusBuffer, stratusFraction: coverBuffer, stabilityIndex: indexBuffer, mlmCover: mlmCoverBuffer, mlmWater: mlmWaterBuffer, mlmEntrainment: mlmEntrainmentBuffer, mlmSubsidence: mlmSubsidenceBuffer, mlmHeight: mlmHeightBuffer, mlmGate: mlmGateBuffer, mlmTop: mlmTopBuffer, mlmLayer: mlmLayerBuffer, mlmShare: mlmShareBuffer, deckLayer: deckLayerBuffer, deckFrom: deckFromBuffer, stratiform: stratiformBuffer, longwave: longwaveBuffer, summed: summedBuffers, held: heldBuffer } };
 }

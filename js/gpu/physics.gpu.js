@@ -463,9 +463,9 @@ export const physicsFunctions = (o) => {
     if (aerosolPhase) {
       const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
       const inpExpr = prognostic ? `macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
-      text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = ${inpExpr}; PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return PHASE_EXP_CELL * pow(max(0.0, 1.0 - u), PHASE_EXP_CELL - 1.0) * span; }\n` + applyPhaseCurve(text);
+      text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = ${inpExpr}; PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); let e = PHASE_EXP_CELL - 1.0; if (base <= 0.0) { return select(0.0, PHASE_EXP_CELL * span, e == 0.0); } return PHASE_EXP_CELL * pow(base, e) * span; }\n` + applyPhaseCurve(text);
     } else {
-      text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); return ${p} * pow(max(0.0, 1.0 - u), ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
+      text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); if (base <= 0.0) { return 0.0; } return ${p} * pow(base, ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
     }
   }
   if (o.bergeronScaling === 'inp') {
@@ -1197,10 +1197,10 @@ fn mlmColumn(i: i32, pi: f32, mixedDepth: f32, sensible: f32, evaporation: f32, 
   if (!sinking) { now = mlmDiagnose(start, pi, sensible, evaporation, thetaAbove, qtAbove, light); }
   var next = now; var top = h;
   if (dt > 0.0) {
-    let deepened = h + dt * (now.entrainment + subsidence);
+    let deepened = max(1.0, h + dt * (now.entrainment + subsidence));
     top = deepened;
     if (MLM_PROGNOSTIC) { top = max(depth, min(ceiling, deepened)); }
-    next = mlmDiagnose(MlmState(top, start.thetaL + dt * now.heat / deepened, start.qt + dt * now.water / deepened), pi, sensible, evaporation, thetaAbove, qtAbove, light);
+    next = mlmDiagnose(MlmState(top, start.thetaL + dt * now.heat / deepened, max(0.0, start.qt + dt * now.water / deepened)), pi, sensible, evaporation, thetaAbove, qtAbove, light);
   }
   if (!(mlmFinite(next.lwp) && mlmFinite(next.cover) && mlmFinite(now.entrainment))) { mlmRest(i, resting, dt); return none; }
   PH[PH_MLMH + i] = top;
@@ -2521,7 +2521,8 @@ fn diagnosedPlume(i: i32, pi: f32, dt: f32) -> f32 {
       if (flux > 0.0) { velocity = EX_SCALE * pow(EX_USTAR * EX_USTAR * EX_USTAR + EX_STAB * GRAV * height * EX_KARMAN / surfaceT * flux, 1.0 / 3.0); }
     } else {
       let lift = PH[PH_BUOY + i] * max(0.0, depthTop - surfaceZ);
-      velocity = max(select(0.0, pow(lift, 1.0 / 3.0), lift > 0.0), PH[PH_USTAR + i]);
+      velocity = PH[PH_USTAR + i];
+      if (lift > 0.0) { velocity = max(pow(lift, 1.0 / 3.0), velocity); }
     }
     if (velocity > 0.0) {
       var dT = min(EX_T, EX_COEF * PH[PH_SH + i] / (density * CP * velocity)); var dQ = min(EX_Q, EX_COEF * PH[PH_EVAP + i] / (density * velocity));
@@ -2755,8 +2756,9 @@ fn diagnosedPlume(i: i32, pi: f32, dt: f32) -> f32 {
     let baseHeight = upperInterface(i, base); let cloudDepth = topHeight - baseHeight;
     var weighted = 0.0; var thickness = 0.0;
     for (var k = top; k < base; k++) { let depth = layerDepth(i, k); weighted += depth * sqrt(max(0.0, 0.5 * (speed[k] + speed[k + 1]))); thickness += depth; }
-    let turnover = cloudDepth / (weighted / thickness);
-    let tau = clamp((1.0 + BT_SCALE * sqrt(MF[F_AREA + i])) * turnover, BT_SHORT, BT_LONG);
+    let avgSpeed = select(0.0, weighted / thickness, thickness > 0.0);
+    let turnover = select(0.0, cloudDepth / avgSpeed, avgSpeed > 0.0);
+    let tau = select(BT_SHORT, clamp((1.0 + BT_SCALE * sqrt(MF[F_AREA + i])) * turnover, BT_SHORT, BT_LONG), avgSpeed > 0.0);
     var pcapeBoundary = 0.0;
     if (rooted) {
       let b = bottom * C + i; let ground = (D[D_GEO + b] + LV[L_GABS + bottom] - CP * D[D_THV + b] * (D[D_EXL + b] - D[D_EXM + b])) / GRAV;
@@ -3493,17 +3495,16 @@ fn blMoist(i: i32, pi: f32, richardsonDepth: f32, zb: f32, buoyancy: f32, fricti
       else if (CT_CAPPED && parcelTop - cloudBase > CT_CUMULUS) { cumulusBase = cloudBase; }
     }
   }
-  var top = -1; var cooling = 0.0;
+  var top = -1; var cooling = 0.0; var runBottom = -1;
   for (var k = bottom; k > KTOP; k--) {
     let zTop = blInterface(k - 1, i, zb);
     if (zTop > CT_HMAX) { break; }
     if (select((zTop < surfaceDepth), (k - 1 > surfaceLevel), surfaceLevel >= 0)) { continue; }
-    if (IN[S_QC + k * C + i] > CT_THRESH && !(IN[S_QC + (k - 1) * C + i] > CT_THRESH)) { top = k; break; }
-  }
-  var runBottom = -1;
-  if (top >= 0) {
-    for (var k = top; k <= bottom; k++) { if (!(IN[S_QC + k * C + i] > CT_THRESH)) { break; } cooling -= PH[PH_LWH + k * C + i]; runBottom = k; }
-    if (!(cooling > 0.0)) { top = -1; cooling = 0.0; runBottom = -1; }
+    if (IN[S_QC + k * C + i] > CT_THRESH && !(IN[S_QC + (k - 1) * C + i] > CT_THRESH)) {
+      var c = 0.0; var rb = k;
+      for (var m = k; m <= bottom; m++) { if (!(IN[S_QC + m * C + i] > CT_THRESH)) { break; } c -= PH[PH_LWH + m * C + i]; rb = m; }
+      if (c > 0.0) { top = k; cooling = c; runBottom = rb; break; }
+    }
   }
   if (BL_CLOUDLAYER) { PH[PH_CLOUDK + i] = f32(runBottom); }
   var coupled = false; var lowest = bottom; var base0 = 0.0; var cloudTopZ = 0.0;
@@ -3524,7 +3525,7 @@ fn blMoist(i: i32, pi: f32, richardsonDepth: f32, zb: f32, buoyancy: f32, fricti
     lowest = k - 1;
     if (k <= bottom) { base0 = blInterface(k - 1, i, zb); }
     coupled = !capped && (k > bottom || select(base0 <= surfaceDepth, k - 1 >= surfaceLevel, surfaceLevel >= 0));
-    if (coupled) { base0 = 0.0; }
+    if (coupled) { base0 = 0.0; lowest = bottom; }
   }
   var h = select(surfaceDepth, max(surfaceDepth, cloudTopZ), coupled);
   PH[PH_DEPTH + i] = zb + h;
@@ -3722,12 +3723,17 @@ fn blSeal(i: i32, pi: f32) {
       }
       let spare = convective - PH[PH_CURESERVE + idx];
       if (spare > 0.0 && k > plumeBase && PL_EVAP > 0.0 && RAIN_EVAP > 0.0 && (EVAP_IN_CLOUD || !(IN[S_QC + idx] > CLEAR_AIR))) {
-        let ex = D[D_EXM + idx];
+        let ex = D[D_EXM + idx]; let pressure = pi * LV[L_SM + k];
         let temperature = IN[S_TH + idx] * ex;
-        let qs = qsat(temperature, pi * LV[L_SM + k]);
-        let slope = qs * LHEAT / (RVAP * temperature * temperature);
+        let frozenShare = select(0.0, min(1.0, frozen / convective), PL_MIXED && frozen > 0.0);
+        var es = esat(temperature);
+        if (frozenShare > 0.0 && temperature < LIQUID_T) { es = (1.0 - frozenShare) * es + frozenShare * 611.21 * exp(22.587 * (temperature - 273.16) / (temperature + 0.7)); }
+        let dry = pressure - (1.0 - EPSILON) * es;
+        let qs = select(1.0, EPSILON * es / dry, dry > 0.0);
+        let effLatent = LHEAT + frozenShare * LFUSION;
+        let slope = qs * effLatent / (RVAP * temperature * temperature);
         let airborne = convective * relaxedFraction(PL_EVAP * max(0.0, 1.0 - IN[S_Q + idx] / qs) * RGAS * temperature * LV[L_DS + k] / (LV[L_SM + k] * GRAV));
-        let evaporated = min(spare, min(airborne, RAIN_EVAP * max(0.0, (qs - IN[S_Q + idx]) / (1.0 + LHEAT * slope / CP)) * mass));
+        let evaporated = min(spare, min(airborne, RAIN_EVAP * max(0.0, (qs - IN[S_Q + idx]) / (1.0 + effLatent * slope / CP)) * mass));
         if (evaporated > 0.0) {
           var sublimated = 0.0;
           if (frozen > 0.0) { sublimated = evaporated * frozen / convective; }
@@ -3790,7 +3796,7 @@ fn blSeal(i: i32, pi: f32) {
         if (FOG) {
           let kept = liquid - leaving;
           if (kept > 0.0) {
-            let converted = kept * relaxedFraction(select(FOG_KK_SEA, FOG_KK_LAND, continental) * pow(kept, 1.47) * dt);
+            let converted = kept * (1.0 - pow(1.0 + 1.47 * select(FOG_KK_SEA, FOG_KK_LAND, continental) * pow(kept, 1.47) * dt, -1.0 / 1.47));
             water -= converted;
             rained += mass * converted;
           }
@@ -3925,7 +3931,7 @@ fn transportEdge(e: i32, a: i32, b: i32) {
   }
   var sinking = 0.0;
   for (var j = 1; j < K; j++) {
-    sinking = before[j - 1] + (sinking - before[j - 1]) * 0.5 * (PH[PH_MOMKD + (j - 1) * C + a] + PH[PH_MOMKD + (j - 1) * C + b]);
+    sinking = select(before[j - 1], before[j - 1] + (sinking - before[j - 1]) * 0.5 * (PH[PH_MOMKD + (j - 1) * C + a] + PH[PH_MOMKD + (j - 1) * C + b]), j > 1 && down[j - 1] < 0.0);
     flux[j] += down[j] * (sinking - before[j]);
   }
   var share: array<f32, K>;

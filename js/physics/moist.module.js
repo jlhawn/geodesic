@@ -995,12 +995,16 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
         }
         const spare = convective - convectiveReserve[k];
         if (spare > 0 && k > deep.base && plumeRainEvaporation > 0 && rainEvaporation > 0 && (evaporationInCloud || !(qc[idx] > CLEAR_AIR))) {
-          const ex = exnerLayer[idx], mass = pi[i] * dSigma[k] / g;
+          const ex = exnerLayer[idx], mass = pi[i] * dSigma[k] / g, pressure = pi[i] * sigmaMid[k];
           const temperature = theta[idx] * ex;
-          const qs = saturationHumidity(temperature, pi[i] * sigmaMid[k]);
-          const slope = qs * latentHeat / (R_VAPOR * temperature * temperature);
+          const frozenShare = frozenStream && frozen > 0 ? Math.min(1, frozen / convective) : 0;
+          const es = frozenShare > 0 && temperature < liquidTemperature ? (1 - frozenShare) * saturationVaporPressure(temperature) + frozenShare * iceVaporPressure(temperature) : saturationVaporPressure(temperature);
+          const dry = pressure - (1 - EPSILON) * es;
+          const qs = dry > 0 ? EPSILON * es / dry : 1;
+          const effectiveLatent = latentHeat + frozenShare * FUSION_HEAT;
+          const slope = qs * effectiveLatent / (R_VAPOR * temperature * temperature);
           const airborne = -convective * Math.expm1(-plumeRainEvaporation * Math.max(0, 1 - q[idx] / qs) * R * temperature * dSigma[k] / (sigmaMid[k] * g));
-          const evaporated = Math.min(spare, airborne, rainEvaporation * Math.max(0, (qs - q[idx]) / (1 + latentHeat * slope / cp)) * mass);
+          const evaporated = Math.min(spare, airborne, rainEvaporation * Math.max(0, (qs - q[idx]) / (1 + effectiveLatent * slope / cp)) * mass);
           if (evaporated > 0) {
             const sublimated = frozen > 0 ? evaporated * frozen / convective : 0;
             convective -= evaporated;
@@ -1096,7 +1100,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           if (foggy) {
             const kept = liquid - leaving;
             if (kept > 0) {
-              const converted = -kept * Math.expm1(-(continental[i] ? drizzleLand : drizzleSea) * Math.pow(kept, 1.47) * dt);
+              const converted = kept * (1 - Math.pow(1 + 1.47 * (continental[i] ? drizzleLand : drizzleSea) * Math.pow(kept, 1.47) * dt, -1 / 1.47));
               qc[idx] -= converted;
               rain += mass * converted;
             }
@@ -1223,6 +1227,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
    * Returns its rain (kg/m²).
    */
   function cumulusColumn(i, pi, theta, q, qc, dt) {
+    setCellPhase(i);
     const bottom = K - 1;
     cumulus.top = -1; cumulus.mass = 0; cumulus.sourceS = 0; cumulus.sourceQ = 0; cumulus.inhibition = 0; cumulus.baseFlux = 0; cumulus.velocity = 0; cumulus.snow = 0; cumulus.overshoot = 1;
     clearCumulus(i);
@@ -1799,8 +1804,8 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       const baseHeight = upperInterface(i, base), cloudDepth = topHeight - baseHeight;
       let weighted = 0, thickness = 0;
       for (let k = top; k < base; k++) { weighted += plumeDepth[k] * Math.sqrt(Math.max(0, 0.5 * (plumeSpeed[k] + plumeSpeed[k + 1]))); thickness += plumeDepth[k]; }
-      const speed = weighted / thickness, turnover = cloudDepth / speed;
-      const tau = Math.min(BECHTOLD.longest, Math.max(BECHTOLD.shortest, resolutionScale[i] * turnover));
+      const speed = thickness > 0 ? weighted / thickness : 0, turnover = speed > 0 ? cloudDepth / speed : 0;
+      const tau = speed > 0 ? Math.min(BECHTOLD.longest, Math.max(BECHTOLD.shortest, resolutionScale[i] * turnover)) : BECHTOLD.shortest;
       const b = bottom * C + i, ground = (geopotential[b] - cp * thetaV[b] * (exnerLower[b] - exnerLayer[b])) / g;
       let pcapeBoundary = 0, boundaryWind = 0, boundaryTime = 0;
       if (rooted) {
@@ -1911,7 +1916,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       }
       let sinking = 0;
       for (let j = 1; j < K; j++) {
-        sinking = edgeBefore[j - 1] + (sinking - edgeBefore[j - 1]) * edgeDownKeep[j - 1];
+        sinking = j > 1 && edgeDown[j - 1] < 0 ? edgeBefore[j - 1] + (sinking - edgeBefore[j - 1]) * edgeDownKeep[j - 1] : edgeBefore[j - 1];
         edgeFlux[j] += edgeDown[j] * (sinking - edgeBefore[j]);
       }
       let loss = 0, total = 0;

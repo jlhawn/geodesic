@@ -63,10 +63,14 @@ export const layeredKernel = (o, held, stashText) => {
   const outputs = held ? `    PH[PH_RADSW + k * C + i] += weightL * dh[k];` : `    OUT[LWS_FLUX + k * C + i] += weightL * dh[k];`;
   const scalars = held
     ? `  let dAbsKept = max(dAbs, -PH[PH_RADABS + i]);
-  PH[PH_RADABS + i] += dAbsKept; PH[PH_RADSWDN + i] += max(weightL * down, -PH[PH_RADSWDN + i]); PH[PH_RADDIR + i] += max(weightL * dir, -PH[PH_RADDIR + i]);
+  let swdnNow = PH[PH_RADSWDN + i] + max(weightL * down, -PH[PH_RADSWDN + i]);
+  let dirFactor = 1.0 - cover * (1.0 - select(0.0, cloudyDir / clearDir, clearDir > 0.0));
+  PH[PH_RADABS + i] += dAbsKept; PH[PH_RADSWDN + i] = swdnNow; PH[PH_RADDIR + i] = min(swdnNow, max(0.0, PH[PH_RADDIR + i] * dirFactor));
   PH[PH_RADATM + i] += dAtm; PH[PH_RADTOA + i] = PH[PH_RADABS + i] + PH[PH_RADATM + i]; PH[PH_RADREFL + i] = beam - PH[PH_RADTOA + i];`
     : `  let dAbsKept = max(dAbs, -stashed(14, i)); let atmosphereNow = stashed(17, i) + dAtm;
-  stash(14, i, stashed(14, i) + dAbsKept); stash(15, i, stashed(15, i) + max(weightL * down, -stashed(15, i))); stash(16, i, stashed(16, i) + max(weightL * dir, -stashed(16, i)));
+  let swdnNow = stashed(15, i) + max(weightL * down, -stashed(15, i));
+  let dirFactor = 1.0 - cover * (1.0 - select(0.0, cloudyDir / clearDir, clearDir > 0.0));
+  stash(14, i, stashed(14, i) + dAbsKept); stash(15, i, swdnNow); stash(16, i, min(swdnNow, max(0.0, stashed(16, i) * dirFactor)));
   stash(17, i, atmosphereNow); stash(18, i, stashed(18, i) + dAbsKept + dAtm); stash(19, i, beam - stashed(18, i));`;
   return `${stashText}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
   if (!CU_CLOUD || k < CU_K0) { return vec2<f32>(0.0, 0.0); }
@@ -120,7 +124,7 @@ fn twoStream(tau: f32, co: f32, g: f32, mu0: f32) -> Layer {
   for (var k = 0; k < K; k++) { vis[k] = ozoneStrength * OUT[LWS_OZONE + k * C + i] + vaporStrength * vis[k]; }
 ${mac ? `  ${macProfiles()}  ${macCell()}` : ''}  let nodes = select(1, 4, variance > 0.0);
   let sigma = sqrt(log(1.0 + max(variance, 0.0))); let shift = 0.5 * sigma * sigma;
-  var surf = 0.0; var down = 0.0; var dir = 0.0;
+  var surf = 0.0; var down = 0.0; var clearDir = 0.0; var cloudyDir = 0.0;
   for (var s = 0; s < ${list.length}; s++) {
     var w = 0.0; var sb = 0; var ray = 0.0; var visible = false;
     ${chain(list)}
@@ -168,7 +172,7 @@ ${mac ? `        let tau = gas[k] + rayleigh + aerTau + cloudTau;
 ` : `        let tau = gas[k] + rayleigh + aer + cloudTau;
         let absorbed = gas[k] + ${x(1 - aerosolAlbedo)} * aer + cloudAbsorbed; let scattered = rayleigh + ${x(aerosolAlbedo)} * aer + cloudScattered;
         let asymmetry = select(0.0, (${x(aerosolAsymmetry * aerosolAlbedo)} * aer + cloudAsymmetry) / scattered, scattered > 0.0);
-`}        let layer = twoStream(tau, absorbed / tau, asymmetry, muEff);
+`}        let layer = twoStream(tau, select(0.0, absorbed / tau, tau > 0.0), asymmetry, muEff);
         rd[k] = layer.rd; td[k] = layer.td; rb[k] = layer.rb; tb[k] = layer.tb; tt[k] = layer.tt;
       }
       var up = adif; var source = adir;
@@ -188,7 +192,8 @@ ${mac ? `        let tau = gas[k] + rayleigh + aerTau + cloudTau;
         dh[k] += polarity * wt * (net - through);
         net = through; direct = next; diffuse = below;
       }
-      surf += polarity * wt * net; down += polarity * wt * (direct + diffuse); dir += polarity * wt * direct;
+      surf += polarity * wt * net; down += polarity * wt * (direct + diffuse);
+      if (region == 0) { clearDir += wt * direct; } else { cloudyDir += wt * direct; }
     }
   }
   let weightL = beam * (1.0 - fraction) * cover;
