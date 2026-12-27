@@ -149,7 +149,7 @@ export function createModel(gridOrMesh, {
     buffers: buffers ? buffers.moist : null, boundaryDepth: boundaryLayer ? boundaryLayer.depth : null, boundaryRegime: boundaryLayer ? boundaryLayer.regime : null, deckGate: radiation.mlmGate, stabilityLayer: radiation.stabilityLayer,
     boundaryTop: boundaryLayer && boundaryLayer.turbulence === 'moist' ? boundaryLayer.mixingTop : null, boundaryCloudLayer: boundaryLayer && boundaryLayer.turbulence === 'moist' ? boundaryLayer.cloudLayer : null, stratiform: radiation.stratiform,
     surfaceBuoyancy: boundaryLayer ? boundaryLayer.buoyancyFlux : null, frictionVelocity: boundaryLayer ? boundaryLayer.friction : null, land: geography ? geography.land : null, iceSheet: geography ? geography.iceSheet : null, surfaceDrag: boundaryLayer && boundaryLayer.implicitDrag ? boundaryLayer.surfaceDrag : null, surfaceSensible: radiation.sensibleHeat, virtualDensity, surfaceEvaporation: radiation.evaporation,
-    ...(aerosol ? { aerosolFields: aerosol.fields, aerosolPrognostic: !!aerosol.prognostic } : {}),
+    ...(aerosol ? { aerosolFields: aerosol.fields, aerosolPrognostic: !!aerosol.prognostic, ...(aerosol.prognostic ? { aerosolDust: aerosol.dust, aerosolBio: aerosol.bio, aerosolSmoke: aerosol.smoke } : {}) } : {}),
     ...Object.fromEntries(['liquidTemperature', 'iceTemperature', 'phaseExponent', 'aerosolPhase'].filter((key) => key in radiationOptions).map((key) => [key, radiationOptions[key]])), ...moistOptions,
   });
   if (moist) radiation.useCumulus(moistPhysics.cumulusCover, moistPhysics.cumulusWater);
@@ -302,8 +302,13 @@ export function createModel(gridOrMesh, {
     closure(kFrom, kTo, dt, part = 'all') { core.phaseClosure(state, kFrom, kTo, dt, part); },
     adjust(iFrom, iTo, dt) {
       if (!physics) return;
-      if (boundaryLayer) for (let i = iFrom; i < iTo; i++) boundaryLayer.mixColumn(i, state[0], state[1], moist ? state[4] : null, moist ? state[5] : null, dt);
-      if (moist) moistPhysics.adjust(state, iFrom, iTo, dt);
+      const cloudIce = moist ? moistPhysics.cloudIceShare : null;
+      if (cloudIce) {
+        const qc = state[5];
+        for (let i = iFrom; i < iTo; i++) for (let k = 0; k < K; k++) cloudIce[k * C + i] *= Math.max(0, qc[k * C + i]);
+      }
+      if (boundaryLayer) for (let i = iFrom; i < iTo; i++) boundaryLayer.mixColumn(i, state[0], state[1], moist ? state[4] : null, moist ? state[5] : null, dt, cloudIce);
+      if (moist) moistPhysics.adjust(state, iFrom, iTo, dt, !!cloudIce);
       if (moist) {
         const bottom = (K - 1) * C, { exnerLayer: exner, cp, g, dSigma } = core.diagnostics;
         for (let i = iFrom; i < iTo; i++) {

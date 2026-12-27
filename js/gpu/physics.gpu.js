@@ -4,7 +4,7 @@ import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, startPlaceholders }
 import { MIXED_LAYER_DEFAULTS, DYCOMS_LONGWAVE } from '../physics/mixedLayer.module.js';
 import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, lognormalNodes } from '../physics/radiation.module.js';
 import { VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
-import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, MID_LEVEL, RAIN_COVER_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
+import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, MID_LEVEL, RAIN_COVER_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
 import { ENTRAINMENT_DEFAULTS, CLOUD_TOP_DEFAULTS, DIAGNOSE_FIRST } from '../physics/boundaryLayer.module.js';
 import { LONGWAVE_TABLE as DEFAULT_LONGWAVE_TABLE, LONGWAVE_CONSTANTS, GAS_MOLAR, longwaveCores, LONGWAVE_CORES, CORE_EDGES, CORE_FACTOR_POINTS, coreFactors } from '../physics/longwave.module.js';
 import { OZONE_GRID, OZONE_PROFILES } from '../physics/ozoneTable.module.js';
@@ -3147,7 +3147,7 @@ const CLOUD_ICE_RAIN = [
         let cover = max(CLEAR_AIR, uniformCover(total, uniformWidth(cloudSat(temperature, pressure), pressure, pi)));
         var iceWater = 0.0;
         if (share <= 0.0) { iceWater = total; } else if (share < 1.0) { iceWater = min(max(0.0, PH[PH_CICE + idx]), total); }
-        if (share > 0.0 && share < 1.0 && total > iceWater) { iceWater += deposition(temperature, pressure, iceWater, total - iceWater, cover, dt, dzTop); }
+        if (share > 0.0 && share < 1.0 && total > iceWater) { iceWater += deposition(temperature, pressure, iceWater, total - iceWater, cover, dt, dzTop, depInpScale(i, idx, temperature, pressure)); }
         if (iceWater > 0.0) {
           let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP);
           let courant = speed * dt * LV[L_SM + k] * GRAV / (RGAS * temperature * LV[L_DS + k]);
@@ -3177,18 +3177,68 @@ const CLOUD_ICE_RAIN = [
 const CLOUD_ICE_ABOVE = [`      iceAbove = condensate > 0.0 && IN[S_TH + idx] * D[D_EXM + idx] < LIQUID_T;
 `, `      iceAbove = condensate > 0.0 && IN[S_TH + idx] * D[D_EXM + idx] < LIQUID_T && (IN[S_TH + idx] * D[D_EXM + idx] <= ICE_T || PH[PH_CICE + idx] > 0.0);
 `];
-const CLOUD_ICE_MIX = [`  diagnoseColumn(i);
-  saturateColumn(i, pi);
-`, `  diagnoseColumn(i);
-  for (var k = 0; k < K; k++) { let idx = k * C + i; PH[PH_CICE + idx] = PH[PH_CICE + idx] * max(0.0, IN[S_QC + idx]); }
-  saturateColumn(i, pi);
+const CLOUD_ICE_MIX_FN = `fn mixCloudIce(i: i32, pi: f32, dt: f32) {
+  var upper: array<f32, K>; var lower: array<f32, K>; var rhs: array<f32, K>;
+  let n = K - KTOP;
+  for (var j = 0; j < n; j++) {
+    let k = KTOP + j;
+    let mass = pi * LV[L_DS + k] / GRAV;
+    upper[j] = select(0.0, dt * PH[PH_MIXS + (k - 1) * C + i] / mass, j > 0);
+    lower[j] = select(0.0, dt * PH[PH_MIXS + k * C + i] / mass, k < K - 1);
+    rhs[j] = PH[PH_CICE + k * C + i];
+  }
+  ${thomasSolve('upper', 'lower', 'rhs')}
+  for (var j = 0; j < n; j++) {
+    let k = KTOP + j;
+    if ((j > 0 && PH[PH_MIXS + (k - 1) * C + i] > 0.0) || (k < K - 1 && PH[PH_MIXS + k * C + i] > 0.0)) {
+      PH[PH_CICE + k * C + i] = rhs[j];
+    }
+  }
+}
+`;
+const CLOUD_ICE_MIX = [`  var mixes = false;
+  for (var k = KTOP; k < K - 1; k++) { if (PH[PH_MIX + k * C + i] > 0.0) { mixes = true; } }
+  if (mixes) {
+    if (MOIST_BL) { mixConserved(i, pi, dt, true); }
+    else { mixConserved(i, pi, dt, false); mixField(S_Q, i, pi, dt); mixField(S_QC, i, pi, dt); }
+  }
+`, `  for (var k = 0; k < K; k++) { let idx = k * C + i; PH[PH_CICE + idx] = PH[PH_CICE + idx] * max(0.0, IN[S_QC + idx]); }
+  var mixes = false;
+  for (var k = KTOP; k < K - 1; k++) { if (PH[PH_MIX + k * C + i] > 0.0) { mixes = true; } }
+  if (mixes) {
+    if (MOIST_BL) { mixConserved(i, pi, dt, true); }
+    else { mixConserved(i, pi, dt, false); mixField(S_Q, i, pi, dt); mixField(S_QC, i, pi, dt); }
+    mixCloudIce(i, pi, dt);
+  }
 `];
-const DEPOSITION_WGSL = (d) => `const DEP_NUCLEI: f32 = ${d.nuclei}; const DEP_SEED: f32 = ${d.initialMass}; const DEP_ICE_ROOT: f32 = ${Math.cbrt(d.iceDensity)}; const DEP_KA: f32 = ${d.conductivity}; const DEP_CHI: f32 = ${d.diffusivity};
+const DEPOSITION_INP_WGSL = (phys = {}) => {
+  const scaling = phys.depositionScaling ?? 'fixed';
+  const scale = phys.depositionInpScale ?? 1;
+  if (scaling !== 'fixed' && scaling !== 'aerosol') throw new Error(`depositionScaling must be 'fixed' or 'aerosol', not ${scaling}`);
+  if (!(Number.isFinite(scale) && scale > 0)) throw new Error(`depositionInpScale must be a positive finite number, not ${scale}`);
+  if (scaling === 'aerosol' && phys.aerosol === 'prognostic') {
+    return `fn depInpScale(i: i32, idx: i32, temperature: f32, pressure: f32) -> f32 {
+  let rho = pressure / (RGAS * temperature);
+  let ext = rho * (${wgslFloat(DEPOSITION_INP.dustWeight)} * max(0.0, PH[PH_DUST + idx]) + ${wgslFloat(DEPOSITION_INP.bioWeight)} * max(0.0, PH[PH_BIO + idx]) + ${wgslFloat(DEPOSITION_INP.smokeWeight)} * max(0.0, PH[PH_SMOKE + idx]));
+  return clamp(${wgslFloat(scale)} * ext / ${wgslFloat(DEPOSITION_INP.ref)}, ${wgslFloat(DEPOSITION_INP.floor)}, ${wgslFloat(DEPOSITION_INP.cap)});
+}
+`;
+  }
+  if (scaling === 'aerosol' && phys.aerosol === 'mac') {
+    return `fn depInpScale(i: i32, idx: i32, temperature: f32, pressure: f32) -> f32 {
+  let raw = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)});
+  return clamp(${wgslFloat(scale)} * raw / ${wgslFloat(DEPOSITION_INP.macRef)}, ${wgslFloat(DEPOSITION_INP.floor)}, ${wgslFloat(DEPOSITION_INP.cap)});
+}
+`;
+  }
+  return `fn depInpScale(i: i32, idx: i32, temperature: f32, pressure: f32) -> f32 { return ${wgslFloat(scale)}; }\n`;
+};
+const DEPOSITION_WGSL = (d, phys) => `const DEP_NUCLEI: f32 = ${d.nuclei}; const DEP_SEED: f32 = ${d.initialMass}; const DEP_ICE_ROOT: f32 = ${Math.cbrt(d.iceDensity)}; const DEP_KA: f32 = ${d.conductivity}; const DEP_CHI: f32 = ${d.diffusivity};
 const DEP_TOP_RATE: f32 = ${d.topRate}; const DEP_TOP_DEPTH: f32 = ${d.topDepth}; const DEP_TOP_COVER: f32 = ${d.topCover}; const DEP_ACTIVE: f32 = ${d.activeNuclei};
-fn deposition(T: f32, p: f32, ice: f32, liquid: f32, cover: f32, dt: f32, topDistance: f32) -> f32 {
+${DEPOSITION_INP_WGSL(phys)}fn deposition(T: f32, p: f32, ice: f32, liquid: f32, cover: f32, dt: f32, topDistance: f32, inpScale: f32) -> f32 {
   let icePressure = 611.21 * exp(22.587 * (T - 273.16) / (T + 0.7));
   let excess = (esat(T) - icePressure) / icePressure;
-  let nuclei = DEP_NUCLEI * exp(12.96 * excess - 0.639);
+  let nuclei = DEP_NUCLEI * inpScale * exp(12.96 * excess - 0.639);
   let density = p / (RGAS * T);
   let sublimation = LHEAT + LFUSION;
   let conduction = sublimation / (DEP_KA * T) * (sublimation / (RVAP * T) - 1.0);
@@ -3211,11 +3261,11 @@ export function freezingIceFallRain(body) {
     '        let melted = select(0.0, descending, IN[S_TH + idx] * D[D_EXM + idx] >= LIQUID_T);',
   ], 'adjustRain');
 }
-export function cloudIceRain(body) {
+export function cloudIceRain(body, phys = {}) {
   const rained = CLOUD_ICE_RAIN.reduce((text, pair) => patchOnce(text, pair, 'adjustRain'), body);
-  return DEPOSITION_WGSL(DEPOSITION) + (rained.includes('var iceAbove = false;') ? patchOnce(rained, CLOUD_ICE_ABOVE, 'adjustRain') : rained);
+  return DEPOSITION_WGSL(DEPOSITION, phys) + (rained.includes('var iceAbove = false;') ? patchOnce(rained, CLOUD_ICE_ABOVE, 'adjustRain') : rained);
 }
-export function cloudIceMix(body) { return patchOnce(body, CLOUD_ICE_MIX, 'adjustMix'); }
+export function cloudIceMix(body) { return CLOUD_ICE_MIX_FN + patchOnce(body, CLOUD_ICE_MIX, 'adjustMix'); }
 export function cloudIcePlume(body, ramp = true) {
   const head = 'fn saturateColumn(i: i32, pi: f32) {\n', update = '    IN[S_Q + idx] -= change; IN[S_QC + idx] += change;';
   const start = body.indexOf(head), close = body.indexOf('\n}\n', start), source = body.slice(start, close + 3);
@@ -3477,7 +3527,7 @@ export const PHYSICS_PASSES = ['physics', 'radiation', 'longwave', 'physicsSurfa
 export const LAYERED_PASSES = ['physics', 'radiation', 'layered', 'longwave', 'physicsSurface'];
 export const layeredPass = (o, held) => layeredKernel(o, held, longwaveStash(o.surfaceExchange === 'roughness' && (o.exchangeOptions?.seaIceTiles ?? EXCHANGE_DEFAULTS.seaIceTiles) === 'two'));
 const MEMORY_LAYERED = [`          let liquid = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0);
-`, `          let liquid = memoryShare(k * C + i, T, max(0.0, IN[S_QC + k * C + i]), max(0.0, cumulusCloud(k, i).y));
+`, `          let liquid = memoryShare(k * C + i, T, max(0.0, IN[S_QC + k * C + i]), select(max(0.0, cumulusCloud(k, i).y), 0.0, CU_SUBCOL));
 `];
 export { LAYERED_SLOTS };
 export const PHYSICS_KERNELS = {
@@ -4126,7 +4176,7 @@ const MEMORY_SHADE = [`        let optics = cloudOptics(IN[S_TH + k * C + i] * D
         if (k == STRATUS_K) { layer = water; unit = optics.x; }
 `, `        let shadeT = IN[S_TH + k * C + i] * D[D_EXM + k * C + i];
         let rampOptics = cloudOptics(shadeT, continental);
-        let optics = cloudOpticsAt(shadeT, continental, memoryShare(k * C + i, shadeT, max(0.0, IN[S_QC + k * C + i]), max(0.0, cu.y)));
+        let optics = cloudOpticsAt(shadeT, continental, memoryShare(k * C + i, shadeT, max(0.0, IN[S_QC + k * C + i]), select(max(0.0, cu.y), 0.0, CU_SUBCOL)));
         depth += optics.x * water;
         if (k == STRATUS_K) { layer = water; unit = rampOptics.x; }
 `];
@@ -4135,10 +4185,14 @@ const MEMORY_COLUMN = [[`    let optics = cloudOptics(IN[S_TH + idx] * D[D_EXM +
     if (k == deckK) { deckUnit = optics.x; }
 `, `    let columnT = IN[S_TH + idx] * D[D_EXM + idx];
     let rampOptics = cloudOptics(columnT, continental);
-    let optics = cloudOpticsAt(columnT, continental, memoryShare(idx, columnT, max(0.0, IN[S_QC + idx]), max(0.0, cu.y)));
+    let optics = cloudOpticsAt(columnT, continental, memoryShare(idx, columnT, max(0.0, IN[S_QC + idx]), select(max(0.0, cu.y), 0.0, CU_SUBCOL)));
     cloudDepth += optics.x * water;
     if (k == deckK) { deckUnit = rampOptics.x; }
-`], [`transmitted(optics.y * (select(totalW, 0.0, k >= replaced) + deck))`, `transmitted(optics.y * select(totalW, 0.0, k >= replaced) + rampOptics.y * deck)`]];
+`], [`      cuDepth += select(optics.x, CLOUD_SCAT, GRAY_SW) * cuW;`, `      cuDepth += select(rampOptics.x, CLOUD_SCAT, GRAY_SW) * cuW;`], [`        cloudE[k] = fBoth * (1.0 - transmitted(optics.y * (water / f + cuW / cu.x))) + (f - fBoth) * (1.0 - transmitted(optics.y * water / f)) + (cu.x - fBoth) * (1.0 - transmitted(optics.y * cuW / cu.x));
+      } else {
+        cloudE[k] = cu.x * (1.0 - transmitted(optics.y * cuW / cu.x));`, `        cloudE[k] = fBoth * (1.0 - transmitted(optics.y * water / f + rampOptics.y * cuW / cu.x)) + (f - fBoth) * (1.0 - transmitted(optics.y * water / f)) + (cu.x - fBoth) * (1.0 - transmitted(rampOptics.y * cuW / cu.x));
+      } else {
+        cloudE[k] = cu.x * (1.0 - transmitted(rampOptics.y * cuW / cu.x));`], [`transmitted(optics.y * (select(totalW, 0.0, k >= replaced) + deck))`, `transmitted(optics.y * select(water, 0.0, k >= replaced) + rampOptics.y * (select(select(0.0, cuW, CU_SUBCOL), 0.0, k >= replaced) + deck))`]];
 export function cloudPhaseKernels({ physics, radiation, layered }) {
   const out = {
     physics: MEMORY_SHARE_WGSL + patchOnce(physics, MEMORY_SHADE, 'physics'),

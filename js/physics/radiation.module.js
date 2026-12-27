@@ -1864,16 +1864,16 @@ export function createRadiation(mesh, core, {
       emissivity[k] = 1 - Math.exp(coupled ? -vaporCoupling * Math.max(0, q[k * C + i]) * mass : -tau0 * shape[k]);
       const water = cloudWater[k];
       if (cumulusSubcolumn && cuWaterLayer[k] > 0) {
-        const wC = cuWaterLayer[k], fC = cuCoverLayer[k], ir = infrared[k];
+        const wC = cuWaterLayer[k], fC = cuCoverLayer[k], ir = infrared[k], cuIr = memory ? rampInfrared[k] : ir;
         if (water > 0) {
           const fR = layerCover[k], fBoth = Math.min(fR, fC);
-          cloudEmissivity[k] = fBoth * (1 - transmitted(ir * (water / fR + wC / fC))) + (fR - fBoth) * (1 - transmitted(ir * water / fR)) + (fC - fBoth) * (1 - transmitted(ir * wC / fC));
-        } else cloudEmissivity[k] = fC * (1 - transmitted(ir * wC / fC));
+          cloudEmissivity[k] = fBoth * (1 - transmitted(ir * water / fR + cuIr * wC / fC)) + (fR - fBoth) * (1 - transmitted(ir * water / fR)) + (fC - fBoth) * (1 - transmitted(cuIr * wC / fC));
+        } else cloudEmissivity[k] = fC * (1 - transmitted(cuIr * wC / fC));
       } else {
         cloudEmissivity[k] = water > 0 ? layerCover[k] * (1 - transmitted(infrared[k] * water / layerCover[k])) : 0;
       }
       const totalLayerWater = water + (cumulusSubcolumn ? cuWaterLayer[k] : 0);
-      if (deck > 0 && k === deckK) cloudEmissivity[k] = fraction * (1 - transmitted(memory ? infrared[k] * (k >= replaced ? 0 : totalLayerWater) + rampInfrared[k] * deck : infrared[k] * ((k >= replaced ? 0 : totalLayerWater) + deck))) + (1 - fraction) * cloudEmissivity[k];
+      if (deck > 0 && k === deckK) cloudEmissivity[k] = fraction * (1 - transmitted(memory ? infrared[k] * (k >= replaced ? 0 : water) + rampInfrared[k] * ((cumulusSubcolumn && k < replaced ? cuWaterLayer[k] : 0) + deck) : infrared[k] * ((k >= replaced ? 0 : totalLayerWater) + deck))) + (1 - fraction) * cloudEmissivity[k];
       else if (k >= replaced) cloudEmissivity[k] *= 1 - fraction;
       const clear = 1 - cloudEmissivity[k];
       vaporEmissivity[k] = 1 - (1 - emissivity[k]) * clear;

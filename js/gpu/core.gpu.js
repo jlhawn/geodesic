@@ -1076,7 +1076,7 @@ export async function createGpuCore(mesh, {
   if (phys.bergeronAutoconversion && !phys.iceDeposition) kernelBodies.adjustRain = bergeronRain(kernelBodies.adjustRain, phys.bergeronScaling);
   if (phys.iceFallMelt === 'freezing' && !phys.iceDeposition) kernelBodies.adjustRain = freezingIceFallRain(kernelBodies.adjustRain);
   if (phys.marineStratiform) kernelBodies.adjustRain = marineStratiformRain(kernelBodies.adjustRain);
-  if (phys.iceDeposition) kernelBodies.adjustRain = cloudIceRain(kernelBodies.adjustRain);
+  if (phys.iceDeposition) kernelBodies.adjustRain = cloudIceRain(kernelBodies.adjustRain, phys);
   if (phys.relativeWind && !(phys.surfaceExchange === 'roughness' && phys.implicitDrag)) throw new Error('relativeWind needs the implicit drag of the roughness exchange');
   if (phys.relativeWind) Object.assign(kernelBodies, relativeWindKernels(kernelBodies));
   if (phys.virtualDensity) Object.assign(kernelBodies, virtualDensityKernels(kernelBodies));

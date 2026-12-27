@@ -285,7 +285,7 @@ export function createBoundaryLayer(mesh, core, {
   };
   const heatCoefficient = (i) => (heatCoefficients ? heatCoefficients[i] : dragCoefficients ? dragCoefficients[i] : dragCoefficient);
   const regime = new Float64Array(regimeBuffer), cloudLayer = new Float64Array(cloudLayerBuffer), mixingTop = new Float64Array(mixingTopBuffer), cloudTopCooling = new Float64Array(coolingBuffer), radiativeVelocity = new Float64Array(velocityBuffer), decoupling = new Float64Array(decouplingBuffer);
-  const staticEnergy = new Float64Array(K), totalWater = new Float64Array(K);
+  const staticEnergy = new Float64Array(K), totalWater = new Float64Array(K), iceWater = new Float64Array(K);
   const entraining = efficiency > 0 || shear > 0;
   const vector = new Float64Array(3 * C), bottomVector = new Float64Array(3 * C), flowVector = seaFlow ? new Float64Array(3 * C) : null;
   const speed = new Float64Array(C), riPrev = new Float64Array(C), zPrev = new Float64Array(C);
@@ -700,13 +700,14 @@ export function createBoundaryLayer(mesh, core, {
     return true;
   }
 
-  function mixColumn(i, pi, theta, q, qc, dt) {
+  function mixColumn(i, pi, theta, q, qc, dt, cloudIce = null) {
     const coefficient = (scalarMixing || mixing).subarray(i), wet = moistScheme && q && qc;
     const latent = (idx) => (wet ? latentHeat * qc[idx] : 0), energy = (idx) => cp * exnerLayer[idx] * theta[idx] + geopotential[idx] - latent(idx);
     for (let k = kTop; k < K; k++) {
       const idx = k * C + i;
       staticEnergy[k] = energy(idx);
       if (wet) totalWater[k] = q[idx] + qc[idx];
+      if (cloudIce) iceWater[k] = cloudIce[idx];
     }
     if (nonlocal) carryNonlocal(staticEnergy, 0, 1, kinematicHeat[i], i, pi[i], dt, false);
     if (!solve(staticEnergy, 0, 1, coefficient, C, dt, pi[i])) return;
@@ -718,11 +719,13 @@ export function createBoundaryLayer(mesh, core, {
       if (q) solve(q, i, C, coefficient, C, dt, pi[i]);
       if (qc) solve(qc, i, C, coefficient, C, dt, pi[i]);
     }
+    if (cloudIce) solve(iceWater, 0, 1, coefficient, C, dt, pi[i]);
     for (let k = kTop; k < K; k++) {
       if (!((k > kTop && coefficient[(k - 1) * C] > 0) || (k < bottom && coefficient[k * C] > 0))) continue;
       const idx = k * C + i;
       theta[idx] += (staticEnergy[k] - energy(idx) - latent(idx)) / (cp * exnerLayer[idx]);
       if (wet) { q[idx] = totalWater[k]; qc[idx] = 0; }
+      if (cloudIce) cloudIce[idx] = iceWater[k];
     }
   }
 
