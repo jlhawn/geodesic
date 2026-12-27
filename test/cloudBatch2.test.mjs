@@ -75,8 +75,12 @@ test('buoyancyLengthWind removes the discontinuity in turbulentCover across B0 =
   };
   const oldPos = evalCover(false, 1e-9), oldNeg = evalCover(false, -1e-9);
   const newPos = evalCover(true, 1e-9), newNeg = evalCover(true, -1e-9);
+  const newStab = evalCover(true, -5e-3);
+  const oldConv = evalCover(false, 5e-3), newConv = evalCover(true, 5e-3);
   assert.ok(Math.abs(oldPos - oldNeg) > 0.15, `old jumps ${oldPos} -> ${oldNeg}`);
   assert.ok(Math.abs(newPos - newNeg) < 1e-5, `new continuous ${newPos} vs ${newNeg}`);
+  assert.ok(newStab > newNeg, `Monin-Obukhov stable damping increases cover ${newStab} > ${newNeg}`);
+  assert.ok(Math.abs(newConv - oldConv) < 0.02, `convective cover preserved ${newConv} vs ${oldConv}`);
 });
 
 test('correlatedSpread eliminates multi-layer cloud brightening across 1 vs 4 layers', () => {
@@ -110,9 +114,10 @@ test('CPU and GPU match for every Batch 2 toggle individually and combined', { s
   const cases = [
     ['overcastFix', { overcastFix: true }],
     ['buoyancyLengthWind', { buoyancyLengthWind: true }],
+    ['deckSolarFix', { deckSolarFix: true }],
     ['deckFix', { deckFix: true }],
     ['correlatedSpread', { correlatedSpread: true }],
-    ['all4', { overcastFix: true, buoyancyLengthWind: true, deckFix: true, correlatedSpread: true }],
+    ['all', { overcastFix: true, buoyancyLengthWind: true, deckSolarFix: true, deckFix: true, correlatedSpread: true }],
   ];
   for (const [label, extra] of cases) {
     const opts = { ocean: false, radiation: { shortwave: 'layered', aerosol: 'prognostic', aerosolDroplet: true, ...extra } };

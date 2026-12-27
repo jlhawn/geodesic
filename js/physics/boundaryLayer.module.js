@@ -227,7 +227,7 @@ export function refuseBorrowedOptions(options) {
 }
 
 export function createBoundaryLayer(mesh, core, {
-  dragCoefficient = SEA_DRAG, dragCoefficients = null, heatCoefficients = null, surfaceBuoyancy: givenBuoyancy = null, implicitDrag = false, gustiness = 3, surfaceWind = null, seaFlow = null, richardsonCritical = 0.5, vonKarman = 0.4, searchTop = 0.5, stability = true, land = null, openSea = null, seaHumidity = 1, deckTop = null, deckGate = null, deckLayer = null, deckShare = null, deckEntrainment = null, stratiform = null, buffers = null,
+  dragCoefficient = SEA_DRAG, dragCoefficients = null, heatCoefficients = null, surfaceBuoyancy: givenBuoyancy = null, implicitDrag = false, gustiness = 3, surfaceWind = null, seaFlow = null, richardsonCritical = 0.5, vonKarman = 0.4, searchTop = 0.5, stability = true, land = null, openSea = null, seaHumidity = 1, deckTop = null, deckGate = null, deckLayer = null, deckShare = null, deckEntrainment = null, deckEntrain = false, stratiform = null, buffers = null,
   entrainment: entrainmentOptions = {}, turbulence = 'moist', cloudTop: cloudTopOptions = {}, longwave = null, latentHeat = LATENT_HEAT, formDrag = null,
   countergradient = 0, surfaceHeat = null, surfaceEvaporation = null, velocityScale = 'holtslagBoville',
   diagnoseFirst = DIAGNOSE_FIRST, depositedHeat = null, depositedWater = null, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2, virtualDensity = false,
@@ -658,6 +658,17 @@ export function createBoundaryLayer(mesh, core, {
       }
     } else if (buoyancy > 0 && h > 0) {
       entrainmentVelocity[i] = entrain(i, pi, theta, q, qc, surfaceInterface(h), bottom, h, buoyancy * h, sheared);
+    }
+    if (deckEntrain && !deckLayer && deckTop && deckTop[i] > 0 && deckEntrainment && deckEntrainment[i] > 0) {
+      const kCap = surfaceInterface(h);
+      if (kCap >= kTop) {
+        const deckWe = deckEntrainment[i];
+        const deckCoeff = interfaceExchange(kCap, i, 0.5 * (density(pi, kCap, i, theta) + density(pi, kCap + 1, i, theta)), deckWe);
+        if (deckCoeff > mixing[kCap * C + i]) {
+          mixing[kCap * C + i] = deckCoeff;
+          if (deckWe > entrainmentVelocity[i]) entrainmentVelocity[i] = deckWe;
+        }
+      }
     }
   }
 

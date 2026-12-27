@@ -244,7 +244,7 @@ export function physicsConstants(o) {
   const aerosolDroplet = o.aerosolDroplet ?? false;
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !spectralAerosol) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
-  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckFix', 'correlatedSpread']) {
+  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
@@ -353,7 +353,7 @@ const VARIANCE_COVER: bool = ${moistTurbulence && o.boundaryCover === 'variance'
 const MLM_BL_GATE: bool = ${o.deckRegime === 'boundaryLayer'}; const MLM_BYPASS: bool = ${!!o.deckBypass};
 const S0: f32 = ${o.solarConstant}; const KEPLER: bool = ${o.orbit === 'kepler'}; fn sunDistance() -> f32 { return select(1.0, P[8], KEPLER); } const STEFAN: f32 = 5.670374419e-8; const LHEAT: f32 = ${o.latentHeat}; const EPSILON: f32 = 0.622; const RVAP: f32 = ${o.R / 0.622};
 const PDF_COVER: bool = ${o.cloudCover === 'pdf'}; const VISIBLE_PATH: f32 = ${VISIBLE_PATH}; const RHC: f32 = ${o.criticalHumidity}; const RHC_BL: f32 = ${o.boundaryCriticalHumidity}; const COVER_FLOOR: f32 = ${o.coverFloor ?? 0.01}; const BOUND_WIDTH: bool = ${o.overcastWater != null}; const OVERCAST_WATER: f32 = ${o.overcastWater ?? 0}; const OVERCAST_FIX: bool = ${!!o.overcastFix}; const LOW_CLOUD_P: f32 = 68000.0; const OVERCAST_EIS: f32 = ${o.overcastInversion[0]}; const OVERCAST_RAMP: f32 = ${o.overcastInversion[1] - o.overcastInversion[0]}; const RANDOM_OVERLAP: bool = ${o.cloudOverlap === 'maximumRandom'}; const EXP_OVERLAP: bool = ${o.cloudOverlap === 'exponentialRandom'}; const DECOR_LEN: f32 = ${o.decorrelationLength}; const DECOR_SLOPE: f32 = ${o.decorrelationSlope};
-const COLUMNS: bool = ${!!o.cloudColumns}; const SPREAD: f32 = ${o.cloudSpread ?? 0}; const SPREAD2: f32 = ${(o.cloudSpread ?? 0) ** 2}; const CORR_SPREAD: bool = ${!!o.correlatedSpread}; const DECK_FIX: bool = ${!!o.deckFix};
+const COLUMNS: bool = ${!!o.cloudColumns}; const SPREAD: f32 = ${o.cloudSpread ?? 0}; const SPREAD2: f32 = ${(o.cloudSpread ?? 0) ** 2}; const CORR_SPREAD: bool = ${!!o.correlatedSpread}; const DECK_SOLAR_FIX: bool = ${!!o.deckSolarFix}; const DECK_FIX: bool = ${!!o.deckFix};
 fn transmitted(depth: f32) -> f32 { return ${lognormalNodes((o.cloudSpread ?? 0) ** 2).map(([x, w]) => `${w} * exp(-depth * ${x})`).join(' + ')}; }
 const CLOUD_ABS: f32 = ${o.cloudAbsorption ?? 0}; const CLOUD_SCAT: f32 = ${o.cloudScattering ?? 0}; const GRAY_LW: bool = ${o.cloudAbsorption != null}; const GRAY_SW: bool = ${o.cloudScattering != null};
 const LIQUID_T: f32 = ${o.liquidTemperature}; const ICE_T: f32 = ${o.iceTemperature}; const DROP_SEA: f32 = ${o.seaDropletRadius}; const DROP_LAND: f32 = ${o.landDropletRadius}; const LIQUID_IR: f32 = ${o.liquidInfrared}; const IR_DIFFUSIVITY: f32 = ${o.diffusivity}; const ICE_WARMEST: f32 = ${o.iceFitWarmest}; const ICE_COLDEST: f32 = ${o.iceFitColdest};
@@ -692,15 +692,26 @@ fn turbulentCover(i: i32, k: i32, pi: f32, mixTop: f32, mixedDepth: f32) -> f32 
   if (n > 1.0) { gradientQ /= n; gradientL /= n; gradientV /= n; }
   let z = zk / GRAV;
   let buoyancy = PH[PH_BUOY + i];
-  let asymptote = select(STABLE_LENGTH, MIX_LENGTH, BUOY_WIND || buoyancy > 0.0);
-  var length = 0.4 * z / (1.0 + 0.4 * z / asymptote);
-  if (BUOY_LENGTH > 0.0 && gradientV > 0.0) {
-    if (BUOY_WIND) {
-      let uStar = PH[PH_USTAR + i];
-      let wm = pow(uStar * uStar * uStar + 0.6 * max(0.0, buoyancy) * max(0.0, mixedDepth), 1.0 / 3.0);
+  var length: f32;
+  if (BUOY_WIND) {
+    let uStar = PH[PH_USTAR + i];
+    let zeta = select(0.0, -0.4 * z * buoyancy / (uStar * uStar * uStar), buoyancy < 0.0 && uStar > 0.0);
+    let phim = select(5.0 + zeta, 1.0 + 5.0 * zeta, zeta <= 1.0);
+    length = 0.4 * z / (phim + 0.4 * z / MIX_LENGTH);
+    if (BUOY_LENGTH > 0.0 && gradientV > 0.0) {
+      let zAbove = (zk - zs) / GRAV;
+      let ue = select(0.0, uStar * max(0.0, 1.0 - zAbove / mixTop), mixTop > 0.0);
+      let wm3 = ue * ue * ue + max(0.0, buoyancy) * max(0.0, mixedDepth);
+      let wm = select(0.0, pow(wm3, 1.0 / 3.0), wm3 > 0.0);
       length = min(length, BUOY_LENGTH * wm * sqrt(thetaVirtual / (GRAV * gradientV)));
-    } else if (buoyancy > 0.0) {
-      length = min(length, BUOY_LENGTH * pow(buoyancy * max(0.0, mixedDepth), 1.0 / 3.0) * sqrt(thetaVirtual / (GRAV * gradientV)));
+    }
+  } else {
+    let asymptote = select(STABLE_LENGTH, MIX_LENGTH, buoyancy > 0.0);
+    length = 0.4 * z / (1.0 + 0.4 * z / asymptote);
+    if (BUOY_LENGTH > 0.0 && gradientV > 0.0 && buoyancy > 0.0) {
+      let wm3 = buoyancy * max(0.0, mixedDepth);
+      let wm = select(0.0, pow(wm3, 1.0 / 3.0), wm3 > 0.0);
+      length = min(length, BUOY_LENGTH * wm * sqrt(thetaVirtual / (GRAV * gradientV)));
     }
   }
   let spread = max(VAR_FLOOR * qs, VAR_SCALE * length * a * abs(gradientQ - ex * slope * gradientL));
@@ -1707,7 +1718,7 @@ ${aerosol ? `      var deckLight = vec4<f32>(0.0, 0.0, 0.0, 0.0);
       if (SCATTER) { let clear = clearLight(beam, mu, visibleTaken, lit, pi, aerosol); lit -= clear.x; deckLight = clear.yzw; }
 `}      let shadeMoments = columnMoments(shade, shadeIn, shadeOut);
       var sky: vec4<f32>;
-      if (DECK_FIX) {
+      if (DECK_FIX || DECK_SOLAR_FIX) {
         sky = shortwave(select(depth, CLOUD_SCAT * path, GRAY_SW), cloudKeep(path), mu, adir, adif, deckLight);
       } else {
         if (COLUMNS && path > 0.0 && shadeMoments.x > 0.0) { sky = columnsShortwave(shadeMoments.x, shadeMoments.y, shadeMoments.z, mu, adir, adif, deckLight); }
@@ -3585,6 +3596,17 @@ fn blMoist(i: i32, pi: f32, richardsonDepth: f32, zb: f32, buoyancy: f32, fricti
     }
   } else if (buoyancy > 0.0 && h > 0.0) {
     PH[PH_ENTRAIN + i] = blEntrain(i, pi, select(blSurfaceInterface(i, zb, h), surfaceLevel, surfaceLevel >= 0 && h == surfaceDepth), K - 1, h, buoyancy * h, sheared);
+  }
+  if (DECK_FIX && !MLM_SUBGRID && MLM_PROGNOSTIC && PH[PH_MLMTOP + i] > 0.0 && PH[PH_MLMENT + i] > 0.0) {
+    let kCap = blSurfaceInterface(i, zb, h);
+    if (kCap >= KTOP) {
+      let deckWe = PH[PH_MLMENT + i];
+      let deckCoeff = blExchange(kCap, i, 0.5 * (blDensity(kCap, i, pi) + blDensity(kCap + 1, i, pi)), deckWe);
+      if (deckCoeff > PH[PH_MIX + kCap * C + i]) {
+        PH[PH_MIX + kCap * C + i] = deckCoeff;
+        PH[PH_ENTRAIN + i] = max(PH[PH_ENTRAIN + i], deckWe);
+      }
+    }
   }
 }
 fn blSeal(i: i32, pi: f32) {
