@@ -76,6 +76,9 @@ colab exec -s a100 <<< '!nvidia-smi --query-gpu=name --format=csv,noheader'
 
 # Via SSH
 colab ssh -s a100 -- echo hello world
+
+# Mount Google Drive from the CLI (opens a browser OAuth prompt)
+colab drivemount -s a100 /content/drive
 ```
 
 ---
