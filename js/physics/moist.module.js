@@ -88,7 +88,7 @@ export function liquidFraction(T, liquidTemperature = LIQUID_TEMPERATURE, iceTem
 }
 
 export const DEPOSITION = { nuclei: 1000, initialMass: 1e-12, iceDensity: 700, conductivity: 2.4e-2, diffusivity: 2.21, topRate: 0.1, topDepth: 500, topCover: 0.01, activeNuclei: 15000 };
-export const DEPOSITION_INP = { ref: 5e-6, floor: 0.02, cap: 4, dustWeight: 650, bioWeight: 4000, smokeWeight: 5000, macRef: 0.015 };
+export const DEPOSITION_INP = { ref: 5e-6, floor: 0.002, cap: 12, dustWeight: 650, bioWeight: 4000, smokeWeight: 5000, macRef: 0.015 };
 
 /*
  * The grid-mean deposition (kg/kg) over dt onto a layer's cloud ice `ice` from its liquid `liquid`
