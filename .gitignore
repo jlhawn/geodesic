@@ -1,10 +1,10 @@
 .DS_Store
 
 runs/*
-!runs/w2128_day9490.parts.json
-!runs/w2128_day9490.bin.gz.*
-!runs/w264_day2920.parts.json
-!runs/w264_day2920.bin.gz.*
+!runs/w4128_day13870.parts.json
+!runs/w4128_day13870.bin.gz.*
+!runs/w464_day2920.parts.json
+!runs/w464_day2920.bin.gz.*
 !runs/twelve192_day0020.parts.json
 !runs/twelve192_day0020.bin.gz.*
 node_modules/
