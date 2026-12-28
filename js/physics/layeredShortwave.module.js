@@ -152,7 +152,7 @@ export function createLayered(K, { rayleighBands, nearInfraredScale = 1, visible
 
   function clearLayer(k, gas, rayleigh, aer, mu) {
     const tau = gas + rayleigh + aer.tau[k], scattered = rayleigh + aer.sca[k];
-    setLayer(clearLayers, k, tau, (gas + aer.abs[k]) / tau, scattered > 0 ? aer.gs[k] / scattered : 0, mu);
+    setLayer(clearLayers, k, tau, tau > 0 ? (gas + aer.abs[k]) / tau : 0, scattered > 0 ? aer.gs[k] / scattered : 0, mu);
   }
 
   function cloudLayer(k, band, water, cloud, gas, rayleigh, aer, mu) {
@@ -164,7 +164,7 @@ export function createLayered(K, { rayleighBands, nearInfraredScale = 1, visible
     const cloudTau = liquidTau + iceTau, cloudScattered = liquidTau * (1 - liquidCo) + iceTau * (1 - iceCo);
     const tau = gas + rayleigh + aer.tau[k] + cloudTau, absorbed = gas + aer.abs[k] + liquidTau * liquidCo + iceTau * iceCo;
     const scattered = rayleigh + aer.sca[k] + cloudScattered;
-    setLayer(cloudLayers, k, tau, absorbed / tau, scattered > 0 ? (aer.gs[k] + liquidTau * (1 - liquidCo) * liquidG + iceTau * (1 - iceCo) * iceG) / scattered : 0, mu);
+    setLayer(cloudLayers, k, tau, tau > 0 ? absorbed / tau : 0, scattered > 0 ? (aer.gs[k] + liquidTau * (1 - liquidCo) * liquidG + iceTau * (1 - iceCo) * iceG) / scattered : 0, mu);
   }
 
   function slice(inputs, gas, rayleigh, aer, band, weight) {

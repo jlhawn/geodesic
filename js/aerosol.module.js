@@ -34,25 +34,46 @@ export const AEROSOL_FILE = 'data/aerosol_mac_2deg.bin';
 export const AEROSOL_FIELD = { fineDepth: 0, coarseDepth: 1, fineAbsorption: 2, coarseAbsorption: 3, fineAsymmetry: 4, coarseAsymmetry: 5, fineHeight: 6, coarseHeight: 7 };
 export const AEROSOL_FIELDS = 8;
 export const AEROSOL_PHASE_SCALE = 0.03;
-export const PROGNOSTIC_PHASE_SCALE = 0.008;
+export const PROGNOSTIC_PHASE_SCALE = 0.015;
 export const SALT_ABSORPTION_FLOOR = 0.003;
 export const DUST_COARSE_ABSORPTION = 0.085;
 export const DUST_FINE_SHARE = 0.22;
-export function aerosolComponents(fine, coarse, coarseAbs, C, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR } = {}) {
-  const dust = new Float32Array(C), seaSalt = new Float32Array(C), aerosol = new Float32Array(C), inp = new Float32Array(C), ccn = new Float32Array(C);
+export const DUST_FINE_ABSORPTION = 0.070;
+export const BIO_ABSORPTION = 0.040;
+export const SMOKE_ABSORPTION = 0.120;
+export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, land = null, seaBase = 11.8 } = {}) {
+  const dust = new Float32Array(C), seaSalt = new Float32Array(C), smoke = new Float32Array(C), aerosol = new Float32Array(C);
+  const inp = new Float32Array(C), ccn = new Float32Array(C), dropletRadius = new Float32Array(C);
   const span = DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR, coarseShare = 1 - DUST_FINE_SHARE;
+  const smokeSpan = SMOKE_ABSORPTION - BIO_ABSORPTION;
   for (let i = 0; i < C; i++) {
     const f = Math.max(0, fine[i]), c = Math.max(0, coarse[i]);
     const share = Math.min(1, Math.max(0, (coarseAbs[i] - SALT_ABSORPTION_FLOOR) / span));
     const coarseDust = c * share;
     seaSalt[i] = c - coarseDust;
     dust[i] = Math.min(coarseDust / coarseShare, coarseDust + f);
+    const fineDust = Math.min(f, dust[i] * DUST_FINE_SHARE);
+    const fineOther = Math.max(0, f - fineDust);
+    if (fineAbs && fineOther > 1e-9) {
+      const otherAbs = (f * Math.max(0, fineAbs[i]) - fineDust * DUST_FINE_ABSORPTION) / fineOther;
+      const smokeShare = Math.min(1, Math.max(0, (otherAbs - BIO_ABSORPTION) / smokeSpan));
+      smoke[i] = fineOther * smokeShare;
+    }
     aerosol[i] = f + c;
     const inpLoad = f + 10 * c * Math.max(0, coarseAbs[i] - saltFloor);
     inp[i] = 1 - Math.exp(-inpLoad / phaseScale);
-    ccn[i] = seaSalt[i] + 0.5 * f;
+    const ccnVal = seaSalt[i] + TWOMEY_DROPLET.fineWeight * f;
+    ccn[i] = ccnVal;
+    const isLand = land && land[i] > 0.5 && !(land[i] > 1.5);
+    if (isLand) {
+      const r = TWOMEY_DROPLET.landBase * Math.pow(TWOMEY_DROPLET.landRef / Math.max(TWOMEY_DROPLET.landMin, ccnVal), TWOMEY_DROPLET.landExp);
+      dropletRadius[i] = Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));
+    } else {
+      const r = seaBase * Math.pow(TWOMEY_DROPLET.seaRef / Math.max(TWOMEY_DROPLET.seaMin, ccnVal), TWOMEY_DROPLET.seaExp);
+      dropletRadius[i] = Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(TWOMEY_DROPLET.seaRange[0], r));
+    }
   }
-  return { dust, seaSalt, aerosol, inp, ccn };
+  return { dust, seaSalt, smoke, aerosol, inp, ccn, dropletRadius };
 }
 export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0) {
   if (!fields || maxExponent === 1) return maxExponent;
@@ -63,6 +84,22 @@ export function aerosolInpFactor(fields, C, i, scale = AEROSOL_PHASE_SCALE, salt
   if (!fields) return 1;
   const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
   return 1 - Math.exp(-inp / scale);
+}
+export const TWOMEY_DROPLET = {
+  seaRef: 0.040, seaExp: 0.25, seaMin: 0.015, seaRange: [10.0, 15.0],
+  landBase: 10.5, landRef: 0.08, landExp: 0.20, landMin: 0.015, landRange: [8.5, 12.5],
+  fineWeight: 0.5,
+};
+export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8) {
+  const fine = Math.max(0, fields[i]), coarse = Math.max(0, fields[C + i]);
+  const dustShare = Math.min(1, Math.max(0, (fields[3 * C + i] - SALT_ABSORPTION_FLOOR) / (DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR)));
+  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * fine;
+  if (continental) {
+    const r = TWOMEY_DROPLET.landBase * Math.pow(TWOMEY_DROPLET.landRef / Math.max(TWOMEY_DROPLET.landMin, ccn), TWOMEY_DROPLET.landExp);
+    return Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));
+  }
+  const r = seaBase * Math.pow(TWOMEY_DROPLET.seaRef / Math.max(TWOMEY_DROPLET.seaMin, ccn), TWOMEY_DROPLET.seaExp);
+  return Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(TWOMEY_DROPLET.seaRange[0], r));
 }
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
 export const MIXED_DEPTH = [1.5, 1.0];

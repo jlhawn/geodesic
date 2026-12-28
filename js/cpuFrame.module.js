@@ -79,21 +79,24 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
     if (want.has('zonalStress')) out.zonalStress = Float32Array.from({ length: C }, (_, i) => -Math.sin(lonCell[i]) * stress[3 * i] + Math.cos(lonCell[i]) * stress[3 * i + 1]);
     if (want.has('meridionalStress')) out.meridionalStress = Float32Array.from({ length: C }, (_, i) => { const s = Math.sin(latCell[i]); return -s * Math.cos(lonCell[i]) * stress[3 * i] - s * Math.sin(lonCell[i]) * stress[3 * i + 1] + Math.cos(latCell[i]) * stress[3 * i + 2]; });
   }
-  const aerNames = ['dust', 'seaSalt', 'aerosol', 'inp', 'ccn'];
+  const aerNames = ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'];
   if (aerNames.some((name) => want.has(name))) {
     if (model.aerosol && model.aerosol.fields) {
       if (model.aerosol.update) model.aerosol.update(time);
       const f = model.aerosol.fields;
+      const iceSheet = model.geography ? model.geography.iceSheet : null;
+      const land = onLand ? Uint8Array.from({ length: C }, (_, i) => (onLand[i] && !(iceSheet && iceSheet[i]) ? 1 : 0)) : null;
       const parts = aerosolComponents(
         f.subarray(AEROSOL_FIELD.fineDepth * C, (AEROSOL_FIELD.fineDepth + 1) * C),
         f.subarray(AEROSOL_FIELD.coarseDepth * C, (AEROSOL_FIELD.coarseDepth + 1) * C),
         f.subarray(AEROSOL_FIELD.coarseAbsorption * C, (AEROSOL_FIELD.coarseAbsorption + 1) * C),
         C,
-        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE },
+        f.subarray(AEROSOL_FIELD.fineAbsorption * C, (AEROSOL_FIELD.fineAbsorption + 1) * C),
+        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined },
       );
       for (const name of aerNames) if (want.has(name)) out[name] = parts[name];
     } else {
-      for (const name of aerNames) if (want.has(name)) out[name] = new Float32Array(C);
+      for (const name of aerNames) if (want.has(name)) out[name] = name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C);
     }
   }
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;

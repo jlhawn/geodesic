@@ -356,6 +356,23 @@ function withheldInterface(core, state, radiation, dt) {
   return lowest;
 }
 
+test('bottom-layer mist below surfaceDepth does not collapse a deep mixed layer or hide a stratocumulus deck above it', () => {
+  const state = column(stratocumulus, 299.15), [, , , , , qc] = state, i = 0;
+  const deckTop = cloudTop(qc, i);
+  for (let c = 0; c < C; c++) qc[(K - 1) * C + c] = 2e-5;
+  const longwave = new Float64Array(K * C);
+  for (let c = 0; c < C; c++) {
+    longwave[(K - 1) * C + c] = -1;
+    longwave[deckTop * C + c] = -60;
+  }
+  const layer = createBoundaryLayer(mesh, core, { diagnoseFirst: false, longwave });
+  layer.diagnose(state);
+  const hc = interfaceZ(deckTop - 1, i), zb = geopotential[(K - 1) * C + i] / g;
+  assert.equal(layer.regime[i], REGIME.COUPLED);
+  assert.ok(Math.abs(layer.depth[i] - zb - hc) < 1e-9, `depth ${layer.depth[i] - zb} against deck top ${hc}`);
+  assert.equal(layer.cloudTopCooling[i], 60);
+});
+
 test('the moist boundary layer matches between the engines on a random set of columns in every regime: the regime, V, w_e, the coefficients, the depths and θ, q, qc and the wind after the step, with convection vetoed under coupled stratocumulus as well', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   for (const [label, options, moist, stage] of [['defaults', {}], ['the jump across one layer', { entrainment: { jumpLayers: 1 } }], ['the M21 taper', { entrainment: { taper: true } }], ['no surface parcel', { cloudTop: { cumulusDepth: 0 } }], ['no convection under coupled stratocumulus', {}, { coupledVeto: true }], ['the subsidence share', { entrainment: { subsidence: true } }], ['the surface excess', { surfaceExcess: 8.5 }], ['diagnosed after the deposit', { diagnoseFirst: false }], ['the surface excess, diagnosed after the deposit', { diagnoseFirst: false, surfaceExcess: 8.5 }], ['the K-profile from the ground with the stable φ and a Prandtl a of 0', { profileHeight: 'ground', stableProfile: 'holtslagBoville', prandtlCoefficient: 0 }], ['the deposit withheld with the exner of a π 1 % off the state\'s, as the last Runge-Kutta stage leaves it, under 150 W/m² of sensible heat', {}, undefined, { staleExner: 0.01, heat: 150 }]]) {
     const run = await moistEngines(options, moist, stage), { K: nK, C: nC, E: nE, kTop, cpu, ph } = run;

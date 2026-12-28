@@ -60,9 +60,11 @@ export const FIELDS = {
   meridionalStress: 'northward surface stress of the air on the surface, reconstructed at the cell from the edges\' as the wind is, N/m²',
   dust: 'column mineral dust optical depth at 550 nm',
   seaSalt: 'column sea-salt optical depth at 550 nm',
+  smoke: 'column wildfire smoke optical depth at 550 nm',
   aerosol: 'column total aerosol optical depth at 550 nm (fine plus coarse)',
   inp: 'ice-nucleating particle freezing factor (0 to 1)',
   ccn: 'cloud condensation nuclei optical depth proxy (sea salt plus half fine mode)',
+  dropletRadius: 'diagnosed liquid cloud droplet effective radius, um',
 };
 
 export const LEVEL_FIELDS = new Set(['temperature', 'height', 'humidity', 'speed', 'wind', 'dewPoint', 'wetBulb', 'misery', 'vertical']);

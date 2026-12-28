@@ -227,7 +227,7 @@ export function refuseBorrowedOptions(options) {
 }
 
 export function createBoundaryLayer(mesh, core, {
-  dragCoefficient = SEA_DRAG, dragCoefficients = null, heatCoefficients = null, surfaceBuoyancy: givenBuoyancy = null, implicitDrag = false, gustiness = 3, surfaceWind = null, seaFlow = null, richardsonCritical = 0.5, vonKarman = 0.4, searchTop = 0.5, stability = true, land = null, openSea = null, seaHumidity = 1, deckTop = null, deckGate = null, deckLayer = null, deckShare = null, deckEntrainment = null, stratiform = null, buffers = null,
+  dragCoefficient = SEA_DRAG, dragCoefficients = null, heatCoefficients = null, surfaceBuoyancy: givenBuoyancy = null, implicitDrag = false, gustiness = 3, surfaceWind = null, seaFlow = null, richardsonCritical = 0.5, vonKarman = 0.4, searchTop = 0.5, stability = true, land = null, openSea = null, seaHumidity = 1, deckTop = null, deckGate = null, deckLayer = null, deckShare = null, deckEntrainment = null, deckEntrain = false, stratiform = null, buffers = null,
   entrainment: entrainmentOptions = {}, turbulence = 'moist', cloudTop: cloudTopOptions = {}, longwave = null, latentHeat = LATENT_HEAT, formDrag = null,
   countergradient = 0, surfaceHeat = null, surfaceEvaporation = null, velocityScale = 'holtslagBoville',
   diagnoseFirst = DIAGNOSE_FIRST, depositedHeat = null, depositedWater = null, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2, virtualDensity = false,
@@ -285,7 +285,7 @@ export function createBoundaryLayer(mesh, core, {
   };
   const heatCoefficient = (i) => (heatCoefficients ? heatCoefficients[i] : dragCoefficients ? dragCoefficients[i] : dragCoefficient);
   const regime = new Float64Array(regimeBuffer), cloudLayer = new Float64Array(cloudLayerBuffer), mixingTop = new Float64Array(mixingTopBuffer), cloudTopCooling = new Float64Array(coolingBuffer), radiativeVelocity = new Float64Array(velocityBuffer), decoupling = new Float64Array(decouplingBuffer);
-  const staticEnergy = new Float64Array(K), totalWater = new Float64Array(K);
+  const staticEnergy = new Float64Array(K), totalWater = new Float64Array(K), iceWater = new Float64Array(K);
   const entraining = efficiency > 0 || shear > 0;
   const vector = new Float64Array(3 * C), bottomVector = new Float64Array(3 * C), flowVector = seaFlow ? new Float64Array(3 * C) : null;
   const speed = new Float64Array(C), riPrev = new Float64Array(C), zPrev = new Float64Array(C);
@@ -575,7 +575,7 @@ export function createBoundaryLayer(mesh, core, {
     const buoyancy = surfaceBuoyancy(i, pi, theta, surfaceT, q);
     buoyancyFlux[i] = buoyancy;
     if (nonlocal) surfaceFluxes(i, pi, theta, surfaceT, q);
-    let surfaceDepth = depth[i] - zb, cumulusBase = -1;
+    let surfaceDepth = depth[i] - zb, cumulusBase = -1, surfaceLevel = -1;
     if (buoyancy > 0 && q && qc && cumulusDepth > 0) {
       const mixed = Math.cbrt(friction[i] ** 3 + 0.6 * buoyancy * Math.max(0, surfaceDepth));
       const level = theta[base] - latentHeat * qc[base] / (cp * exnerLayer[base]) + excessCoefficient * buoyancy * thetaV[base] / (g * mixed), total = q[base] + qc[base];
@@ -589,6 +589,7 @@ export function createBoundaryLayer(mesh, core, {
         const parcelTop = k >= kTop ? interfaceZ(k) : Infinity, cloudBase = interfaceZ(condensation);
         if (parcelTop - cloudBase <= cumulusDepth && parcelTop <= cloudTopHeight && parcelTop > surfaceDepth) {
           surfaceDepth = parcelTop;
+          surfaceLevel = k;
           depth[i] = zb + parcelTop;
         } else if (cumulusCapped && parcelTop - cloudBase > cumulusDepth) cumulusBase = cloudBase;
       }
@@ -596,12 +597,14 @@ export function createBoundaryLayer(mesh, core, {
     let top = -1, cooling = 0, runBottom = -1;
     if (longwave && q && qc) {
       for (let k = bottom; k > kTop; k--) {
-        if (interfaceZ(k - 1) > cloudTopHeight) break;
-        if (qc[k * C + i] > cloudThreshold && !(qc[(k - 1) * C + i] > cloudThreshold)) { top = k; break; }
-      }
-      if (top >= 0) {
-        for (let k = top; k <= bottom && qc[k * C + i] > cloudThreshold; k++) { cooling -= longwave[k * C + i]; runBottom = k; }
-        if (!(cooling > 0)) { top = -1; cooling = 0; runBottom = -1; }
+        const zTop = interfaceZ(k - 1);
+        if (zTop > cloudTopHeight) break;
+        if (surfaceLevel >= 0 ? k - 1 > surfaceLevel : zTop < surfaceDepth) continue;
+        if (qc[k * C + i] > cloudThreshold && !(qc[(k - 1) * C + i] > cloudThreshold)) {
+          let c = 0, rb = k;
+          for (let m = k; m <= bottom && qc[m * C + i] > cloudThreshold; m++) { c -= longwave[m * C + i]; rb = m; }
+          if (c > 0) { top = k; cooling = c; runBottom = rb; break; }
+        }
       }
     }
     let coupled = false, lowest = bottom, base0 = 0, cloudTopZ = 0;
@@ -613,10 +616,10 @@ export function createBoundaryLayer(mesh, core, {
       while (k <= bottom && parcelVirtual(level, total, k, i, pi) < thetaV[k * C + i] && !(capped && (k === bottom || interfaceZ(k) < floor))) k++;
       lowest = k - 1;
       base0 = k > bottom ? 0 : interfaceZ(k - 1);
-      coupled = !capped && (k > bottom || base0 <= surfaceDepth);
-      if (coupled) base0 = 0;
+      coupled = !capped && (k > bottom || (surfaceLevel >= 0 ? k - 1 >= surfaceLevel : base0 <= surfaceDepth));
+      if (coupled) { base0 = 0; lowest = bottom; }
     }
-    let h = coupled ? cloudTopZ : surfaceDepth;
+    let h = coupled ? Math.max(surfaceDepth, cloudTopZ) : surfaceDepth;
     depth[i] = zb + h;
     if (deckTop && deckTop[i] > 0) h = Math.max(h, deckTop[i] - zb);
     regime[i] = top >= 0 ? (coupled ? REGIME.COUPLED : REGIME.DECOUPLED) : buoyancy > 0 ? REGIME.SURFACE : REGIME.STABLE;
@@ -656,6 +659,17 @@ export function createBoundaryLayer(mesh, core, {
     } else if (buoyancy > 0 && h > 0) {
       entrainmentVelocity[i] = entrain(i, pi, theta, q, qc, surfaceInterface(h), bottom, h, buoyancy * h, sheared);
     }
+    if (deckEntrain && !deckLayer && deckTop && deckTop[i] > 0 && deckEntrainment && deckEntrainment[i] > 0) {
+      const kCap = surfaceInterface(h);
+      if (kCap >= kTop) {
+        const deckWe = deckEntrainment[i];
+        const deckCoeff = interfaceExchange(kCap, i, 0.5 * (density(pi, kCap, i, theta) + density(pi, kCap + 1, i, theta)), deckWe);
+        if (deckCoeff > mixing[kCap * C + i]) {
+          mixing[kCap * C + i] = deckCoeff;
+          if (deckWe > entrainmentVelocity[i]) entrainmentVelocity[i] = deckWe;
+        }
+      }
+    }
   }
 
   function solve(field, offset, stride, coefficient, coefficientStride, dt, columnMass, rate = null) {
@@ -686,13 +700,14 @@ export function createBoundaryLayer(mesh, core, {
     return true;
   }
 
-  function mixColumn(i, pi, theta, q, qc, dt) {
+  function mixColumn(i, pi, theta, q, qc, dt, cloudIce = null) {
     const coefficient = (scalarMixing || mixing).subarray(i), wet = moistScheme && q && qc;
     const latent = (idx) => (wet ? latentHeat * qc[idx] : 0), energy = (idx) => cp * exnerLayer[idx] * theta[idx] + geopotential[idx] - latent(idx);
     for (let k = kTop; k < K; k++) {
       const idx = k * C + i;
       staticEnergy[k] = energy(idx);
       if (wet) totalWater[k] = q[idx] + qc[idx];
+      if (cloudIce) iceWater[k] = cloudIce[idx];
     }
     if (nonlocal) carryNonlocal(staticEnergy, 0, 1, kinematicHeat[i], i, pi[i], dt, false);
     if (!solve(staticEnergy, 0, 1, coefficient, C, dt, pi[i])) return;
@@ -704,11 +719,13 @@ export function createBoundaryLayer(mesh, core, {
       if (q) solve(q, i, C, coefficient, C, dt, pi[i]);
       if (qc) solve(qc, i, C, coefficient, C, dt, pi[i]);
     }
+    if (cloudIce) solve(iceWater, 0, 1, coefficient, C, dt, pi[i]);
     for (let k = kTop; k < K; k++) {
       if (!((k > kTop && coefficient[(k - 1) * C] > 0) || (k < bottom && coefficient[k * C] > 0))) continue;
       const idx = k * C + i;
       theta[idx] += (staticEnergy[k] - energy(idx) - latent(idx)) / (cp * exnerLayer[idx]);
       if (wet) { q[idx] = totalWater[k]; qc[idx] = 0; }
+      if (cloudIce) cloudIce[idx] = iceWater[k];
     }
   }
 

@@ -7,7 +7,7 @@ import { longwaveTableFor, longwaveCores, LONGWAVE_CORES, LONGWAVE_CONSTANTS, GA
 import { ozoneWeights, ozoneAbove as climatologyAbove } from './ozone.module.js';
 import { ozoneAbsorptivity, visibleVaporAbsorptivity, nearInfraredVaporAbsorptivity, oxygenAbsorptivity, carbonDioxideAbsorptivity, nearInfraredBands, nearInfraredShielded, NEAR_INFRARED_MOLAR, VISIBLE_VAPOR_BANDS, pressureScaling, vaporScaling, OXYGEN, OZONE_CM_ATM, STP_DEPTH, OZONE_SHARES, OZONE_COEFFICIENTS, VAPOR_STRENGTH, VISIBLE_VAPOR } from './shortwaveGases.module.js';
 import { createLayered } from './layeredShortwave.module.js';
-import { AEROSOL_FIELD, AEROSOL_FIELDS, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, aerosolPhaseExponent, DEFAULT_AEROSOL, WAVELENGTHS, MIXED_DEPTH, aerosolTable, streamOptics, profileFractions } from '../aerosol.module.js';
+import { AEROSOL_FIELD, AEROSOL_FIELDS, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, aerosolPhaseExponent, aerosolDropletRadius, DEFAULT_AEROSOL, WAVELENGTHS, MIXED_DEPTH, aerosolTable, streamOptics, profileFractions } from '../aerosol.module.js';
 import { AEROSOL_SPECTRA } from './aerosolSpectra.module.js';
 export const STEFAN_BOLTZMANN = 5.670374419e-8;
 export const SOLAR_CONSTANT = 1362;
@@ -761,7 +761,7 @@ export function createRadiation(mesh, core, {
   exchangeCoefficient = SEA_DRAG, exchangeCoefficients = null, referenceCoefficients = null, surfaceLayer = false, seaHumidity = 1, gustiness = 3, virtualDensity = false, seaIceTile = null, latentHeat = LATENT_HEAT, vaporCoupling = 0.55, skylight = 0, clearSkyPass = false, buffers = null,
   longwaveScheme = 'correlated', longwaveOverlap = 'exponentialRandom', traceCloudPath = null, longwaveLines = 'voigt', solarGases = 'clirad', nearInfrared = 'bands', carbonDioxide = GREENHOUSE_GASES.carbonDioxide, methane = GREENHOUSE_GASES.methane, nitrousOxide = GREENHOUSE_GASES.nitrousOxide, ozone = 'afgl', ozoneColumn = OZONE_COLUMN, ozoneProfile = null, vaporStrength = VAPOR_STRENGTH,
   rayleighBands = RAYLEIGH_BANDS, rayleighDepth = null, nearInfraredRayleigh = NEAR_INFRARED_RAYLEIGH, upwardAbsorption = true, visibleFraction = VISIBLE_FRACTION, landAerosol = LAND_AEROSOL, seaAerosol = SEA_AEROSOL, aerosolAlbedo = 0.95, aerosolAsymmetry = 0.7, aerosolHeight = 2000, aerosol = DEFAULT_AEROSOL, aerosolScale = 1, aerosolFields = null, land = null, iceSheet = null, longwaveTable = null,
-  liquidTemperature = CLOUD_OPTICS.liquidTemperature, iceTemperature = CLOUD_OPTICS.iceTemperature, phaseExponent = CLOUD_OPTICS.phaseExponent, aerosolPhase = aerosol === 'mac' || aerosol === 'prognostic', seaDropletRadius = CLOUD_OPTICS.seaDropletRadius, landDropletRadius = CLOUD_OPTICS.landDropletRadius,
+  liquidTemperature = CLOUD_OPTICS.liquidTemperature, iceTemperature = CLOUD_OPTICS.iceTemperature, phaseExponent = CLOUD_OPTICS.phaseExponent, aerosolPhase = aerosol === 'mac' || aerosol === 'prognostic', aerosolDroplet = false, overcastFix = false, buoyancyLengthWind = false, deckSolarFix = false, deckFix = false, correlatedSpread = false, smoothStandDown = false, cumulusSubcolumn = false, seaDropletRadius = CLOUD_OPTICS.seaDropletRadius, landDropletRadius = CLOUD_OPTICS.landDropletRadius,
   liquidInfrared = CLOUD_OPTICS.liquidInfrared, diffusivity = CLOUD_OPTICS.diffusivity, iceFitWarmest = CLOUD_OPTICS.iceFitWarmest, iceFitColdest = CLOUD_OPTICS.iceFitColdest, radiationEvery = 1, cloudPhase = 'ramp',
 } = {}) {
   const { K, C, dSigma, sigmaMid, cp, R, g, kappa, exnerLayer, exnerLower, geopotential, piSigmaDot, p0 } = core.diagnostics;
@@ -810,6 +810,8 @@ export function createRadiation(mesh, core, {
   const emissivity = new Float64Array(K);
   const cloudEmissivity = new Float64Array(K);
   const layerCover = new Float64Array(K).fill(1);
+  const cuWaterLayer = new Float64Array(K), cuCoverLayer = new Float64Array(K);
+  const cuSky = { absorbed: 0, down: 0, direct: 0, reflectance: 0, cloud: 0, visibleEscape: 0, restEscape: 0, visibleReflectance: 0 };
   let cumulusCover = null, cumulusWater = null, condensing = null;
   const saturated = { qs: 0, slope: 0, liquid: 1 };
   const clearSky = { absorbed: 0, down: 0, direct: 0, reflectance: 0, cloud: 0, visibleEscape: 0, restEscape: 0, visibleReflectance: 0 };
@@ -903,7 +905,7 @@ export function createRadiation(mesh, core, {
   }
   const liftShare = new Float64Array(K), callSun = [], callSunlight = { beam: 0, mu: 0 };
   let now = 0, callKey = null;
-  let boundaryRegime = null, boundaryTop = null, boundaryBuoyancy = null;
+  let boundaryRegime = null, boundaryTop = null, boundaryBuoyancy = null, boundaryFriction = null;
   const lowCover = new Float64Array(C), lowWater = new Float64Array(C);
   const ceilingJump = ceilingInversion ?? minimumInversion;
   const entraining = stratusIndex === 'ectei';
@@ -912,6 +914,11 @@ export function createRadiation(mesh, core, {
   const temperature = new Float64Array(K);
   if (typeof aerosolPhase !== 'boolean') throw new Error(`aerosolPhase is true or false, not ${aerosolPhase}`);
   if (aerosolPhase && !mac) throw new Error("aerosolPhase needs aerosol 'mac'");
+  if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
+  if (aerosolDroplet && !mac) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
+  for (const [name, flag] of [['overcastFix', overcastFix], ['buoyancyLengthWind', buoyancyLengthWind], ['deckSolarFix', deckSolarFix], ['deckFix', deckFix], ['correlatedSpread', correlatedSpread]]) {
+    if (typeof flag !== 'boolean') throw new Error(`${name} is true or false, not ${flag}`);
+  }
   if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
   const inpScale = aerosol === 'prognostic' ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, inpSaltFloor = aerosol === 'prognostic' ? SALT_ABSORPTION_FLOOR : 0;
   const optics = { liquidTemperature, iceTemperature, phaseExponent, seaDropletRadius, landDropletRadius, liquidInfrared, diffusivity, iceFitWarmest, iceFitColdest };
@@ -1261,7 +1268,7 @@ export function createRadiation(mesh, core, {
     const lifted = regime === REGIME.SURFACE || regime === REGIME.DECOUPLED;
     const capping = prognosticHeight || lifted ? inversionLayer(i, surface, depth) : -1;
     const reconstructed = subgridInversion && capping >= 2 ? subgridJump(i, capping, interfaceHeight, theta, q, qc) : null;
-    const ceiling = reconstructed ? reconstructed.height : prognosticHeight && capping >= 0 ? (geopotential[capping * C + i] - surface) / g - 1 : Infinity;
+    const ceiling = reconstructed ? reconstructed.height : prognosticHeight && capping >= 0 ? (deckFix ? interfaceHeight(capping + 1) - 1 : (geopotential[capping * C + i] - surface) / g - 1) : Infinity;
     const standDown = lifted && !(capping >= 0 && interfaceHeight(capping + 1) <= cumulusCeiling);
     const resting = deckRest !== 'depth' && regime !== REGIME.COUPLED && !standDown && ceiling < shadow.maximumHeight ? ceiling : depth;
     const h = prognosticHeight && mlmHeight[i] > 0 && !(deckReentry && !(mlmGate[i] > UNDECIDED)) ? shadow.bound(mlmHeight[i], depth, ceiling) : prognosticHeight ? resting : depth;
@@ -1314,7 +1321,7 @@ export function createRadiation(mesh, core, {
     budget.mlmThetaL = start.thetaL; budget.mlmTotalWater = start.qt; budget.mlmThetaLAbove = thetaLAbove; budget.mlmTotalWaterAbove = qtAbove;
     let now = sinking && !standDown ? shadow.diagnose(start, forcing) : null;
     const pass = sinking && !standDown && (deckRegime === 'boundaryLayer' ? boundaryRegime !== null && boundaryRegime[i] === REGIME.COUPLED : now.virtualJump >= minimumInversion) ? 1 : 0;
-    const gate = standDown ? 0 : gateMemory > 0 ? mlmGate[i] - (pass - mlmGate[i]) * Math.expm1(-dt / gateMemory) : pass;
+    const gate = standDown && !smoothStandDown ? 0 : gateMemory > 0 ? mlmGate[i] - (pass - mlmGate[i]) * Math.expm1(-dt / gateMemory) : pass;
     mlmGate[i] = gate;
     if (!(gate > UNDECIDED || (gate === UNDECIDED && pass === 1)) || deckBypass) return rest();
     now ??= shadow.diagnose(start, forcing);
@@ -1459,9 +1466,26 @@ export function createRadiation(mesh, core, {
     }
     if (n > 1) { gradientQ /= n; gradientL /= n; gradientV /= n; }
     const surface = geopotential[bottom] - cp * thetaV[bottom] * (exnerLower[bottom] - exnerLayer[bottom]), z = (geopotential[idx] - surface) / g;
-    const stable = boundaryBuoyancy !== null && !(boundaryBuoyancy[i] > 0);
-    let length = 0.4 * z / (1 + 0.4 * z / (stable ? stableMixingLength : mixingLength));
-    if (buoyancyLength !== null && boundaryBuoyancy !== null && !stable && gradientV > 0) length = Math.min(length, buoyancyLength * Math.cbrt(boundaryBuoyancy[i] * Math.max(0, mixedDepth)) * Math.sqrt(thetaVirtual / (g * gradientV)));
+    let length;
+    if (buoyancyLengthWind) {
+      const uStar = boundaryFriction !== null ? boundaryFriction[i] : 0;
+      const b0 = boundaryBuoyancy !== null ? boundaryBuoyancy[i] : 0;
+      const zeta = b0 < 0 && uStar > 0 ? -0.4 * z * b0 / (uStar * uStar * uStar) : 0;
+      const phim = zeta <= 1 ? 1 + 5 * zeta : 5 + zeta;
+      length = 0.4 * z / (phim + 0.4 * z / mixingLength);
+      if (buoyancyLength !== null && boundaryBuoyancy !== null && gradientV > 0) {
+        const zAbove = (geopotential[idx] - geopotential[bottom]) / g;
+        const ue = mixingDepth > 0 ? uStar * Math.max(0, 1 - zAbove / mixingDepth) : 0;
+        const wm = Math.cbrt(ue * ue * ue + Math.max(0, b0) * Math.max(0, mixedDepth));
+        length = Math.min(length, buoyancyLength * wm * Math.sqrt(thetaVirtual / (g * gradientV)));
+      }
+    } else {
+      const stable = boundaryBuoyancy !== null && !(boundaryBuoyancy[i] > 0);
+      length = 0.4 * z / (1 + 0.4 * z / (stable ? stableMixingLength : mixingLength));
+      if (buoyancyLength !== null && boundaryBuoyancy !== null && !stable && gradientV > 0) {
+        length = Math.min(length, buoyancyLength * Math.cbrt(boundaryBuoyancy[i] * Math.max(0, mixedDepth)) * Math.sqrt(thetaVirtual / (g * gradientV)));
+      }
+    }
     const spread = Math.max(varianceFloor * qs, varianceScale * length * a * Math.abs(gradientQ - ex * slope * gradientL));
     return varianceRule === 'water' ? heldCover(water, spread) : varianceCover(a * (total - qs), spread);
   }
@@ -1471,6 +1495,7 @@ export function createRadiation(mesh, core, {
     if (condensing !== null && condensing.uniform) {
       cloudSaturation(theta[idx] * exnerLayer[idx] - latentHeat * water / cp, pressure, condensing.iceSaturation, condensing.liquidTemperature, condensing.iceTemperature, saturated, optics.phaseExponent);
       const a = 1 / (1 + latentHeat * saturated.slope / cp), bound = Math.min(a * (1 - rhc) * saturated.qs, Math.max(water, overcastWater));
+      if (overcastFix) return Math.min(1, Math.max(coverFloor, uniformCover(water, bound)));
       return Math.min(1, Math.max(coverFloor, (a * (Math.max(0, q[idx]) + water - saturated.qs) + bound) / (2 * bound)));
     }
     const qs = saturationHumidity(theta[idx] * exnerLayer[idx], pressure), excess = Math.max(0, q[idx]) + water - qs;
@@ -1487,6 +1512,11 @@ export function createRadiation(mesh, core, {
    */
   function column(i, pi, theta, surfaceT, windSpeed, tau0 = tauCell[i], sunlight, qAir = null, q = null, qc = null, surfaceAlbedo = albedo, diffuseAlbedo = surfaceAlbedo, wetness = 1, exchangeCoefficientAt = exchangeCoefficient, openSea = 0, mixedDepth = 0, dt = 0, mixingDepth = 0, part = 'all') {
     if (aerosolPhase && macFields && phaseExponent !== 1) optics.phaseExponent = aerosolPhaseExponent(macFields, C, i, phaseExponent, inpScale, inpSaltFloor);
+    if (aerosolDroplet && macFields) {
+      const r = aerosolDropletRadius(macFields, C, i, continental[i] === 1, seaDropletRadius);
+      optics.seaDropletRadius = r;
+      optics.landDropletRadius = r;
+    }
     let beam, mu;
     if (sunlight === undefined) { beam = insolation(i); mu = beam / strength; }
     else if (sunlight === 0) { beam = 0; mu = 0; }
@@ -1544,8 +1574,9 @@ export function createRadiation(mesh, core, {
       downPath = path;
     }
     let cloudPath = 0, cloudDepth = 0, columnCover = 0, block = 0, clearColumn = 1, inversionShare = 0, lowBlock = 0, lowClear = 1, lowMaximum = 0, lowPath = 0;
+    let cuFraction = 0, cuPath = 0, cuDepth = 0;
     let previous = 0, cumulative = 0, lowPrevious = 0, lowCumulative = 0;
-    let inside = 0, outside = 1, depthIn = 0, depthOut = 0, squareIn = 0, squareOut = 0, pathIn = 0, pathOut = 0;
+    let inside = 0, outside = 1, depthIn = 0, depthOut = 0, squareIn = 0, squareOut = 0, pathIn = 0, pathOut = 0, covIn = 0, covOut = 0;
     if (qAir !== null) {
       const lcl = liftingCondensationLevel(airTemperature, qAir, pi * sigmaMid[bottom], kappa);
       if (lcl) {
@@ -1573,7 +1604,7 @@ export function createRadiation(mesh, core, {
       layerCover[k] = 1;
       if (cloudCover === 'pdf' && q !== null && cloudWater[k] > 0 && boundaryCover === 'variance' && (geopotential[idx] - geopotential[bottom * C + i]) / g < mixingDepth) {
         layerCover[k] = Math.min(1, Math.max(coverFloor, turbulentCover(i, k, pi, theta, q, qc, mixingDepth, mixedDepth)));
-        if (stratiform > 0) layerCover[k] = (1 - stratiform) * layerCover[k] + stratiform * overcastCover(idx, k, pi, theta, q, qc, boundaryCriticalHumidity);
+        if (stratiform > 0 && (!overcastFix || pi * sigmaMid[k] > LOW_CLOUD_PRESSURE)) layerCover[k] = (1 - stratiform) * layerCover[k] + stratiform * overcastCover(idx, k, pi, theta, q, qc, boundaryCriticalHumidity);
       } else if (cloudCover === 'pdf' && q !== null && cloudWater[k] > 0) {
         const inside = (geopotential[idx] - geopotential[bottom * C + i]) / g < mixedDepth;
         const qs = saturationHumidity(theta[idx] * exnerLayer[idx], pi * sigmaMid[k]), water = Math.max(0, qc[idx]), excess = Math.max(0, q[idx]) + water - qs;
@@ -1585,19 +1616,28 @@ export function createRadiation(mesh, core, {
           rhc = criticalHumidityAt(pressure, pi, condensing.surfaceCriticalHumidity, condensing.topCriticalHumidity, condensing.criticalExponent);
           layerCover[k] = Math.min(1, Math.max(coverFloor, uniformCover(water, (1 - rhc) * saturated.qs / (1 + latentHeat * saturated.slope / cp))));
         } else layerCover[k] = Math.min(1, Math.max(coverFloor, (excess + width) / (2 * width)));
-        if (stratiform > 0) layerCover[k] = (1 - stratiform) * layerCover[k] + stratiform * overcastCover(idx, k, pi, theta, q, qc, rhc);
+        if (stratiform > 0 && (!overcastFix || pi * sigmaMid[k] > LOW_CLOUD_PRESSURE)) layerCover[k] = (1 - stratiform) * layerCover[k] + stratiform * overcastCover(idx, k, pi, theta, q, qc, rhc);
       }
-      const cumulus = cumulusCover !== null ? cumulusCover[idx] * cumulusWater[idx] * (pi * dSigma[k] / g) * (cloudMask ? cloudMask.cumulus[k] : 1) : 0;
+      const cuCover = cumulusCover !== null ? cumulusCover[idx] : 0;
+      const cumulus = cumulusCover !== null ? cuCover * cumulusWater[idx] * (pi * dSigma[k] / g) * (cloudMask ? cloudMask.cumulus[k] : 1) : 0;
+      cuCoverLayer[k] = cumulus > 0 ? cuCover : 0;
+      cuWaterLayer[k] = cumulus;
       if (cumulus > 0) {
-        layerCover[k] = cloudWater[k] > 0 ? Math.max(layerCover[k], cumulusCover[idx]) : cumulusCover[idx];
-        cloudWater[k] += cumulus;
-        cloudPath += cumulus;
+        if (cumulusSubcolumn) {
+          if (cuCover > cuFraction) cuFraction = cuCover;
+          cuPath += cumulus;
+          cuDepth += (graySolar ? cloudScattering : solarDepth[k]) * cumulus;
+        } else {
+          layerCover[k] = cloudWater[k] > 0 ? Math.max(layerCover[k], cuCover) : cuCover;
+          cloudWater[k] += cumulus;
+          cloudPath += cumulus;
+        }
       }
       if (memory && cloudWater[k] > 0) {
         if (cloudIce === null) throw new Error("cloudPhase 'memory' needs moist.iceDeposition and the model's cloudIceShare");
         const temperatureK = theta[idx] * exnerLayer[idx], ramped = liquidShare(temperatureK, optics);
         const resolvedShare = ramped <= 0 || ramped >= 1 ? ramped : 1 - cloudIce[idx];
-        const share = (resolvedWater * resolvedShare + cumulus * ramped) / cloudWater[k];
+        const share = cumulusSubcolumn ? resolvedShare : (resolvedWater * resolvedShare + cumulus * ramped) / cloudWater[k];
         cloudOptics(temperatureK, continental[i] === 1, optics, layerOptics, share);
         solarDepth[k] = layerOptics.solar;
         infrared[k] = layerOptics.infrared;
@@ -1605,7 +1645,7 @@ export function createRadiation(mesh, core, {
       }
       cloudDepth += solarDepth[k] * cloudWater[k];
       let seen = cloudCover === 'pdf' && cloudWater[k] > 0 ? layerCover[k] * -Math.expm1(-cloudWater[k] / VISIBLE_PATH) : 0;
-      if (cumulus > 0 && cloudCover === 'pdf') seen = Math.max(seen, cumulusCover[idx] * -Math.expm1(-cumulus / (cumulusCover[idx] * VISIBLE_PATH)));
+      if (!cumulusSubcolumn && cumulus > 0 && cloudCover === 'pdf') seen = Math.max(seen, cuCover * -Math.expm1(-cumulus / (cuCover * VISIBLE_PATH)));
       if (seen > 0) block = Math.max(block, seen);
       if (block > 0 && (!(seen > 0) || k === K - 1)) { clearColumn *= 1 - block; columnCover = Math.max(columnCover, block); block = 0; }
       if (exponential) {
@@ -1620,13 +1660,16 @@ export function createRadiation(mesh, core, {
           const depth = seen > 0 ? (graySolar ? cloudScattering : solarDepth[k]) * cloudWater[k] / seen : 0, water = seen > 0 ? cloudWater[k] / seen : 0;
           const nowIn = inside * stay + outside * start, carried = depthIn * stay + depthOut * start;
           const squareCarried = squareIn * stay + squareOut * start, pathCarried = pathIn * stay + pathOut * start;
+          const covCarried = alpha * (covIn * stay + covOut * start);
           outside = inside * (1 - stay) + outside * (1 - start);
           depthOut = depthIn * (1 - stay) + depthOut * (1 - start);
           squareOut = squareIn * (1 - stay) + squareOut * (1 - start);
           pathOut = pathIn * (1 - stay) + pathOut * (1 - start);
-          squareIn = squareCarried + 2 * depth * carried + (1 + cloudSpread * cloudSpread) * depth * depth * nowIn;
+          covOut = alpha * (covIn * (1 - stay) + covOut * (1 - start));
+          squareIn = squareCarried + 2 * depth * (carried + (correlatedSpread ? cloudSpread * covCarried : 0)) + (1 + cloudSpread * cloudSpread) * depth * depth * nowIn;
           depthIn = carried + depth * nowIn;
           pathIn = pathCarried + water * nowIn;
+          covIn = covCarried + cloudSpread * depth * nowIn;
           inside = nowIn;
         }
         cumulative = overlapped(cumulative, previous, seen, alpha);
@@ -1634,7 +1677,7 @@ export function createRadiation(mesh, core, {
         if (pi * sigmaMid[k] > LOW_CLOUD_PRESSURE) { lowCumulative = overlapped(lowCumulative, lowPrevious, seen, alpha); lowPrevious = seen; }
       }
       if (pi * sigmaMid[k] > LOW_CLOUD_PRESSURE) {
-        lowPath += cloudWater[k];
+        lowPath += cloudWater[k] + (cumulusSubcolumn ? cuWaterLayer[k] : 0);
         if (seen > 0) lowBlock = Math.max(lowBlock, seen);
         if (lowBlock > 0 && (!(seen > 0) || k === K - 1)) { lowClear *= 1 - lowBlock; lowMaximum = Math.max(lowMaximum, lowBlock); lowBlock = 0; }
       }
@@ -1739,7 +1782,7 @@ export function createRadiation(mesh, core, {
       }
       layeredColumn.airmass = 35 / Math.sqrt(1224 * mu * mu + 1); layeredColumn.pressureScale = light.pressure; layeredColumn.aerosol = aerosolCell[i]; layeredColumn.aerosolLayers = macLayers;
       layeredColumn.surfaceAlbedo = surfaceAlbedo; layeredColumn.diffuseAlbedo = diffuseAlbedo;
-      layeredCloud.count = count; layeredCloud.cover = columnCover; layeredCloud.reLiquid = continental[i] === 1 ? landDropletRadius : seaDropletRadius;
+      layeredCloud.count = count; layeredCloud.cover = columnCover; layeredCloud.reLiquid = continental[i] === 1 ? optics.landDropletRadius : optics.seaDropletRadius;
       layeredCloud.nodes = columns ? lognormalNodes(columnVariance) : UNIT_NODE;
       layered.solve(layeredColumn);
       const { clear, cloudy } = layered;
@@ -1748,6 +1791,7 @@ export function createRadiation(mesh, core, {
       budget.layeredClearAbsorbed = beam * (clear.surface + clearHeat); budget.layeredClearSurface = beam * clear.surface;
       for (let k = 0; k < K; k++) layeredHeat[k] = cloudy.heat[k] - clear.heat[k];
       layeredStep.surface = cloudy.surface - clear.surface; layeredStep.reflected = cloudy.reflected - clear.reflected; layeredStep.down = cloudy.down - clear.down; layeredStep.direct = cloudy.direct - clear.direct;
+      layeredStep.clearDirect = clear.direct; layeredStep.cloudyDirect = cloudy.direct;
       layeredStep.active = true;
     }
     if (shield.active) {
@@ -1780,8 +1824,13 @@ export function createRadiation(mesh, core, {
         }
       }
       if (shadow && q) {
+        let deckRate = clearShare;
+        if ((deckFix || deckSolarFix) && cloudPath > 0) {
+          shortwave(probe, graySolar ? cloudScattering * cloudPath : cloudDepth, Math.exp(-cloudSolarAbsorption * cloudPath), mu, surfaceAlbedo, diffuseAlbedo);
+          deckRate = incident * probe.cloud / cloudPath;
+        }
         deckLight.incident = incident; deckLight.mu = mu; deckLight.direct = surfaceAlbedo; deckLight.diffuse = diffuseAlbedo;
-        deckLight.path = cloudPath; deckLight.depth = cloudDepth; deckLight.layer = cloudWater[stratusLayer]; deckLight.clear = clearShare * cloudWater[stratusLayer]; deckLight.rate = clearShare; deckLight.unit = (memory ? rampSolar : solarDepth)[stratusLayer];
+        deckLight.path = cloudPath; deckLight.depth = cloudDepth; deckLight.layer = cloudWater[stratusLayer]; deckLight.clear = deckRate * cloudWater[stratusLayer]; deckLight.rate = deckRate; deckLight.unit = (memory ? rampSolar : solarDepth)[stratusLayer];
         if (shadowDeck(i, pi, theta, q, qc, mixedDepth, sensible, evaporation, dt, stratusSolar ? deckAbsorption : null)) {
           fraction = budget.mlmCover * openSea;
           if (fraction > 0) deck = Math.min(stratusWaterMax, budget.mlmWater);
@@ -1796,7 +1845,9 @@ export function createRadiation(mesh, core, {
     if (part === 'deck') {
       budget.sensibleHeat = sensible;
       budget.evaporation = evaporation;
-      budget.cloudCover = cloudPath > 0 ? columnCover : 0;
+      const resolvedCover = cloudPath > 0 ? columnCover : 0;
+      const deckCuFrac = cumulusSubcolumn && cuPath > 0 ? cuFraction : 0;
+      budget.cloudCover = deckCuFrac > 0 ? 1 - (1 - resolvedCover) * (1 - deckCuFrac) : resolvedCover;
       const lowResolved = cloudCover !== 'pdf' ? (lowPath > 0 ? 1 : 0) : exponential ? lowCumulative : cloudOverlap === 'maximumRandom' ? 1 - lowClear : lowMaximum;
       budget.lowCover = 1 - (1 - lowResolved) * (1 - fraction);
       budget.lowWater = lowPath + fraction * (deck - replacedLow);
@@ -1812,8 +1863,17 @@ export function createRadiation(mesh, core, {
       const mass = pi * dSigma[k] / g;
       emissivity[k] = 1 - Math.exp(coupled ? -vaporCoupling * Math.max(0, q[k * C + i]) * mass : -tau0 * shape[k]);
       const water = cloudWater[k];
-      cloudEmissivity[k] = water > 0 ? layerCover[k] * (1 - transmitted(infrared[k] * water / layerCover[k])) : 0;
-      if (deck > 0 && k === deckK) cloudEmissivity[k] = fraction * (1 - transmitted(memory ? infrared[k] * (k >= replaced ? 0 : water) + rampInfrared[k] * deck : infrared[k] * ((k >= replaced ? 0 : water) + deck))) + (1 - fraction) * cloudEmissivity[k];
+      if (cumulusSubcolumn && cuWaterLayer[k] > 0) {
+        const wC = cuWaterLayer[k], fC = cuCoverLayer[k], ir = infrared[k], cuIr = memory ? rampInfrared[k] : ir;
+        if (water > 0) {
+          const fR = layerCover[k], fBoth = Math.min(fR, fC);
+          cloudEmissivity[k] = fBoth * (1 - transmitted(ir * water / fR + cuIr * wC / fC)) + (fR - fBoth) * (1 - transmitted(ir * water / fR)) + (fC - fBoth) * (1 - transmitted(cuIr * wC / fC));
+        } else cloudEmissivity[k] = fC * (1 - transmitted(cuIr * wC / fC));
+      } else {
+        cloudEmissivity[k] = water > 0 ? layerCover[k] * (1 - transmitted(infrared[k] * water / layerCover[k])) : 0;
+      }
+      const totalLayerWater = water + (cumulusSubcolumn ? cuWaterLayer[k] : 0);
+      if (deck > 0 && k === deckK) cloudEmissivity[k] = fraction * (1 - transmitted(memory ? infrared[k] * (k >= replaced ? 0 : water) + rampInfrared[k] * ((cumulusSubcolumn && k < replaced ? cuWaterLayer[k] : 0) + deck) : infrared[k] * ((k >= replaced ? 0 : totalLayerWater) + deck))) + (1 - fraction) * cloudEmissivity[k];
       else if (k >= replaced) cloudEmissivity[k] *= 1 - fraction;
       const clear = 1 - cloudEmissivity[k];
       vaporEmissivity[k] = 1 - (1 - emissivity[k]) * clear;
@@ -1843,6 +1903,23 @@ export function createRadiation(mesh, core, {
       for (const key of SHORTWAVE_KEYS) sky[key] = clearSky[key];
       clearShare = 0;
     }
+    const cuActive = cumulusSubcolumn && cuFraction > 0 && cuPath > 0;
+    const cuFrac = cuActive ? cuFraction : 0;
+    let cuShare = 0;
+    if (cuActive) {
+      const cuInPath = cuPath / cuFrac, cuInDepth = cuDepth / cuFrac, cuAbsPath = 0.3 * -Math.expm1(-cuInPath / 0.3);
+      if (cloudColumns) {
+        const resolved = columns ? columnCover : 0;
+        cloudyColumns(cuSky, spreadNodes, cuInDepth, cuAbsPath, mu, surfaceAlbedo, diffuseAlbedo, 1 - resolved);
+        if (resolved > 0) {
+          const both = columnDepth + cuInDepth, variance = (columnVariance * columnDepth * columnDepth + cloudSpread * cloudSpread * cuInDepth * cuInDepth) / (both * both);
+          cloudyColumns(cuSky, lognormalNodes(variance), both, Math.min(0.35, columnPath + cuAbsPath), mu, surfaceAlbedo, diffuseAlbedo, resolved, true);
+        }
+      } else shortwave(cuSky, graySolar ? cloudScattering * (cloudPath + cuInPath) : cloudDepth + cuInDepth, Math.exp(-cloudSolarAbsorption * Math.min(0.35, cloudPath + cuAbsPath)), mu, surfaceAlbedo, diffuseAlbedo);
+      cuShare = cuFrac * incident * cuSky.cloud / (cloudPath + cuInPath);
+      clearShare *= 1 - cuFrac;
+      for (const key of SHORTWAVE_KEYS) sky[key] = cuFrac * cuSky[key] + (1 - cuFrac) * sky[key];
+    }
     if (deck > 0) {
       const over = replaced < K, path = over ? abovePath[replaced] : cloudPath, total = path + deck, deckDepth = (graySolar ? cloudScattering : (memory ? rampSolar : solarDepth)[deckK]) * deck;
       if (cloudColumns) {
@@ -1862,6 +1939,7 @@ export function createRadiation(mesh, core, {
       } else shortwave(decked, graySolar ? cloudScattering * total : (over ? aboveSolar[replaced] : cloudDepth) + (memory ? rampSolar : solarDepth)[deckK] * deck, Math.exp(-cloudSolarAbsorption * total), mu, surfaceAlbedo, diffuseAlbedo);
       deckShare = fraction * incident * decked.cloud / total;
       clearShare *= 1 - fraction;
+      cuShare *= 1 - fraction;
       sky.absorbed = fraction * decked.absorbed + (1 - fraction) * sky.absorbed;
       sky.down = fraction * decked.down + (1 - fraction) * sky.down;
       sky.direct = fraction * decked.direct + (1 - fraction) * sky.direct;
@@ -1874,7 +1952,7 @@ export function createRadiation(mesh, core, {
     let cloudHeating = 0;
     if (incident > 0 && sky.cloud > 0) {
       for (let k = 0; k < K; k++) {
-        const kept = k >= replaced ? 0 : cloudWater[k], share = clearShare * cloudWater[k] + deckShare * (k === deckK ? kept + deck : kept);
+        const kept = k >= replaced ? 0 : cloudWater[k], share = clearShare * cloudWater[k] + (cuShare > 0 ? cuShare * (cloudWater[k] + cuWaterLayer[k] / cuFrac) : 0) + deckShare * (k === deckK ? kept + deck : kept);
         netFlux[k] += share;
         cloudHeating += share;
       }
@@ -1895,7 +1973,7 @@ export function createRadiation(mesh, core, {
     }
     let shieldHeating = 0;
     if (shield.active) {
-      const weight = (1 - fraction) * columnCover;
+      const weight = (1 - fraction) * (1 - cuFrac) * columnCover;
       for (let k = 0; k < K; k++) {
         const downward = nearInfraredTaken[k] - (k > 0 ? nearInfraredTaken[k - 1] : 0);
         const change = k >= shield.top
@@ -1905,9 +1983,9 @@ export function createRadiation(mesh, core, {
         shieldHeating += weight * change;
       }
     }
-    let layeredHeating = 0, layeredClouds = 0, layeredSurface = 0, layeredDown = 0, layeredDirect = 0, layeredReflected = 0;
+    let layeredHeating = 0, layeredClouds = 0, layeredSurface = 0, layeredDown = 0, layeredDirectFactor = 1, layeredReflected = 0;
     if (layeredStep.active) {
-      const weight = beam * (1 - fraction) * columnCover;
+      const weight = beam * (1 - fraction) * (1 - cuFrac) * columnCover;
       for (let k = 0; k < K; k++) {
         const change = weight * layeredHeat[k];
         netFlux[k] += change;
@@ -1915,7 +1993,7 @@ export function createRadiation(mesh, core, {
         if (cloudWater[k] > 0) layeredClouds += change;
       }
       layeredSurface = Math.max(weight * layeredStep.surface, -incident * sky.absorbed); layeredDown = Math.max(weight * layeredStep.down, -incident * sky.down);
-      layeredDirect = Math.max(weight * layeredStep.direct, -incident * sky.direct); layeredReflected = weight * layeredStep.reflected;
+      layeredDirectFactor = 1 - columnCover * (1 - (layeredStep.clearDirect > 0 ? layeredStep.cloudyDirect / layeredStep.clearDirect : 0)); layeredReflected = weight * layeredStep.reflected;
     }
     const absorbedSolar = incident * sky.absorbed + layeredSurface;
     beforeBands.set(netFlux);
@@ -1929,10 +2007,11 @@ export function createRadiation(mesh, core, {
       }
       if (chained) {
         for (let k = 0; k < K; k++) {
-          const water = cloudWater[k], decked = deck > 0 && k === deckK;
-          chainCover[k] = water > 0 && !decked ? layerCover[k] * (k >= replaced ? 1 - fraction : 1) : 0;
-          chainCloud[k] = chainCover[k] > 0 ? (cloudSpread > 0 ? 1 - transmitted(infrared[k] * water / layerCover[k]) : -Math.expm1(-infrared[k] * water / layerCover[k])) : 0;
-          if (traceCloudPath !== null && chainCover[k] > 0 && water < layerCover[k] * traceCloudPath) { const kept = Math.max(water / (layerCover[k] * traceCloudPath), Math.min(1, TRACE_CHAIN_FLOOR / chainCover[k])); chainCloud[k] /= kept; chainCover[k] *= kept; }
+          const water = cloudWater[k], wC = cumulusSubcolumn ? cuWaterLayer[k] : 0, totalW = water + wC, decked = deck > 0 && k === deckK;
+          const fUnion = cumulusSubcolumn ? (water > 0 && wC > 0 ? Math.max(layerCover[k], cuCoverLayer[k]) : water > 0 ? layerCover[k] : cuCoverLayer[k]) : layerCover[k];
+          chainCover[k] = totalW > 0 && !decked ? fUnion * (k >= replaced ? 1 - fraction : 1) : 0;
+          chainCloud[k] = chainCover[k] > 0 ? (cumulusSubcolumn ? cloudEmissivity[k] / chainCover[k] : cloudSpread > 0 ? 1 - transmitted(infrared[k] * water / layerCover[k]) : -Math.expm1(-infrared[k] * water / layerCover[k])) : 0;
+          if (traceCloudPath !== null && chainCover[k] > 0 && totalW < fUnion * traceCloudPath) { const kept = Math.max(totalW / (fUnion * traceCloudPath), Math.min(1, TRACE_CHAIN_FLOOR / chainCover[k])); chainCloud[k] /= kept; chainCover[k] *= kept; }
           chainOutside[k] = decked ? cloudEmissivity[k] : 0;
           clearShareInverse[k] = chainCover[k] < 1 ? 1 / (1 - chainCover[k]) : 0;
           cloudShareInverse[k] = chainCover[k] > 0 ? 1 / chainCover[k] : 0;
@@ -2018,9 +2097,10 @@ export function createRadiation(mesh, core, {
     budget.insolation = beam;
     budget.reflectedSolar = shield.active || layeredStep.active ? beam - budget.absorbedSolar : incident - absorbedSolar - cloudHeating - upwardHeating;
     budget.surfaceShortwave = incident * sky.down + layeredDown;
-    budget.surfaceDirect = incident * sky.direct + layeredDirect;
+    budget.surfaceDirect = layeredStep.active ? Math.min(budget.surfaceShortwave, Math.max(0, incident * sky.direct * layeredDirectFactor)) : incident * sky.direct;
     budget.cloudReflectance = sky.reflectance + (layeredStep.active ? layeredReflected / incident : 0);
-    budget.cloudCover = cloudPath > 0 ? columnCover : 0;
+    const resolvedCover = cloudPath > 0 ? columnCover : 0;
+    budget.cloudCover = cuFrac > 0 ? 1 - (1 - resolvedCover) * (1 - cuFrac) : resolvedCover;
     const lowResolved = cloudCover !== 'pdf' ? (lowPath > 0 ? 1 : 0) : exponential ? lowCumulative : cloudOverlap === 'maximumRandom' ? 1 - lowClear : lowMaximum;
     budget.lowCover = 1 - (1 - lowResolved) * (1 - fraction);
     budget.lowWater = lowPath + fraction * (deck - replacedLow);
@@ -2236,10 +2316,11 @@ export function createRadiation(mesh, core, {
     for (const name of [...SUMMED, ...CLEAR_SUMMED]) summed[name].fill(0);
   }
 
-  function useBoundaryLayer(regime, mixingTop, buoyancyFlux = null) {
+  function useBoundaryLayer(regime, mixingTop, buoyancyFlux = null, friction = null) {
     boundaryRegime = regime;
     boundaryTop = mixingTop;
     boundaryBuoyancy = buoyancyFlux;
+    boundaryFriction = friction;
   }
 
   function useCloudMask(mask) {
@@ -2262,5 +2343,5 @@ export function createRadiation(mesh, core, {
   }
 
   const deckGates = { subsidenceSmoothing, subsidenceMemory, stratusSubsidence, minimumInversion, ceilingInversion: ceilingJump, gateMemory, deckRest, deckReentry, cumulusCeiling, deckRegime, deckBypass, stratusWaterMax };
-  return { setTime, aerosolFields: macFields, aerosolProfiles: mac ? { heights: macHeights, fine: macFine, coarse: macCoarse, visible: macProfileV, nearInfrared: macProfileN, optics: macOptics } : null, sun, cosZenith, callCosZenith, radiationEvery, shortwave: shortwaveScheme, held, insolation, column, apply, readMeans, restartSums, summed, clearSkyPass, useCloudMask, useCondensation, solarDepth, infrared, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, meanShortwaveCloudEffect, meanLongwaveCloudEffect, useCumulus, useCloudIce, useBoundaryLayer, longwave, layerCover, lowCover, lowWater, deckGates, layerFlux: netFlux, surfaceFlux, outgoing, surfaceShortwave, surfaceDirect, surfaceSolar, evaporation, sensibleHeat, potentialEvaporation, surfaceBuoyancy, stratus: stratusPath, stratusFraction: stratusCover, stabilityIndex, mlmCover, mlmWater, mlmEntrainment, mlmSubsidence, mlmHeight, mlmGate, mlmTop, mlmLayer, mlmShare, deckLayer, deckFrom, deckInversion, deckCloud, deckResolved, stratiform: stratiformShare, stratusLayer, stabilityLayer, budget, emissivity, opticalDepth, ozoneFraction, shared: { outgoing: outgoingBuffer, surfaceShortwave: shortwaveBuffer, surfaceSolar: solarBuffer, evaporation: evaporationBuffer, sensibleHeat: sensibleBuffer, surfaceBuoyancy: surfaceBuoyancyBuffer, stratus: stratusBuffer, stratusFraction: coverBuffer, stabilityIndex: indexBuffer, mlmCover: mlmCoverBuffer, mlmWater: mlmWaterBuffer, mlmEntrainment: mlmEntrainmentBuffer, mlmSubsidence: mlmSubsidenceBuffer, mlmHeight: mlmHeightBuffer, mlmGate: mlmGateBuffer, mlmTop: mlmTopBuffer, mlmLayer: mlmLayerBuffer, mlmShare: mlmShareBuffer, deckLayer: deckLayerBuffer, deckFrom: deckFromBuffer, stratiform: stratiformBuffer, longwave: longwaveBuffer, summed: summedBuffers, held: heldBuffer } };
+  return { setTime, aerosolFields: macFields, aerosolProfiles: mac ? { heights: macHeights, fine: macFine, coarse: macCoarse, visible: macProfileV, nearInfrared: macProfileN, optics: macOptics } : null, seaDropletRadius: optics.seaDropletRadius, sun, cosZenith, callCosZenith, radiationEvery, shortwave: shortwaveScheme, held, insolation, column, apply, readMeans, restartSums, summed, clearSkyPass, useCloudMask, useCondensation, solarDepth, infrared, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, meanShortwaveCloudEffect, meanLongwaveCloudEffect, useCumulus, useCloudIce, useBoundaryLayer, longwave, layerCover, lowCover, lowWater, deckGates, layerFlux: netFlux, surfaceFlux, outgoing, surfaceShortwave, surfaceDirect, surfaceSolar, evaporation, sensibleHeat, potentialEvaporation, surfaceBuoyancy, stratus: stratusPath, stratusFraction: stratusCover, stabilityIndex, mlmCover, mlmWater, mlmEntrainment, mlmSubsidence, mlmHeight, mlmGate, mlmTop, mlmLayer, mlmShare, deckLayer, deckFrom, deckInversion, deckCloud, deckResolved, stratiform: stratiformShare, stratusLayer, stabilityLayer, budget, emissivity, opticalDepth, ozoneFraction, shared: { outgoing: outgoingBuffer, surfaceShortwave: shortwaveBuffer, surfaceSolar: solarBuffer, evaporation: evaporationBuffer, sensibleHeat: sensibleBuffer, surfaceBuoyancy: surfaceBuoyancyBuffer, stratus: stratusBuffer, stratusFraction: coverBuffer, stabilityIndex: indexBuffer, mlmCover: mlmCoverBuffer, mlmWater: mlmWaterBuffer, mlmEntrainment: mlmEntrainmentBuffer, mlmSubsidence: mlmSubsidenceBuffer, mlmHeight: mlmHeightBuffer, mlmGate: mlmGateBuffer, mlmTop: mlmTopBuffer, mlmLayer: mlmLayerBuffer, mlmShare: mlmShareBuffer, deckLayer: deckLayerBuffer, deckFrom: deckFromBuffer, stratiform: stratiformBuffer, longwave: longwaveBuffer, summed: summedBuffers, held: heldBuffer } };
 }

@@ -315,10 +315,10 @@ export function createMixedLayer({ cp = CP_DRY, R = R_DRY, g = GRAVITY, latentHe
   }
 
   function step(state, forcing, dt, d = diagnose(state, forcing)) {
-    const h = state.h + dt * (d.entrainment + d.subsidence);
-    const heat = state.h * state.thetaL + dt * d.heatSource;
-    const water = state.h * state.qt + dt * d.waterSource;
-    return { h, thetaL: heat / h, qt: water / h };
+    const h = Math.max(1, state.h + dt * (d.entrainment + d.subsidence));
+    const heat = d.heatSource - (d.entrainment + d.subsidence) * state.thetaL;
+    const water = d.waterSource - (d.entrainment + d.subsidence) * state.qt;
+    return { h, thetaL: state.thetaL + dt * heat / h, qt: Math.max(0, state.qt + dt * water / h) };
   }
 
   function bound(h, floor, ceiling = maximumHeight) {
