@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WebGCM</title>
-  <meta name="description" content="A global climate model that runs in your browser: winds, clouds and rain, an ocean with currents and sea ice, and land with snow and soil, all computed live.">
+  <meta name="description" content="A global climate model that runs in your browser: winds, clouds, aerosols, rain, a 58-layer ocean with currents and sea ice, and interactive land, all computed live.">
   <link rel="canonical" href="https://webgcm.app/">
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -14,7 +14,7 @@
   <meta property="og:site_name" content="WebGCM">
   <meta property="og:type" content="website">
   <meta property="og:title" content="WebGCM: a climate model that runs in your browser">
-  <meta property="og:description" content="A global climate model that runs in your browser: winds, clouds and rain, an ocean with currents and sea ice, and land with snow and soil, all computed live.">
+  <meta property="og:description" content="A global climate model that runs in your browser: winds, clouds, aerosols, rain, a 58-layer ocean with currents and sea ice, and interactive land, all computed live.">
   <meta property="og:url" content="https://webgcm.app/">
   <meta property="og:image" content="https://webgcm.app/screenshots/share.jpg">
   <meta property="og:image:type" content="image/jpeg">
@@ -73,8 +73,8 @@
     .clip-slide video { display: block; width: 100%; height: 100%; object-fit: cover; }
     .clip-slide .clip-open { position: absolute; right: 12px; bottom: 12px; padding: 5px 11px; border-radius: 999px; background: rgba(12, 14, 18, 0.78); border: 1px solid rgba(255, 255, 255, 0.18); color: var(--accent); font-size: 12.5px; font-weight: 500; text-decoration: none; backdrop-filter: blur(6px); }
     .clip-slide .clip-open:hover { border-color: rgba(255, 232, 160, 0.65); color: #fff; }
-    .clip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-    .clip-list button { width: 100%; text-align: left; padding: 9px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #b8bec8; font: inherit; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+    .clip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+    .clip-list button { width: 100%; text-align: left; padding: 7px 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: #b8bec8; font: inherit; cursor: pointer; transition: background 0.15s, border-color 0.15s, color 0.15s; }
     .clip-list button:hover { background: rgba(255, 255, 255, 0.05); color: #fff; }
     .clip-list button[aria-current="true"] { background: rgba(255, 232, 160, 0.1); border-color: rgba(255, 232, 160, 0.35); color: #fff; }
     .clip-list .clip-title { display: block; font-size: 14px; font-weight: 550; }
@@ -128,6 +128,7 @@
         <span class="snapshot-badge" id="globeBadge">Snapshot preview</span>
         <div class="globe-modes" role="group" aria-label="Globe overlay">
           <button type="button" data-mode="space" aria-pressed="true">Satellite</button>
+          <button type="button" data-mode="aerosols" aria-pressed="false">Aerosols</button>
           <button type="button" data-mode="wind" aria-pressed="false">Winds</button>
           <button type="button" data-mode="current" aria-pressed="false">Currents</button>
           <button type="button" data-mode="temp" aria-pressed="false">Temperature</button>
@@ -139,17 +140,18 @@
         <p class="eyebrow">WebGPU climate model</p>
         <h2>Atmosphere, ocean, sea ice, and land, computed on your GPU</h2>
         <p class="hero-caption"><strong class="preview-label">Snapshot preview (not the live model):</strong> <span id="heroCaption">clouds, cloud shadows, terrain relief, and sea ice from a saved run.</span></p>
-        <p>WebGCM runs a 48-layer hydrostatic atmosphere on a geodesic C-grid coupled to a 58-layer hybrid ocean, moving sea ice, and interactive continents with terrain, snow, soil, lakes, and vegetation.</p>
+        <p>WebGCM runs a 48-layer hydrostatic atmosphere with prognostic 3D aerosols and mixed-phase cloud microphysics on a geodesic C-grid, coupled to a 58-layer hybrid ocean, moving sea ice, and interactive continents.</p>
         <ul class="specs">
           <li>48-layer atmosphere</li>
           <li>58-layer hybrid ocean</li>
           <li>163,842 cells (56 km)</li>
+          <li>Prognostic dust, salt &amp; smoke</li>
           <li>WebGPU + CPU fallback</li>
         </ul>
         <div class="cta-row">
           <a class="cta" id="launchBtn" href="climate.html?view=space&projection=sphere&lat=14&lon=-47&zoom=250&graticule=off&sun=1&ambient=0.004">Launch live simulation →</a>
         </div>
-        <p class="note">Best in Chrome, Edge, or Safari 26 with WebGPU. Starts from day 8395 on desktop (330 MiB) or day 1095 on mobile (83 MiB), cached locally after your first visit.</p>
+        <p class="note">Best in Chrome, Edge, or Safari 26 with WebGPU. Starts from day 13,870 on desktop (444 MiB) or day 2,920 on mobile (112 MiB), cached locally after your first visit.</p>
       </div>
     </section>
 
@@ -169,28 +171,33 @@
             <a class="clip-open" href="climate.html?view=space&projection=sphere&lat=15&lon=-15&zoom=320&panel=closed&stats=off&graticule=off&sun=1&ambient=0.004">Open this view →</a>
           </div>
           <div class="clip-slide">
+            <video muted loop playsinline preload="none" poster="screenshots/clips/aerosol_plumes.jpg" data-src="screenshots/clips/aerosol_plumes.mp4"></video>
+            <a class="clip-open" href="climate.html?view=atmosphere&overlay=aerosols&level=surface&animate=particles&isobars=off&projection=sphere&lat=14&lon=-10&zoom=340&panel=closed&stats=off&graticule=off">Open this view →</a>
+          </div>
+          <div class="clip-slide">
             <video muted loop playsinline preload="none" poster="screenshots/clips/surface_wind.jpg" data-src="screenshots/clips/surface_wind.mp4"></video>
-            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&isobars=off&projection=map&lat=2&lon=-10&zoom=145&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&isobars=off&projection=map&lat=2&lon=-10&zoom=145&panel=closed&stats=off&graticule=off">Open this view →</a>
           </div>
           <div class="clip-slide">
             <video muted loop playsinline preload="none" poster="screenshots/clips/atlantic_storm.jpg" data-src="screenshots/clips/atlantic_storm.mp4"></video>
-            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&isobars=on&isobarStep=5&animate=particles&projection=sphere&lat=58&lon=-18&zoom=820&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+            <a class="clip-open" href="climate.html?view=atmosphere&overlay=wind&level=surface&isobars=on&isobarStep=5&animate=particles&projection=sphere&lat=61&lon=-40&zoom=820&panel=closed&stats=off&graticule=off">Open this view →</a>
           </div>
           <div class="clip-slide">
             <video muted loop playsinline preload="none" poster="screenshots/clips/gulf_stream.jpg" data-src="screenshots/clips/gulf_stream.mp4"></video>
-            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=34&lon=-68&zoom=950&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=34&lon=-68&zoom=950&panel=closed&stats=off&graticule=off">Open this view →</a>
           </div>
           <div class="clip-slide">
             <video muted loop playsinline preload="none" poster="screenshots/clips/kuroshio.jpg" data-src="screenshots/clips/kuroshio.mp4"></video>
-            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=31&lon=139&zoom=1150&palette=dusk&panel=closed&stats=off&graticule=off">Open this view →</a>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=31&lon=139&zoom=1150&panel=closed&stats=off&graticule=off">Open this view →</a>
           </div>
           <div class="clip-slide">
             <video muted loop playsinline preload="none" poster="screenshots/clips/sea_temp.jpg" data-src="screenshots/clips/sea_temp.mp4"></video>
-            <a class="clip-open" href="climate.html?view=ocean&overlay=seatemp&depth=surface&animate=particles&projection=map&lat=0&lon=155&zoom=145&palette=inferno&panel=closed&stats=off&graticule=off">Open this view →</a>
+            <a class="clip-open" href="climate.html?view=ocean&overlay=seatemp&depth=surface&animate=particles&projection=map&lat=0&lon=155&zoom=145&panel=closed&stats=off&graticule=off">Open this view →</a>
           </div>
         </div>
         <ul class="clip-list">
           <li><button type="button" aria-current="true"><span class="clip-title">Earth from space</span><span class="clip-sub">Simulated clouds, terminator, and Rayleigh limb glow</span></button></li>
+          <li><button type="button"><span class="clip-title">Prognostic aerosol plumes</span><span class="clip-sub">Saharan dust, ocean sea salt, and wildfire smoke in motion</span></button></li>
           <li><button type="button"><span class="clip-title">Global surface winds</span><span class="clip-sub">Trade winds and storm tracks on an Equal Earth map</span></button></li>
           <li><button type="button"><span class="clip-title">North Atlantic cyclone</span><span class="clip-sub">Surface winds, isobars, and swirling flow around a deep low</span></button></li>
           <li><button type="button"><span class="clip-title">The Gulf Stream</span><span class="clip-sub">Western boundary current separating off North America</span></button></li>

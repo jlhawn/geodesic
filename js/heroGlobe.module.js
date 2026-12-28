@@ -7,8 +7,10 @@ const DEG = Math.PI / 180;
 const EARTH_RADIUS = 6.371e6, SLOPE_EXAGGERATION = 20;
 const toLinear = (s) => (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
 const NO_DATA = Array(3).fill(toLinear(70 / 255));
-const DUSK = [[0.16, 0.10, 0.45], [0.15, 0.35, 0.65], [0.15, 0.60, 0.45], [0.55, 0.70, 0.20], [0.85, 0.30, 0.15]];
-const VIRIDIS = [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.530], [0.207, 0.372, 0.553], [0.164, 0.471, 0.558], [0.128, 0.567, 0.551], [0.135, 0.659, 0.518], [0.267, 0.749, 0.441], [0.478, 0.821, 0.318], [0.741, 0.873, 0.150], [0.993, 0.906, 0.144]];
+const PLASMA = [[0.050, 0.030, 0.528], [0.295, 0.012, 0.631], [0.494, 0.012, 0.658], [0.660, 0.133, 0.590], [0.798, 0.280, 0.470], [0.903, 0.431, 0.357], [0.973, 0.586, 0.252], [0.993, 0.761, 0.163], [0.940, 0.975, 0.131]];
+const SPECTRUM = [[0.12, 0.14, 0.56], [0.08, 0.40, 0.84], [0.08, 0.70, 0.88], [0.22, 0.84, 0.46], [0.84, 0.88, 0.16], [0.97, 0.54, 0.10], [0.88, 0.18, 0.12], [0.60, 0.04, 0.24]];
+const MOISTURE = [[0.05, 0.09, 0.20], [0.08, 0.22, 0.42], [0.09, 0.40, 0.60], [0.12, 0.60, 0.74], [0.30, 0.78, 0.82], [0.66, 0.90, 0.88], [0.95, 0.98, 0.92]];
+const INFERNO = [[0.001, 0.000, 0.014], [0.087, 0.036, 0.209], [0.258, 0.039, 0.406], [0.416, 0.090, 0.433], [0.578, 0.148, 0.404], [0.735, 0.216, 0.330], [0.865, 0.317, 0.226], [0.954, 0.462, 0.109], [0.988, 0.645, 0.040], [0.965, 0.844, 0.146], [0.988, 0.998, 0.645]];
 
 const MODES = {
   space: {
@@ -16,35 +18,41 @@ const MODES = {
     caption: 'clouds, cloud shadows, terrain relief, and sea ice from a saved run.',
     climate: (lat, lon) => `climate.html?view=space&projection=sphere&lat=${lat}&lon=${lon}&zoom=250&graticule=off&sun=1&ambient=0.004`,
   },
+  aerosols: {
+    label: 'Aerosol plumes',
+    caption: '3D prognostic desert dust (amber), sea salt (cyan), wildfire smoke (crimson), and bio haze (green).',
+    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=aerosols&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    rgbField: 'aerosolRgb', particles: 'wind', ref: 15,
+  },
   wind: {
     label: 'Surface winds',
     caption: 'surface wind speed (0–25 m/s) with animated airflow dots.',
-    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
-    field: 'windSpeed', range: [0, 25], stops: DUSK, particles: 'wind', ref: 15,
+    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=wind&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    field: 'windSpeed', range: [0, 25], stops: PLASMA, particles: 'wind', ref: 15,
   },
   current: {
     label: 'Ocean currents',
     caption: '58-layer ocean surface currents (0–1 m/s): Gulf Stream, Kuroshio, and ACC.',
-    climate: (lat, lon) => `climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
-    field: 'currSpeed', range: [0, 1], stops: DUSK, particles: 'ocean', ref: 0.5,
+    climate: (lat, lon) => `climate.html?view=ocean&overlay=current&depth=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    field: 'currSpeed', range: [0, 1], stops: PLASMA, particles: 'ocean', ref: 0.5,
   },
   temp: {
     label: 'Temperature',
-    caption: 'surface air temperature (−40 to 40 °C) with animated surface winds.',
-    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=temp&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=dusk&graticule=off`,
-    field: 'temp', range: [-40, 40], stops: DUSK, particles: 'wind', ref: 15,
+    caption: 'surface air temperature (−35 to 35 °C) with animated surface winds.',
+    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=temp&level=surface&tempScale=level&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    field: 'temp', range: [-35, 35], stops: SPECTRUM, particles: 'wind', ref: 15,
   },
   tpw: {
     label: 'TPW',
     caption: 'total precipitable water (0–60 kg/m²): atmospheric rivers and tropical moisture.',
-    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tpw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=viridis&graticule=off`,
-    field: 'tpw', range: [0, 60], stops: VIRIDIS, particles: 'wind', ref: 15,
+    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tpw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    field: 'tpw', range: [0, 60], stops: MOISTURE, particles: 'wind', ref: 15,
   },
   tcw: {
     label: 'TCW',
     caption: 'total cloud water (0–500 g/m²): frontal bands, storm tracks, and tropical convection.',
-    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tcw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&palette=viridis&graticule=off`,
-    field: 'tcw', range: [0, 500], stops: VIRIDIS, particles: 'wind', ref: 15,
+    climate: (lat, lon) => `climate.html?view=atmosphere&overlay=tcw&level=surface&animate=particles&projection=sphere&lat=${lat}&lon=${lon}&zoom=260&graticule=off`,
+    field: 'tcw', range: [0, 500], stops: INFERNO, particles: 'wind', ref: 15,
   },
 };
 
@@ -55,7 +63,7 @@ async function fetchSnapshot(url) {
   const buf = await new Response(stream).arrayBuffer();
   const hdr = new Uint32Array(buf, 0, 8);
   if (hdr[0] !== 0x4d434757) throw new Error('Invalid snapshot header');
-  const [, , N, relax, C, day, highest] = hdr;
+  const [, version, N, relax, C, day, highest] = hdr;
   let off = 32;
   const takeU8 = (n) => { const a = new Uint8Array(buf, off, n); off += n; return a; };
   const takeI8 = (n) => { const a = new Int8Array(buf, off, n); off += n; return a; };
@@ -74,6 +82,7 @@ async function fetchSnapshot(url) {
     tempQ: takeU8(C),
     tpwQ: takeU8(C),
     tcwQ: takeU8(C),
+    aerosolRgb: version >= 2 ? takeU8(3 * C) : null,
   };
 }
 
@@ -154,9 +163,13 @@ export function mountHeroGlobe(container, { onModeChange, onReady } = {}) {
       viewer.updateSurface(data.surface, data.highest);
     } else {
       viewer.setSpace({ enabled: false });
-      const [min, max] = cfg.range;
-      viewer.setColorMap({ kind: 'palette', stops: cfg.stops, a: 1 / (max - min), b: -min / (max - min), missing: NO_DATA, terrain: true });
-      viewer.updateValues(data.scalars[cfg.field]);
+      if (cfg.rgbField && data[cfg.rgbField]) {
+        viewer.updateColors(data[cfg.rgbField]);
+      } else {
+        const [min, max] = cfg.range;
+        viewer.setColorMap({ kind: 'palette', stops: cfg.stops, a: 1 / (max - min), b: -min / (max - min), missing: NO_DATA, terrain: true });
+        viewer.updateValues(data.scalars[cfg.field]);
+      }
       particles.reset();
       particles.setField(cfg.particles === 'ocean' ? data.currVec : data.windVec, cfg.ref, cfg.particles === 'ocean' ? data.seaCells : null);
       particles.setVisible(!reducedMotion);
@@ -249,6 +262,7 @@ export function mountHeroGlobe(container, { onModeChange, onReady } = {}) {
     const sunLon0 = -24 * DEG;
     data = {
       rgb: snap.rgb,
+      aerosolRgb: snap.aerosolRgb,
       surface,
       highest: snap.highest,
       windVec,
