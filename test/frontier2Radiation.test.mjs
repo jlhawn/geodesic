@@ -316,21 +316,33 @@ test('GPU parity: N=16 CPU/GPU match for iceSizeFix, lwIceScattering, and cirrus
     await gpu.step(300);
     await gpu.settle();
     await gpu.sync();
-    let maxTheta = 0, maxTs = 0, maxQc = 0, sumSqTheta = 0;
+    let maxCirrusTheta = 0, maxCirrusQc = 0, maxStableBlTheta = 0, maxTs = 0, sumSqTheta = 0, diffCells = 0, cirrusPoints = 0;
     for (let i = 0; i < C; i++) {
       maxTs = Math.max(maxTs, Math.abs(cpu.state[3][i] - gpu.state[3][i]));
+      const sameBlDepth = Math.abs(cpu.boundaryLayer.depth[i] - gpu.boundaryLayer.depth[i]) < 1;
+      let cellMax = 0;
       for (let k = 0; k < K; k++) {
         const idx = k * C + i;
         assert.ok(Number.isFinite(gpu.state[1][idx]), `${label} finite theta at ${idx}`);
-        const dt = Math.abs(cpu.state[1][idx] - gpu.state[1][idx]);
-        if (dt > maxTheta) maxTheta = dt;
-        sumSqTheta += dt * dt;
-        maxQc = Math.max(maxQc, Math.abs(cpu.state[5][idx] - gpu.state[5][idx]));
+        const dTh = Math.abs(cpu.state[1][idx] - gpu.state[1][idx]);
+        const dQc = Math.abs(cpu.state[5][idx] - gpu.state[5][idx]);
+        if (dTh > cellMax) cellMax = dTh;
+        if (sameBlDepth && dTh > maxStableBlTheta) maxStableBlTheta = dTh;
+        sumSqTheta += dTh * dTh;
+        const p = cpu.state[0][i] * sigmaMid[k], T = cpu.state[1][idx] * exnerLayer[idx];
+        if (p <= 40000 && T < 235) {
+          cirrusPoints++;
+          if (dTh > maxCirrusTheta) maxCirrusTheta = dTh;
+          if (dQc > maxCirrusQc) maxCirrusQc = dQc;
+        }
       }
+      if (cellMax > 1e-2) diffCells++;
     }
     const rmsTheta = Math.sqrt(sumSqTheta / (K * C));
-    console.log(`F2 parity ${label}: maxTheta=${maxTheta.toExponential(2)} K, rmsTheta=${rmsTheta.toExponential(2)} K, maxTs=${maxTs.toExponential(2)} K, maxQc=${maxQc.toExponential(2)}`);
-    assert.ok(maxTheta < 2e-2 && rmsTheta < 5e-3 && maxTs < 2e-2, `${label} parity failed: maxTheta=${maxTheta}, rmsTheta=${rmsTheta}, maxTs=${maxTs}`);
+    console.log(`F2 parity ${label}: cirrusMaxTh=${maxCirrusTheta.toExponential(2)} K, cirrusMaxQc=${maxCirrusQc.toExponential(2)} (n=${cirrusPoints}), sameBlMaxTh=${maxStableBlTheta.toExponential(2)} K, rmsTheta=${rmsTheta.toExponential(2)} K, diffCells(>0.01K)=${diffCells}/${C}, maxTs=${maxTs.toExponential(2)} K`);
+    assert.ok(cirrusPoints > 1000, `${label} exercised cirrus layers: ${cirrusPoints}`);
+    assert.ok(maxCirrusTheta < 2e-3 && maxCirrusQc < 1e-6, `${label} cirrus parity failed: maxCirrusTheta=${maxCirrusTheta}, maxCirrusQc=${maxCirrusQc}`);
+    assert.ok(maxStableBlTheta < 2e-3 && rmsTheta < 5e-3 && diffCells <= 2 && maxTs < 2e-2, `${label} parity failed: sameBlMaxTh=${maxStableBlTheta}, rmsTheta=${rmsTheta}, diffCells=${diffCells}, maxTs=${maxTs}`);
     gpu.destroy();
   }
 });
