@@ -893,7 +893,7 @@ export function createLandSurface(mesh, geography, {
       else estimateCarbonRecord(i);
     }
     if (deepWater) for (let i = 0; i < C; i++) deepWater[i] = !land[i] || onIceSheet(i) ? 0 : saved.deep ? Math.min(deepCapacity, Math.max(0, saved.deep[i])) : startingDeep(i);
-    if (canopyWater) for (let i = 0; i < C; i++) canopyWater[i] = !land[i] || onIceSheet(i) ? 0 : saved.canopyWater ? Math.min(canopyCapacity(i), Math.max(0, saved.canopyWater[i])) : 0;
+    if (canopyWater) for (let i = 0; i < C; i++) canopyWater[i] = !land[i] || onIceSheet(i) ? 0 : saved.canopyWater ? Math.max(0, saved.canopyWater[i]) : 0;
     if (goaled) for (const [name, array] of [['goalAdded', goalAdded], ['goalRemoved', goalRemoved], ['goalCover', goalCover], ['goalTrees', goalTrees]]) {
       if (saved[name]) for (let i = 0; i < C; i++) array[i] = land[i] ? saved[name][i] : 0; else array.fill(0);
     }
