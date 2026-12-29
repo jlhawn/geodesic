@@ -273,7 +273,10 @@ function initialState(model, saved, N) {
  */
 function placeIce(model, saved, N) {
   const kept = !saved ? model.seaIce.concentration : !saved.concentration ? null : saved.N === N ? saved.concentration : regridConcentration(sourceFor(saved), model, saved.concentration, { land: saved.land ?? null, surfaceT: saved.surfaceT });
-  model.seaIce.load(model.state[6], kept, !saved ? model.seaIce.brine : !saved.brine ? null : saved.N === N ? saved.brine : regridIceField(sourceFor(saved), model, saved.brine));
+  const extra = !saved ? { pondVol: model.seaIce.pondVol, pondLid: model.seaIce.pondLid, catArea: model.seaIce.catArea, catVol: model.seaIce.catVol, catSnow: model.seaIce.catSnow, catSkin: model.seaIce.catSkin, surfaceT: model.state[3], snow: model.land ? model.land.snow : model.seaIce.snow }
+    : saved.N === N ? { ...saved, surfaceT: model.state[3], snow: saved.land?.snow ?? (model.land ? model.land.snow : model.seaIce.snow) }
+    : { pondVol: saved.pondVol ? regridIceField(sourceFor(saved), model, saved.pondVol) : null, pondLid: saved.pondLid ? regridIceField(sourceFor(saved), model, saved.pondLid) : null, surfaceT: model.state[3], snow: model.land ? model.land.snow : model.seaIce.snow };
+  model.seaIce.load(model.state[6], kept, !saved ? model.seaIce.brine : !saved.brine ? null : saved.N === N ? saved.brine : regridIceField(sourceFor(saved), model, saved.brine), extra);
 }
 
 /*
@@ -646,6 +649,13 @@ export async function snapshotArrays(model) {
   const arrays = Object.fromEntries(names.map((name, a) => [name, Float64Array.from(model.state[a]).buffer]));
   arrays.concentration = Float64Array.from(model.seaIce.concentration).buffer;
   if (model.seaIce.brine) arrays.brine = Float64Array.from(model.seaIce.brine).buffer;
+  if (model.seaIce.pondVol) { arrays.pondVol = Float64Array.from(model.seaIce.pondVol).buffer; arrays.pondLid = Float64Array.from(model.seaIce.pondLid).buffer; }
+  if (model.seaIce.catArea) {
+    arrays.catArea = Float64Array.from(model.seaIce.catArea).buffer;
+    arrays.catVol = Float64Array.from(model.seaIce.catVol).buffer;
+    arrays.catSnow = Float64Array.from(model.seaIce.catSnow).buffer;
+    arrays.catSkin = Float64Array.from(model.seaIce.catSkin).buffer;
+  }
   for (const name of Object.keys(DECK_FIELDS)) arrays[name] = Float64Array.from(model.radiation[name]).buffer;
   for (const name of Object.keys(MOIST_FIELDS)) arrays[name] = Float64Array.from(model.moist[name]).buffer;
   Object.assign(arrays, savedCumulus(model));

@@ -350,7 +350,7 @@ function rebalanceTerrain(source) {
 
 function loadSaved(saved) {
   ['pi', 'theta', 'u', 'surfaceT', 'q', 'qc', 'ice'].forEach((name, a) => state[a].set(saved[name]));
-  model.seaIce.load(state[6], saved.concentration ?? null, saved.brine ?? null);
+  model.seaIce.load(state[6], saved.concentration ?? null, saved.brine ?? null, saved);
   for (const field of Object.keys(DECK_FIELDS)) model.radiation[field].set(savedDeckField(saved, field, model));
   for (const field of Object.keys(MOIST_FIELDS)) model.moist[field].set(savedMoistField(saved, field, model));
   for (const field of Object.keys(RADIATION_FIELDS)) model.radiation[field].set(savedRadiationField(saved, field, model));
@@ -420,7 +420,7 @@ if (saved) {
       if (iceFrom && state[6][i] > 0) state[3][i] = from.surfaceT[i];
       else if (!oceanFromAtlas && !(state[6][i] > 0) && from.ocean.h[i] > 1) state[3][i] = from.ocean.T[i];
     }
-    if (iceFrom) model.seaIce.load(state[6], from.concentration ?? null, from.brine && from.brine.length === C ? from.brine : null);
+    if (iceFrom) model.seaIce.load(state[6], from.concentration ?? null, from.brine && from.brine.length === C ? from.brine : null, from.N === N ? from : { surfaceT: state[3], snow: from.land?.snow });
   }
   if (from && ATMOSPHERE === 'carry') rebalanceTerrain(from);
   placeCloudIce(model, null);
@@ -702,7 +702,7 @@ const name = `${TAG}_day${String(day).padStart(4, '0')}${step ? `_step${String(s
 const [pi, theta, u, surfaceT, q, qc, ice] = state, { concentration } = model.seaIce, { mlmSubsidence, mlmHeight, mlmGate, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, meanShortwaveCloudEffect, meanLongwaveCloudEffect, evaporation } = model.radiation, { convectiveRain, largeScaleRain, cumulusCover, cumulusWater, subcloudVirtual } = model.moist, { windSpeed } = model.surface, boundaryDepth = model.boundaryLayer.depth, mixingTop = model.boundaryLayer.mixingTop, boundaryRegime = model.boundaryLayer.regime, boundaryBuoyancy = model.boundaryLayer.buoyancyFlux;
 const exchangeFields = model.exchange ? { ...(model.exchange.fixed ? {} : { exchangeHeat: model.exchange.heat }), exchangeWind: model.exchange.wind } : {};
 const header = { N, ...gridHeader(mesh), K: core.K, day, ...(step ? { step } : {}), time: model.time, terrain: !!model.surfaceGeopotential, ...(TERRAIN === undefined ? {} : { terrainOptions: TERRAIN }), ...geographyHeader(GEOGRAPHY), ...(soilSeed ? { soilSeed } : {}), levels: core.levels, options: OPTIONS, given: GIVEN, ...(goaled ? { goalSince, goalOpen: windowOpen } : {}), ...(oceanYears ? { oceanYears } : {}), ...(oceanFrom ? { oceanFrom } : {}) };
-writeFileSync(`${OUT}/${name}.partial`, encodeState({ ...header, ...lakeState, energyRecord: model.energyRecord.values, pi, theta, u, surfaceT, q, qc, ice, concentration, ...(model.seaIce.brine ? { brine: model.seaIce.brine } : {}), mlmSubsidence, mlmHeight, mlmGate, convectiveRain, largeScaleRain, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, ...(RADIATION.clearSkyPass ? { meanShortwaveCloudEffect, meanLongwaveCloudEffect } : {}), boundaryDepth, mixingTop, boundaryRegime, boundaryBuoyancy, windSpeed, ...(model.seaFlow ? { seaFlow: model.seaFlow } : {}), evaporation, ...exchangeFields, cumulusCover, cumulusWater, subcloudVirtual, ...(model.moist.cloudIceShare ? { cloudIceShare: model.moist.cloudIceShare } : {}), ...(model.aerosol?.prognostic ? { prognosticDust: model.aerosol.dust, prognosticSalt: model.aerosol.salt, prognosticBio: model.aerosol.bio, prognosticSmoke: model.aerosol.smoke, aerosolFields: model.aerosol.fields } : {}), ...(model.skin ? model.skin.serialize() : {}), ocean, land: landState, ...sstFields, ...meansSaved, ...partial }, { f64: ['forcingRain', 'forcingRunoff'] }));
+writeFileSync(`${OUT}/${name}.partial`, encodeState({ ...header, ...lakeState, energyRecord: model.energyRecord.values, pi, theta, u, surfaceT, q, qc, ice, concentration, ...(model.seaIce.brine ? { brine: model.seaIce.brine } : {}), ...(model.seaIce.pondVol ? { pondVol: model.seaIce.pondVol, pondLid: model.seaIce.pondLid } : {}), ...(model.seaIce.catArea ? { catArea: model.seaIce.catArea, catVol: model.seaIce.catVol, catSnow: model.seaIce.catSnow, catSkin: model.seaIce.catSkin } : {}), mlmSubsidence, mlmHeight, mlmGate, convectiveRain, largeScaleRain, meanAbsorbedSolar, meanOutgoingLongwave, meanPlanetaryAlbedo, ...(RADIATION.clearSkyPass ? { meanShortwaveCloudEffect, meanLongwaveCloudEffect } : {}), boundaryDepth, mixingTop, boundaryRegime, boundaryBuoyancy, windSpeed, ...(model.seaFlow ? { seaFlow: model.seaFlow } : {}), evaporation, ...exchangeFields, cumulusCover, cumulusWater, subcloudVirtual, ...(model.moist.cloudIceShare ? { cloudIceShare: model.moist.cloudIceShare } : {}), ...(model.aerosol?.prognostic ? { prognosticDust: model.aerosol.dust, prognosticSalt: model.aerosol.salt, prognosticBio: model.aerosol.bio, prognosticSmoke: model.aerosol.smoke, aerosolFields: model.aerosol.fields } : {}), ...(model.skin ? model.skin.serialize() : {}), ocean, land: landState, ...sstFields, ...meansSaved, ...partial }, { f64: ['forcingRain', 'forcingRunoff'] }));
 renameSync(`${OUT}/${name}.partial`, `${OUT}/${name}`);
 const kept = snapshots(), whole = kept.filter((f) => !inDay(f));
 for (const old of whole.slice(0, Math.max(0, whole.length - KEEP))) unlinkSync(`${OUT}/${old}`);

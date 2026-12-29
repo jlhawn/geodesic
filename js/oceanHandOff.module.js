@@ -22,10 +22,14 @@ export function withOceanOf(coupled, ocean, land) {
   if (!ocean.ocean || !ocean.ocean.h) throw new Error('the state to take the ocean from has no ocean');
   const sea = (mine, theirs) => Float32Array.from(mine, (x, i) => (land[i] ? x : theirs[i]));
   const concentration = ocean.concentration ? (coupled.concentration ? sea(coupled.concentration, ocean.concentration) : Float32Array.from(ocean.concentration)) : null;
-  const { brine, seaFlow, ...atmosphere } = withoutSstRing(coupled);
+  const { brine, pondVol, pondLid, catArea, catVol, catSnow, catSkin, seaFlow, ...atmosphere } = withoutSstRing(coupled);
+  const seaCat = (arr, fill) => Float32Array.from(arr, (x, idx) => (land[idx % C] ? fill : x));
   return {
     ...atmosphere,
     ...(ocean.brine ? { brine: Float32Array.from(ocean.brine, (x, i) => (land[i] ? 0 : x)) } : {}),
+    ...(ocean.pondVol ? { pondVol: Float32Array.from(ocean.pondVol, (x, i) => (land[i] ? 0 : x)) } : {}),
+    ...(ocean.pondLid ? { pondLid: Float32Array.from(ocean.pondLid, (x, i) => (land[i] ? 0 : x)) } : {}),
+    ...(ocean.catArea ? { catArea: seaCat(ocean.catArea, 0), catVol: seaCat(ocean.catVol, 0), catSnow: seaCat(ocean.catSnow, 0), catSkin: seaCat(ocean.catSkin, 271.35) } : {}),
     surfaceT: sea(coupled.surfaceT, ocean.surfaceT),
     ice: sea(coupled.ice, ocean.ice),
     concentration,
