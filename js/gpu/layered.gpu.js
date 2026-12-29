@@ -2,7 +2,7 @@ import { LAYERED_TABLE } from '../physics/layeredTable.module.js';
 import { NEAR_INFRARED_TABLE } from '../physics/nearInfraredTable.module.js';
 import { NEAR_INFRARED_MOLAR, OXYGEN, OZONE_SHARES, OZONE_COEFFICIENTS, VISIBLE_VAPOR } from '../physics/shortwaveGases.module.js';
 import { SLINGO_LIQUID, EBERT_CURRY_ICE, NEAR_INFRARED_SHARE, ULTRAVIOLET_BANDS, VISIBLE_RAYLEIGH_SCALE, VISIBLE_OZONE_ABSORPTION } from '../physics/layeredShortwave.module.js';
-import { REFERENCE_PRESSURE, NEAR_INFRARED_RAYLEIGH } from '../physics/radiation.module.js';
+import { REFERENCE_PRESSURE, NEAR_INFRARED_RAYLEIGH, ICE_EC_RATIO, ICE_EC_MAX } from '../physics/radiation.module.js';
 import { AEROSOL_SPECTRA } from '../physics/aerosolSpectra.module.js';
 import { macProfiles, macCell, macSliceBand, macSliceVisible } from './aerosol.gpu.js';
 
@@ -160,7 +160,7 @@ ${mac ? `        let aerTau = mq0 * macF[k] + mq1 * macG[k]; let aerAbs = ma0 * 
           let T = airDT[k] + 250.0;
           let liquid = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0);
           let c = clamp(T - 273.15, ICE_COLDEST, ICE_WARMEST);
-          let crystal = 0.5 * (326.3 + c * (12.42 + c * (0.197 + c * 0.0012)));
+          let crystal = ${o.iceSizeFix ? `min(${ICE_EC_MAX}.0, (326.3 + c * (12.42 + c * (0.197 + c * 0.0012))) / ${ICE_EC_RATIO})` : '0.5 * (326.3 + c * (12.42 + c * (0.197 + c * 0.0012)))'};
           let liquidTau = liquid * cw * 1500.0 / liquidRadius * extinctionRatio; let iceTau = (1.0 - liquid) * cw * 1000.0 * (3.448e-3 + 2.431 / crystal);
           let liquidCo = max(0.0, lc + ld * liquidRadius); let iceCo = ic + id2 * crystal;
           cloudTau = liquidTau + iceTau; cloudAbsorbed = liquidTau * liquidCo + iceTau * iceCo; cloudScattered = cloudTau - cloudAbsorbed;

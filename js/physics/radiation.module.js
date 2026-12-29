@@ -704,9 +704,13 @@ export function adiabaticWaterLapse(T, p, cp, R, g, latentHeat = LATENT_HEAT) {
   return p / (R * T) * qs * (latentHeat * moist / (vaporR * T * T) - g / (R * T));
 }
 
+export const ICE_EC_RATIO = 1.0315;
+export const ICE_EC_MAX = 130;
+export const LW_ICE_SCATTERING = 1.30;
+
 export const CLOUD_OPTICS = {
   liquidTemperature: 273.15, iceTemperature: 235.15, phaseExponent: 2.2, seaDropletRadius: 11.8, landDropletRadius: 8.5, liquidInfrared: 0.090361, diffusivity: 1.66,
-  iceFitWarmest: -20, iceFitColdest: -60,
+  iceFitWarmest: -20, iceFitColdest: -60, iceSizeFix: false, lwIceScattering: false,
 };
 
 export function memoryLimitMismatch(radiationOptions, moistOptions) {
@@ -721,9 +725,10 @@ export function liquidShare(T, { liquidTemperature, iceTemperature, phaseExponen
   return phaseExponent === 1 ? u : 1 - Math.pow(1 - u, phaseExponent);
 }
 
-export function iceRadius(T, { iceFitWarmest, iceFitColdest } = CLOUD_OPTICS) {
+export function iceRadius(T, { iceFitWarmest = CLOUD_OPTICS.iceFitWarmest, iceFitColdest = CLOUD_OPTICS.iceFitColdest, iceSizeFix = CLOUD_OPTICS.iceSizeFix } = CLOUD_OPTICS) {
   const c = Math.min(iceFitWarmest, Math.max(iceFitColdest, T - 273.15));
-  return 0.5 * (326.3 + c * (12.42 + c * (0.197 + c * 0.0012)));
+  const de = 326.3 + c * (12.42 + c * (0.197 + c * 0.0012));
+  return iceSizeFix ? Math.min(ICE_EC_MAX, de / ICE_EC_RATIO) : 0.5 * de;
 }
 
 /*
@@ -738,10 +743,11 @@ export function cloudOptics(T, continental, options = CLOUD_OPTICS, out = { liqu
   const liquid = share === null ? liquidShare(T, options) : share, droplet = continental ? options.landDropletRadius : options.seaDropletRadius;
   const crystal = iceRadius(T, options);
   const liquidVisible = 1500 / droplet, iceVisible = 1000 * (3.448e-3 + 2.431 / crystal);
+  const iceIrScale = options.lwIceScattering ? LW_ICE_SCATTERING : 1;
   out.liquid = liquid;
   out.visible = liquid * liquidVisible + (1 - liquid) * iceVisible;
   out.solar = liquid * (1 - (0.829 + 2.482e-3 * droplet)) * liquidVisible + (1 - liquid) * (1 - (0.7661 + 5.851e-4 * crystal)) * iceVisible;
-  out.infrared = options.diffusivity * 1000 * (liquid * options.liquidInfrared + (1 - liquid) * (0.005 + 1 / crystal));
+  out.infrared = options.diffusivity * 1000 * (liquid * options.liquidInfrared + (1 - liquid) * iceIrScale * (0.005 + 1 / crystal));
   return out;
 }
 
@@ -762,7 +768,7 @@ export function createRadiation(mesh, core, {
   longwaveScheme = 'correlated', longwaveOverlap = 'exponentialRandom', traceCloudPath = null, longwaveLines = 'voigt', solarGases = 'clirad', nearInfrared = 'bands', carbonDioxide = GREENHOUSE_GASES.carbonDioxide, methane = GREENHOUSE_GASES.methane, nitrousOxide = GREENHOUSE_GASES.nitrousOxide, ozone = 'afgl', ozoneColumn = OZONE_COLUMN, ozoneProfile = null, vaporStrength = VAPOR_STRENGTH,
   rayleighBands = RAYLEIGH_BANDS, rayleighDepth = null, nearInfraredRayleigh = NEAR_INFRARED_RAYLEIGH, upwardAbsorption = true, visibleFraction = VISIBLE_FRACTION, landAerosol = LAND_AEROSOL, seaAerosol = SEA_AEROSOL, aerosolAlbedo = 0.95, aerosolAsymmetry = 0.7, aerosolHeight = 2000, aerosol = DEFAULT_AEROSOL, aerosolScale = 1, aerosolFields = null, land = null, iceSheet = null, longwaveTable = null,
   liquidTemperature = CLOUD_OPTICS.liquidTemperature, iceTemperature = CLOUD_OPTICS.iceTemperature, phaseExponent = CLOUD_OPTICS.phaseExponent, aerosolPhase = aerosol === 'mac' || aerosol === 'prognostic', aerosolDroplet = false, overcastFix = false, buoyancyLengthWind = false, deckSolarFix = false, deckFix = false, correlatedSpread = false, smoothStandDown = false, cumulusSubcolumn = false, seaDropletRadius = CLOUD_OPTICS.seaDropletRadius, landDropletRadius = CLOUD_OPTICS.landDropletRadius,
-  liquidInfrared = CLOUD_OPTICS.liquidInfrared, diffusivity = CLOUD_OPTICS.diffusivity, iceFitWarmest = CLOUD_OPTICS.iceFitWarmest, iceFitColdest = CLOUD_OPTICS.iceFitColdest, radiationEvery = 1, cloudPhase = 'ramp',
+  liquidInfrared = CLOUD_OPTICS.liquidInfrared, diffusivity = CLOUD_OPTICS.diffusivity, iceFitWarmest = CLOUD_OPTICS.iceFitWarmest, iceFitColdest = CLOUD_OPTICS.iceFitColdest, iceSizeFix = CLOUD_OPTICS.iceSizeFix, lwIceScattering = CLOUD_OPTICS.lwIceScattering, radiationEvery = 1, cloudPhase = 'ramp',
 } = {}) {
   const { K, C, dSigma, sigmaMid, cp, R, g, kappa, exnerLayer, exnerLower, geopotential, piSigmaDot, p0 } = core.diagnostics;
   const { thetaV } = core.arrays;
@@ -916,12 +922,12 @@ export function createRadiation(mesh, core, {
   if (aerosolPhase && !mac) throw new Error("aerosolPhase needs aerosol 'mac'");
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !mac) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
-  for (const [name, flag] of [['overcastFix', overcastFix], ['buoyancyLengthWind', buoyancyLengthWind], ['deckSolarFix', deckSolarFix], ['deckFix', deckFix], ['correlatedSpread', correlatedSpread]]) {
+  for (const [name, flag] of [['overcastFix', overcastFix], ['buoyancyLengthWind', buoyancyLengthWind], ['deckSolarFix', deckSolarFix], ['deckFix', deckFix], ['correlatedSpread', correlatedSpread], ['iceSizeFix', iceSizeFix], ['lwIceScattering', lwIceScattering]]) {
     if (typeof flag !== 'boolean') throw new Error(`${name} is true or false, not ${flag}`);
   }
   if (!(phaseExponent > 0 && Number.isFinite(phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${phaseExponent}`);
   const inpScale = aerosol === 'prognostic' ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, inpSaltFloor = aerosol === 'prognostic' ? SALT_ABSORPTION_FLOOR : 0;
-  const optics = { liquidTemperature, iceTemperature, phaseExponent, seaDropletRadius, landDropletRadius, liquidInfrared, diffusivity, iceFitWarmest, iceFitColdest };
+  const optics = { liquidTemperature, iceTemperature, phaseExponent, seaDropletRadius, landDropletRadius, liquidInfrared, diffusivity, iceFitWarmest, iceFitColdest, iceSizeFix, lwIceScattering };
   const graySolar = cloudScattering !== null, grayInfrared = cloudAbsorption !== null;
   if (cloudPhase !== 'ramp' && cloudPhase !== 'memory') throw new Error(`cloudPhase must be 'ramp' or 'memory', not ${cloudPhase}`);
   const memory = cloudPhase === 'memory';

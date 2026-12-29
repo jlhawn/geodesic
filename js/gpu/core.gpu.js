@@ -4,7 +4,7 @@ import { sunDirection, sunDistance, DEFAULT_ORBIT, DEFAULT_SHORTWAVE, DAY, neare
 import { VAPOR_STRENGTH } from '../physics/shortwaveGases.module.js';
 import { createAerosolSampler, loadAerosol, AEROSOL_FIELD, AEROSOL_FIELDS, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, DEFAULT_AEROSOL, aerosolComponents } from '../aerosol.module.js';
 import { prognosticAerosolKernels } from './prognosticAerosol.gpu.js';
-import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, aerosolDropletKernels, cloudIceRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
+import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, aerosolDropletKernels, cloudIceRain, cirrusFallRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
 import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.module.js';
 import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
@@ -1077,6 +1077,7 @@ export async function createGpuCore(mesh, {
   if (phys.iceFallMelt === 'freezing' && !phys.iceDeposition) kernelBodies.adjustRain = freezingIceFallRain(kernelBodies.adjustRain);
   if (phys.marineStratiform) kernelBodies.adjustRain = marineStratiformRain(kernelBodies.adjustRain);
   if (phys.iceDeposition) kernelBodies.adjustRain = cloudIceRain(kernelBodies.adjustRain, phys);
+  if (phys.cirrusFall) kernelBodies.adjustRain = cirrusFallRain(kernelBodies.adjustRain);
   if (phys.relativeWind && !(phys.surfaceExchange === 'roughness' && phys.implicitDrag)) throw new Error('relativeWind needs the implicit drag of the roughness exchange');
   if (phys.relativeWind) Object.assign(kernelBodies, relativeWindKernels(kernelBodies));
   if (phys.virtualDensity) Object.assign(kernelBodies, virtualDensityKernels(kernelBodies));
