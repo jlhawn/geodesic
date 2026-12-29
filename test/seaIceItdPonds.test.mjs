@@ -82,16 +82,16 @@ describe('CPU: sea-ice ITD and melt ponds', () => {
 
   test('off-path WGSL and layout byte-identity', () => {
     const plain = layoutFor(mesh, 8);
-    const explicitOff = layoutFor(mesh, 8, 0, 0, 0, null, false, 0, 0, false, false, false, false, false, 0, false, false, false, false, false, false, false, false, false, false, false, false, false, 1);
+    const explicitOff = layoutFor(mesh, 8, 0, 0, 0, null, false, 0, 0, false, false, false, false, false, 0, false, false, false, false, false, false, false, false, false, false, false, false, false, false, 1);
     assert.deepEqual(plain.PH, explicitOff.PH);
     assert.equal(plain.PH.PONDV, undefined);
     assert.equal(plain.PH.PONDL, undefined);
     assert.equal(plain.PH.CATA, undefined);
-    const withPonds = layoutFor(mesh, 8, ...new Array(25), true, 1);
+    const withPonds = layoutFor(mesh, 8, ...new Array(26), true, 1);
     assert.equal(withPonds.PH.PONDV, plain.PH.total);
     assert.equal(withPonds.PH.PONDL, plain.PH.total + C);
     assert.equal(withPonds.PH.total, plain.PH.total + 2 * C);
-    const withCats = layoutFor(mesh, 8, ...new Array(25), false, 5);
+    const withCats = layoutFor(mesh, 8, ...new Array(26), false, 5);
     assert.equal(withCats.PH.CATA, plain.PH.total);
     assert.equal(withCats.PH.CATV, plain.PH.total + 5 * C);
     assert.equal(withCats.PH.CATS, plain.PH.total + 10 * C);
