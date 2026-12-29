@@ -2,8 +2,8 @@ import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, fin
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
 import { LAKE_DRAIN_WGSL } from './lake.gpu.js';
-import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
-import { SEAWATER, SEAWATER_WGSL, seawaterDensity, labelTemperature } from '../ocean/seawater.module.js';
+import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, brinePlumeOptions, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
+import { SEAWATER, SEAWATER_WGSL, THERMOBARIC, THERMOBARIC_EXPANSION, THERMOBARIC_CONTRACTION, seawaterDensity, labelTemperature, thermobaricSlope, inSituDensity } from '../ocean/seawater.module.js';
 import { HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
 import { profileAt } from '../ocean/climatology.module.js';
 import { FREEZING_POINT, MINIMUM_CONCENTRATION, SNOW_AGEING, seaIceRemoval, iceExchangeOptions, DEFAULT_ICE_EXCHANGE } from '../physics/ice.module.js';
@@ -61,6 +61,7 @@ export const OCEAN_DEFAULTS = {
   backgroundLatitude: 'equatorial', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: true, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
+  brinePlume: false, thermobaric: false, thermobaricStability: false,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
 
@@ -156,6 +157,10 @@ function hybridHead(o) {
   let ta = t - ${literal(t0 - HEAT_REFERENCE)}; let sa = s - ${literal(s0 - SALT_REFERENCE)};
   return -${literal(a0)} * (1.0 + ${literal(0.5 * lambda1)} * ta) * ta + ${literal(b0)} * (1.0 - ${literal(0.5 * lambda2)} * sa) * sa - ${literal(nu)} * ta * sa;
 }`;
+  const thermobaricRelative = o.thermobaric || o.thermobaricStability ? `
+fn tbA(t: f32, s: f32) -> f32 {
+  return -${literal(a0 * THERMOBARIC.mu1)} * (t - ${literal(t0 - HEAT_REFERENCE)}) - ${literal(b0 * THERMOBARIC.mu2)} * (s - ${literal(s0 - SALT_REFERENCE)});
+}` : '';
   const floors = Array.from(table.minimum, (m) => Math.min(PV_FLOOR, m));
   return `
 ${arr('MINIMUM', table.minimum)}
@@ -171,7 +176,7 @@ ${constLine('BACKKAPPA', o.backgroundDiffusivity)} ${constLine('CONVKAPPA', o.co
 ${constLine('BLTOL', 1e-6)} const BLITER: i32 = 24;
 ${o.interiorShear === 'lmd94' ? `${constLine('LMDRI', LMD94_RICHARDSON)} ${constLine('LMDNU', o.lmd94Viscosity)}
 fn lmd94Shape(ri: f32) -> f32 { let x = clamp(ri / LMDRI, 0.0, 1.0); let y = 1.0 - x * x; return y * y * y; }
-` : ''}${eosAnomalyRelative}
+` : ''}${eosAnomalyRelative}${thermobaricRelative}
 fn modeWeight(k: i32, i: i32) -> f32 {
   if (GEN == 0) { return 1.0; }
   if (GEN == 1) { return 0.0; }
@@ -302,7 +307,7 @@ ${edgeFlow(thickness, 'keptAfter += he * IN[uOff(k) + e]; keptDepth += he;')}  i
     let pa = O_PR + 2 * (k * C + a); let pb = O_PR + 2 * (k * C + b); let ha = IN[hOff(k) + a]; let hb = IN[hOff(k) + b];
     let top = max(Ha, Hb); let bottom = min(Ha + ha, Hb + hb);
     let zR = select(0.5 * (Ha + 0.5 * ha + Hb + 0.5 * hb), 0.5 * (top + bottom), bottom > top);
-    let force = OD[pb] + OD[pb + 1] * (zR - Hb) - OD[pa] - OD[pa + 1] * (zR - Ha);
+    let force = ${o.thermobaric ? 'OD[pb] + (OD[pb + 1] + 0.5 * OD[O_TB + k * C + b] * (zR + Hb)) * (zR - Hb) - OD[pa] - (OD[pa + 1] + 0.5 * OD[O_TB + k * C + a] * (zR + Ha)) * (zR - Ha)' : 'OD[pb] + OD[pb + 1] * (zR - Hb) - OD[pa] - OD[pa + 1] * (zR - Ha)'};
     var du = pv / dc - gradK - OGRAV * OD[O_GRADETA + e] - OGRAV / RHO0 * force / dc;
     let he = OD[O_HEDGE + n];
     if (k == 0) { du += OD[O_STRESS + e] / RHO0 / max(he, HMIN) - TOPDRAG * 0.5 * (OD[O_SHELF + a] + OD[O_SHELF + b]) * abs(u) * u / max(he, HMIN); }
@@ -578,12 +583,15 @@ ${o.shelfMeltLayer > 0 ? `    var slab = 0.0; var sumT = 0.0; var sumS = 0.0;
     CT[0] = CQ[0] / CH[0]; CS[0] = CW[0] / CH[0];
 `}    OD[O_MELT + i] = m; OD[O_MELTSUM + i] += m; freezing = m < 0.0;
   }
-` : ''}  var n = 0;
+` : ''}  var n = 0;${o.thermobaricStability ? ' var zBottom = OD[O_DRAFT + i];' : ''}
   for (var k = 0; k < L; k++) {
     CK[n] = f32(k); CTT[n] = CH[k]; CTS[n] = CQ[k]; CA[n] = CW[k]; CB[n] = eosA(CT[k], CS[k]);
-    n++;
+    n++;${o.thermobaricStability ? ' zBottom += CH[k];' : ''}
     loop {
-      if (!(n >= 2 && CB[n - 2] > CB[n - 1])) { break; }
+      ${o.thermobaricStability ? `if (n < 2) { break; }
+      let tauU = tbA(select(CT[i32(CK[n - 2])], CTS[n - 2] / CTT[n - 2], CTT[n - 2] > 0.0), select(CS[i32(CK[n - 2])], CA[n - 2] / CTT[n - 2], CTT[n - 2] > 0.0));
+      let tauL = tbA(select(CT[i32(CK[n - 1])], CTS[n - 1] / CTT[n - 1], CTT[n - 1] > 0.0), select(CS[i32(CK[n - 1])], CA[n - 1] / CTT[n - 1], CTT[n - 1] > 0.0));
+      if (!(CB[n - 2] - CB[n - 1] > (tauL - tauU) * (zBottom - CTT[n - 1]))) { break; }` : 'if (!(n >= 2 && CB[n - 2] > CB[n - 1])) { break; }'}
       CTT[n - 2] += CTT[n - 1]; CTS[n - 2] += CTS[n - 1]; CA[n - 2] += CA[n - 1];
       CB[n - 2] = select(CB[n - 2], eosA(CTS[n - 2] / CTT[n - 2], CA[n - 2] / CTT[n - 2]), CTT[n - 2] > 0.0);
       n--;
@@ -593,35 +601,35 @@ ${o.shelfMeltLayer > 0 ? `    var slab = 0.0; var sumT = 0.0; var sumS = 0.0;
   for (var s = 0; s < n; s++) {
     let first = i32(CK[s]); let past = select(L, i32(CK[min(s + 1, L - 1)]), s + 1 < n);
     if (past - first < 2) { zTop += CH[first]; continue; }
-    let t = CTS[s] / CTT[s]; let w = CA[s] / CTT[s];${o.convectivePe === 'centered' ? ' let zBar = zTop + 0.5 * CTT[s];' : ' let mixed = eosA(t, w);'}
+    let t = CTS[s] / CTT[s]; let w = CA[s] / CTT[s];${o.convectivePe === 'centered' ? ' let zBar = zTop + 0.5 * CTT[s];' : ` let mixed = eosA(t, w);${o.thermobaricStability ? ' let mixedTau = tbA(t, w);' : ''}`}
     var drop = 0.0; var sumQ = 0.0; var sumW = 0.0;
     for (var k = first; k < past; k++) {
-      let hk = CH[k]; drop += ${o.convectivePe === 'centered' ? 'OGRAV * (zBar - (zTop + 0.5 * hk)) * hk * eosA(CT[k], CS[k])' : 'OGRAV * (zTop + 0.5 * hk) * hk * (mixed - eosA(CT[k], CS[k]))'}; zTop += hk;
+      let hk = CH[k]; drop += ${o.convectivePe === 'centered' ? (o.thermobaricStability ? 'OGRAV * (zBar - (zTop + 0.5 * hk)) * hk * (eosA(CT[k], CS[k]) + tbA(CT[k], CS[k]) * (OD[O_DRAFT + i] + zBar))' : 'OGRAV * (zBar - (zTop + 0.5 * hk)) * hk * eosA(CT[k], CS[k])') : `OGRAV * (zTop + 0.5 * hk) * hk * (mixed - eosA(CT[k], CS[k])${o.thermobaricStability ? ' + (mixedTau - tbA(CT[k], CS[k])) * (OD[O_DRAFT + i] + zTop + 0.5 * hk)' : ''})`}; zTop += hk;
       CT[k] = t; CS[k] = w; CQ[k] = hk * t; CW[k] = hk * w; sumQ += CQ[k]; sumW += CW[k];
     }
     CQ[past - 1] += CTS[s] - sumQ; CW[past - 1] += CA[s] - sumW;
     if (first == 0) { released = drop; }
   }
-  var previous = vec3<f32>(0.0, 0.0, 0.0); var rPrev = 0.0; var hPrev = 0.0; var aPrev = 0.0; var bPrev = 0.0; var mixing = false;
+  var previous = vec3<f32>(0.0, 0.0, 0.0); var rPrev = 0.0; var hPrev = 0.0; var aPrev = 0.0; var bPrev = 0.0; var mixing = false;${o.thermobaricStability ? ' var tauPrev = 0.0; var zLayer = OD[O_DRAFT + i];' : ''}
   for (var k = 0; k < L; k++) {
     let hk = CH[k]; let tk = CT[k] + TREF; let sk = CS[k] + SREF;
-    let rk = eosA(CT[k], CS[k]); let ak = alphaT(tk, sk); let bk = betaS(tk, sk);
+    let rk = eosA(CT[k], CS[k]); let ak = alphaT(tk, sk); let bk = betaS(tk, sk);${o.thermobaricStability ? ' let tauk = tbA(CT[k], CS[k]);' : ''}
     var wv = vec3<f32>(0.0, 0.0, 0.0);
     for (var m = 0; m < MAXE; m++) { wv += weights[m] * IN[uOff(k) + edges[m]] * normals[m]; }
     wv = wv / area;
     if (k > 0) {
       let j = k - 1; let d = previous - wv;
-      let dz = max(0.5 * (hPrev + hk), DZFLOOR); let buoyancy = OGRAV * (rk - rPrev) / RHO0;
+      let dz = max(0.5 * (hPrev + hk), DZFLOOR); let buoyancy = OGRAV * (rk - rPrev${o.thermobaricStability ? ' + (tauk - tauPrev) * zLayer' : ''}) / RHO0;
       var kap = CONVKAPPA; var nu = CONVKAPPA;
       if (buoyancy >= 0.0) {
         let richardson = buoyancy * dz / (dot(d, d) + 1e-12);
         ${o.interiorShear === 'lmd94' ? 'let lmdShear = LMDNU * lmd94Shape(richardson); nu = lmdShear + BACKNU; kap = lmdShear' : `nu = SHEARNU / ((1.0 + 5.0 * richardson) * (1.0 + 5.0 * richardson)) + BACKNU;
         kap = nu / (1.0 + 5.0 * richardson)`} + ${o.backgroundLatitude === 'uniform' ? 'BACKKAPPA' : 'OD[O_BACKK + i]'};
       }
-      CIK[j] = kap; CINU[j] = nu; CA[j] = 0.5 * (aPrev + ak); CB[j] = 0.5 * (bPrev + bk);
+      CIK[j] = kap; CINU[j] = nu; CA[j] = 0.5 * (aPrev + ak)${o.thermobaricStability ? ` + ${THERMOBARIC_EXPANSION.toExponential(10)} * zLayer` : ''}; CB[j] = 0.5 * (bPrev + bk)${o.thermobaricStability ? ` - ${THERMOBARIC_CONTRACTION.toExponential(10)} * zLayer` : ''};
       if (kap > 0.0) { mixing = true; }
     }
-    previous = wv; rPrev = rk; hPrev = hk; aPrev = ak; bPrev = bk;
+    previous = wv; rPrev = rk; hPrev = hk; aPrev = ak; bPrev = bk;${o.thermobaricStability ? ' tauPrev = tauk; zLayer += hk;' : ''}
   }
   CIK[L - 1] = 0.0; CINU[L - 1] = 0.0;
   let convective = select(max(0.0, released), 0.0, capped${o.shelfMelt ? ' && !freezing' : ''}); let v3 = ustar * ustar * ustar + convective / (RHO0 * dt); let vstar = select(0.0, pow(max(v3, 1.0e-30), 1.0 / 3.0), v3 > 0.0);
@@ -946,6 +954,44 @@ fn restratShape(s: f32) -> f32 { let x = 2.0 * s + 1.0; let x2 = x * x; return m
   IN[qOff(heatHolder) + i] += settle(IN[qOff(heatHolder) + i], owedQ);
   IN[wOff(saltHolder) + i] += settle(IN[wOff(saltHolder) + i], owedW);
 }`;
+  const brinePlumeInline = (plume) => `if (grown > 0.0) {
+    let brine = (SREF - ICESAL) * grown;
+    w += ${(1 - plume.fraction).toExponential(10)} * brine;
+    let dWp = ${plume.fraction.toExponential(10)} * brine;
+    let h0 = IN[hOff(0) + i];
+    if (h0 > 1e-6) {
+      let rho0 = eosA(IN[qOff(0) + i] / h0, IN[wOff(0) + i] / h0);
+      let rhoLim = rho0 + ${plume.densityExcess.toExponential(10)};
+      var H = h0; var zPrev = 0.5 * h0; var hPrev = h0; var rhoPrev = rho0; var zP = -1.0;
+      for (var k = 1; k < L; k++) {
+        let hk = IN[hOff(k) + i];
+        if (hk > 1e-6) {
+          let zC = zPrev + 0.5 * (hPrev + hk);
+          let rhoK = eosA(IN[qOff(k) + i] / hk, IN[wOff(k) + i] / hk);
+          if (zP < 0.0 && rhoK >= rhoLim) { zP = zPrev + ((rhoLim - rhoPrev) / max(rhoK - rhoPrev, 1.0e-12)) * (zC - zPrev); }
+          zPrev = zC; hPrev = hk; rhoPrev = rhoK; H += hk;
+        }
+      }
+      if (zP < 0.0) { zP = H; }
+      zP = min(H, max(h0, min(zP, ${plume.maxDepth.toExponential(10)})));
+      var zK = 0.0; var fPrev = 0.0; var added = 0.0; var lastK = 0;
+      for (var k = 0; k < L; k++) {
+        let hk = IN[hOff(k) + i];
+        if (hk > 1e-6 && zK < zP) {
+          let zNext = zK + hk;
+          let fNext = select(pow(min(zNext / zP, 1.0), ${(plume.exponent + 1).toExponential(10)}), 1.0, zNext >= zP);
+          let share = dWp * (fNext - fPrev);
+          if (k == 0) { w += share; } else { IN[wOff(k) + i] += share; }
+          added += share; lastK = k; fPrev = fNext; zK = zNext;
+        }
+      }
+      if (lastK == 0) { w += dWp - added; } else { IN[wOff(lastK) + i] += dWp - added; }
+    } else {
+      w += dWp;
+    }
+  } else {
+    w += (SREF - ICESAL) * grown;
+  }`;
   return {
     head,
     oGradEta: `${K}  let e = ${idx}; if (e >= E) { return; }
@@ -968,11 +1014,11 @@ fn restratShape(s: f32) -> f32 { let x = 2.0 * s + 1.0; let x2 = x * x; return m
     oCellTendency: `${K}  let i = ${idx}; if (i >= C) { return; }
   var edges: array<i32, MAXE>; var nbrs: array<i32, MAXE>;
   for (var m = 0; m < MAXE; m++) { edges[m] = MI[EOC + MAXE * i + m]; nbrs[m] = MI[COC + MAXE * i + m]; }
-  var weighted = OD[O_LOAD + i] + OD[O_DRAFT + i] * eosA(OD[O_LOADT + i], OD[O_LOADS + i]);
+  var weighted = OD[O_LOAD + i] + OD[O_DRAFT + i] * eosA(OD[O_LOADT + i], OD[O_LOADS + i]);${o.thermobaric ? ' var depthTop = OD[O_DRAFT + i];' : ''}
 ${iso ? '  var carryQ = 0.0; var carryW = 0.0; var carry33 = 0.0; var heldQ = 0.0; var heldW = 0.0;\n' : ''}  for (var k = 0; k < L; k++) {
     let hv = IN[hOff(k) + i]; let Ti = select(LABEL_T[k] - TREF, IN[qOff(k) + i] / hv, hv > 1e-6); let Si = select(LABEL_S[k] - SREF, IN[wOff(k) + i] / hv, hv > 1e-6);
     let r = select(RHOA[k], eosA(IN[qOff(k) + i] / hv, IN[wOff(k) + i] / hv), hv > 1e-6);
-    let n = k * C + i; OD[O_PR + 2 * n] = weighted; OD[O_PR + 2 * n + 1] = r; weighted += r * hv;
+    let n = k * C + i; OD[O_PR + 2 * n] = weighted; OD[O_PR + 2 * n + 1] = r; ${o.thermobaric ? 'let tau = tbA(Ti, Si); OD[O_TB + n] = tau; weighted += (r + tau * (depthTop + 0.5 * hv)) * hv; depthTop += hv;' : 'weighted += r * hv;'}
     var divH = 0.0; var divQ = 0.0; var divW = 0.0; var difQ = 0.0; var difW = 0.0;${iso ? ' var upQ = 0.0; var upW = 0.0; var up33 = 0.0; var downQ = 0.0; var downW = 0.0; var down33 = 0.0;' : ''}
     for (var m = 0; m < MAXE; m++) {
       let e = edges[m]; let j = nbrs[m];
@@ -1325,7 +1371,8 @@ ${o.drift ? `  let arrived = OD[O_ARRIVED + i] > 0.5;
   let light = PH[PH_PEN + gi];
 ${o.mstarScheme === 'rh18' ? `  { let h0 = max(IN[hOff(0) + i], 1.0e-6);
     OD[O_HEATIN + i] = h0 * (t0 - OD[O_PREVT0 + i]) + light / RHOCP;
-    OD[O_SALTIN + i] = SREF * OD[O_FRESH + i] / 1000.0 + (SREF - ICESAL) * (iceVolume(i) - OD[O_PREVVOL + i]) * ICEDENS / 1000.0; }
+    ${o.plume ? `let grown = (iceVolume(i) - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
+    OD[O_SALTIN + i] = SREF * OD[O_FRESH + i] / 1000.0 + (SREF - ICESAL) * grown * select(1.0, ${(1 - o.plume.fraction).toExponential(10)}, grown > 0.0);` : 'OD[O_SALTIN + i] = SREF * OD[O_FRESH + i] / 1000.0 + (SREF - ICESAL) * (iceVolume(i) - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;'} }
 ` : ''}  if (light == 0.0) { return; }
   let taken = PH[PH_TRANS + gi];
   var given = 0.0; var last = 0;
@@ -1390,7 +1437,7 @@ ${K}  let t = i32(id.x);
   var w = IN[wOff(0) + i] + SREF * OD[O_FRESH + i] / 1000.0;
   let volume = iceVolume(i);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
-  w += (SREF - ICESAL) * grown;
+  ${o.plume ? brinePlumeInline(o.plume) : 'w += (SREF - ICESAL) * grown;'}
   IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], w);
   OD[O_FRESH + i] = 0.0;
   OD[O_PREVVOL + i] = volume;
@@ -1415,7 +1462,7 @@ ${K}  let t = i32(id.x);
   var w = IN[wOff(0) + i] + SREF * (OD[O_FRESH + i] + (1.0 - keep) * calved) / 1000.0;
   let volume = iceVolume(i);
   let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
-  w += (SREF - ICESAL) * grown;
+  ${o.plume ? brinePlumeInline(o.plume) : 'w += (SREF - ICESAL) * grown;'}
   w = max(-SREF * IN[hOff(0) + i], w);
   IN[wOff(0) + i] = w;
   OD[O_FRESH + i] = 0.0;
@@ -1564,6 +1611,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   if (!(o.closureScale >= 0 && o.closureScale < Infinity)) throw new Error(`closureScale is a non-negative factor on the ∇⁴ closure, not ${o.closureScale}`);
   const nu4 = closureCoefficient(meshSpacing, o.closureHours, o.closureSpacing) * o.closureScale;
   const restrat = restratificationOptions(o.mixedLayerRestratification);
+  const plume = brinePlumeOptions(o.brinePlume);
   const eddyKappa = eddyDiffusivities(mesh, o.eddyDiffusivity), eddyLimit = o.eddyDiffusivity > 0 || restrat ? eddyDiffusionLimit(mesh) : 0;
   const restratScale = restrat ? restratificationScale(mesh, restrat) : null;
   if (!EDDY_TRACERS.includes(o.eddyTracers)) throw new Error(`eddyTracers is one of ${EDDY_TRACERS.join(', ')}, not ${o.eddyTracers}`);
@@ -1588,6 +1636,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const smoothed = o.bathymetry ? null : bathymetryFrom(mesh, water, { minimumDepth: o.minimumDepth, flatDepth: o.flatDepth });
   for (let i = 0; i < C; i++) bed[i] = !cellOcean[i] ? 0 : o.bathymetry ? o.bathymetry[i] : smoothed[i];
   const { D, sillEdge } = restingColumns(mesh, bed, draft, edgeOcean, o.edgeSill === undefined ? (water ? water.edgeSill ?? null : null) : o.edgeSill, o.sillFloor ?? o.minimumDepth);
+  const loadDensity = o.thermobaric ? inSituDensity : seawaterDensity;
   const hasShelves = shelf.some((s) => s), shelfLoad = new Float64Array(C), shelfMelted = new Float64Array(C), shelfDraw = new Float64Array(C), meltOn = o.shelfMelt && hasShelves;
   let deepest = 0;
   for (let i = 0; i < C; i++) deepest = Math.max(deepest, D[i]);
@@ -1650,6 +1699,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
     ...(shearScale ? [sec('SHRES', 'edge')] : []),
     ...(iso ? [sec('ISOK', 'cell', isoCount)] : []),
     ...(o.recordEddyFluxes ? [sec('EDDYVREC', 'edge', L), sec('EDDYQREC', 'edge', L)] : []),
+    ...(o.thermobaric ? [sec('TB', 'cell', L)] : []),
     ...(turbulent ? [] : [sec('HELD', 'cell')]),
   ]);
   // The barotropic RK4's fixed-offset blocks index into the same OD storage
@@ -1665,7 +1715,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const virtualAir = !!core.physics && core.physics.virtualDensity === true;
   const iceThermo = { skinHeatCapacity: core.physics?.skinHeatCapacity ?? 2e5, iceDensity: core.physics?.iceDensity ?? 917, latentHeatFusion: core.physics?.latentHeatFusion ?? 3.34e5, freshSnowAlbedo: core.physics?.freshSnowAlbedo ?? SNOW_AGEING.freshSnowAlbedo };
   const driftPlan = driftOptions ? { options: driftOptions, waterDensity: o.density, thermo: iceThermo, minimumConcentration: MINIMUM_CONCENTRATION, removal: seaIceRemoval(!!core.physics?.keepSmallIce), remnant: ICE_REMNANT, freezing: FREEZING_POINT, implicitStress, virtualAir, given, brine: core.layout.PH.BRINE !== undefined } : null;
-  const kernels = oceanKernels({ ...o, restrat, iso, isoCount, table, L, C: nC, E: nE, V: nV, OS, OD, B, rho, labelT, labelS, nu4, omega: mesh.omega, implicitStress, virtualAir, drift: driftPlan, lakes: core.layout.PH.LAKE !== undefined, seaFlow: core.layout.PH.UO !== undefined, iceTransfer: transfer });
+  const kernels = oceanKernels({ ...o, restrat, plume, iso, isoCount, table, L, C: nC, E: nE, V: nV, OS, OD, B, rho, labelT, labelS, nu4, omega: mesh.omega, implicitStress, virtualAir, drift: driftPlan, lakes: core.layout.PH.LAKE !== undefined, seaFlow: core.layout.PH.UO !== undefined, iceTransfer: transfer });
   if (turbulent) Object.assign(kernels, turbulentSurfaceKernels(kernels, !!driftOptions));
   const reduced = HYBRID_REDUCED;
   const OF = seq([['SST', nC], ['SSS', nC], ['H1', nC], ['THD', nC], ['ETA', nC], ['CUR', 3 * nC], ['CSPD', nC], ['UPW', nC], ['PART', reduced.length * reductionGroups(nC)]]);
@@ -2096,6 +2146,7 @@ ${core.fieldConstants}
   function stericSurface(h, Q, W, eta, referenceDepth = 3500) {
     const at = (k, i) => k * C + i;
     const densityAt = (k, i) => { const n = at(k, i); return h[n] > 1e-6 ? eos(Q[n] / h[n], W[n] / h[n]) : rho[k]; };
+    const tauAt = (k, i) => { const n = at(k, i); return h[n] > 1e-6 ? thermobaricSlope(Q[n] / h[n], W[n] / h[n]) : thermobaricSlope(labelT[k], labelS[k]); };
     const deep = abyssalCells(mesh, D, cellOcean, referenceDepth);
     let deepArea = 0, deepMean = 0;
     for (let i = 0; i < C; i++) {
@@ -2103,8 +2154,8 @@ ${core.fieldConstants}
       if (!deep[i]) continue;
       let budget = referenceDepth, anomaly = 0;
       for (let k = 0; k < L && budget > 0; k++) {
-        const part = Math.min(h[at(k, i)], budget);
-        anomaly += (densityAt(k, i) - o.density) * part;
+        const part = Math.min(h[at(k, i)], budget), z = referenceDepth - budget;
+        anomaly += (o.thermobaric ? densityAt(k, i) - o.density + tauAt(k, i) * (z + 0.5 * part) : densityAt(k, i) - o.density) * part;
         budget -= part;
       }
       eta[i] = -anomaly / o.density;
@@ -2191,14 +2242,14 @@ ${core.fieldConstants}
         const [tb, sb] = profileAt(column, bed);
         zs.push(bed); ts.push(tb); ss.push(sb);
         for (let k = 0; k < L; k++) { const n = at(k, i), hk = zCol[k + 1] - zCol[k]; h[n] = hk; Q[n] = integral(ts, lid + zCol[k], lid + zCol[k + 1]); W[n] = integral(ss, lid + zCol[k], lid + zCol[k + 1]); }
-        if (lid > 0) shelfLoad[i] = displacedWeight(lid, (z) => profileAt(column, z));
+        if (lid > 0) shelfLoad[i] = displacedWeight(lid, (z) => profileAt(column, z), loadDensity);
       } else if (atlas) {
         pending.push(i);
         for (let k = 0; k < L; k++) h[at(k, i)] = zCol[k + 1] - zCol[k];
       } else {
         const s0 = salinityProfile(lat), t0 = T0[i], scale = 400 * (1 - o.thermoclineTilt + 2 * o.thermoclineTilt * Math.cos(lat) ** 2);
         const tDeep = 275.15, sDeep = 34.7, decay = (a, b) => scale * (Math.exp(-a / scale) - Math.exp(-b / scale)) / (b - a);
-        if (lid > 0) shelfLoad[i] = displacedWeight(lid, (z) => [tDeep + (t0 - tDeep) * Math.exp(-z / scale), sDeep + (s0 - sDeep) * Math.exp(-z / scale)]);
+        if (lid > 0) shelfLoad[i] = displacedWeight(lid, (z) => [tDeep + (t0 - tDeep) * Math.exp(-z / scale), sDeep + (s0 - sDeep) * Math.exp(-z / scale)], loadDensity);
         for (let k = 0; k < L; k++) {
           const n = at(k, i), hk = zCol[k + 1] - zCol[k], f = decay(lid + zCol[k], lid + zCol[k + 1]);
           h[n] = hk; Q[n] = hk * (tDeep + (t0 - tDeep) * f); W[n] = hk * (sDeep + (s0 - sDeep) * f);
@@ -2224,7 +2275,7 @@ ${core.fieldConstants}
         while (j < L - 1 && top + h[at(j, source)] < y) { if (h[at(j, source)] > 1e-9) last = at(j, source); top += h[at(j, source)]; j++; }
         return shelf[i] && !(h[at(j, source)] > 1e-9) ? last : at(j, source);
       };
-      if (draft[i] > 0) shelfLoad[i] = displacedWeight(draft[i], (y) => { const m = source >= 0 ? sourceAt(y) : -1; return m >= 0 && h[m] > 1e-9 ? [Q[m] / h[m], W[m] / h[m]] : [FREEZING_POINT, o.referenceS]; });
+      if (draft[i] > 0) shelfLoad[i] = displacedWeight(draft[i], (y) => { const m = source >= 0 ? sourceAt(y) : -1; return m >= 0 && h[m] > 1e-9 ? [Q[m] / h[m], W[m] / h[m]] : [FREEZING_POINT, o.referenceS]; }, loadDensity);
       let z = draft[i];
       for (let k = 0; k < L; k++) {
         const n = at(k, i), hk = h[n], center = z + 0.5 * hk;
@@ -2265,7 +2316,7 @@ ${core.fieldConstants}
     for (let i = 0; i < C; i++) if (held[i] !== 0) { cells++; joules += mesh.areaCell[i] * held[i]; }
     if (cells) console.warn(droppedWaterNote(cells, joules, 'saved on other layers'));
   }
-  function uploadArrays({ h, u, Q, Qref, W, Wref, T, S, eta }, surfaceT, ice, restart = null, concentration = seaCover, regridOnDevice = !restart, held = restart) {
+  function uploadArrays({ h, u, Q, Qref, W, Wref, T, S, eta }, surfaceT, ice, restart = null, concentration = seaCover, regridOnDevice = !restart, held = restart, convertShelfLoad = false) {
     edgesCurrent = false;
     upwellingFolds = 0; upwellingTime = NaN; upwellingSeen = upwellingSteps;
     for (const name of RETAINED) delete outside[name];
@@ -2284,8 +2335,9 @@ ${core.fieldConstants}
     device.queue.submit([encoder.finish()]);
     putSection('ETA', eta); putSection('EMASK', edgeOcean); putSection('CMASK', cellOcean); putSection('SHELF', shelf); putSection('DRAFT', draft);
     if (booking) putSection('HELD', booking.pending);
-    for (let i = 0; i < C; i++) if (shelf[i] && Number.isNaN(shelfLoad[i])) { const n = wettedLayer(h, L, C, i); shelfLoad[i] = draft[i] * seawaterDensity(heat[n] / h[n] + HEAT_REFERENCE, salt[n] / h[n] + SALT_REFERENCE); }
-    const restoredLoad = restart && [restart.shelfLoadRest, restart.shelfLoadT, restart.shelfLoadS].every((values) => values && values.length === C);
+    for (let i = 0; i < C; i++) if (shelf[i] && Number.isNaN(shelfLoad[i])) { const n = wettedLayer(h, L, C, i), t = heat[n] / h[n] + HEAT_REFERENCE, s = salt[n] / h[n] + SALT_REFERENCE; shelfLoad[i] = draft[i] * (o.thermobaric ? seawaterDensity(t, s) + 0.5 * thermobaricSlope(t, s) * draft[i] : seawaterDensity(t, s)); }
+    if (convertShelfLoad) for (let i = 0; i < C; i++) if (shelf[i]) { const n = wettedLayer(h, L, C, i); shelfLoad[i] += (o.thermobaric ? 0.5 : -0.5) * thermobaricSlope(heat[n] / h[n] + HEAT_REFERENCE, salt[n] / h[n] + SALT_REFERENCE) * draft[i] * draft[i]; }
+    const restoredLoad = restart && [restart.shelfLoadRest, restart.shelfLoadT, restart.shelfLoadS].every((values) => values && values.length === C) && !!restart.shelfLoadThermobaric === !!o.thermobaric;
     const load = new Float32Array(C), loadT = new Float32Array(C), loadS = new Float32Array(C);
     if (restoredLoad) { load.set(restart.shelfLoadRest); loadT.set(restart.shelfLoadT); loadS.set(restart.shelfLoadS); }
     else for (let i = 0; i < C; i++) {
@@ -2411,10 +2463,11 @@ ${core.fieldConstants}
     const start = () => { const arrays = initializeArrays(surfaceT, ice, o.climatology ?? null); uploadArrays(arrays, surfaceT, ice, null, concentration); putSection('PREVT0', arrays.previousT0); };
     if (!saved || !saved.h) { start(); return; }
     if (hasShelves) for (let i = 0; i < C; i++) shelfLoad[i] = !shelf[i] ? 0 : saved.shelfLoad && saved.shelfLoad.length === C ? saved.shelfLoad[i] : NaN;
+    const convertShelfLoad = hasShelves && !!(saved.shelfLoad && saved.shelfLoad.length === C) && !!o.thermobaric !== !!saved.shelfLoadThermobaric;
     for (const [name, field] of [['shelfMelted', shelfMelted], ['shelfDraw', shelfDraw]]) field.set(saved[name] && saved[name].length === C ? saved[name] : new Float64Array(C));
     const classes = savedDensities(saved, C), own = classes && sameDensities(classes, labels) && saved.h.length === L * C;
     if (own && restartable(saved)) {
-      const booking = uploadArrays(saved, surfaceT, ice, saved, concentration, false);
+      const booking = uploadArrays(saved, surfaceT, ice, saved, concentration, false, saved, convertShelfLoad);
       putSection('PREVT0', bookedTop(saved.previousT0, booking));
       return;
     }
@@ -2463,7 +2516,7 @@ ${core.fieldConstants}
     }
     for (let e = 0; e < E; e++) if (!edgeOcean[e]) for (let k = 0; k < L; k++) u[k * E + e] = 0;
     const restart = own && restartable({ ...saved, h, eta }) ? saved : null;
-    const booking = uploadArrays({ h, u, Q, W, eta }, surfaceT, ice, restart, concentration, !own, own ? saved : null);
+    const booking = uploadArrays({ h, u, Q, W, eta }, surfaceT, ice, restart, concentration, !own, own ? saved : null, convertShelfLoad);
     if (!own && !turbulent && saved.iceWater && saved.iceWater.length === C) dropHeldWater(saved.iceWater);
     const previousT0 = new Float64Array(C);
     for (let i = 0; i < C; i++) previousT0[i] = cellOcean[i] ? Q[i] / h[i] : surfaceAt(i);
@@ -2499,7 +2552,7 @@ ${core.fieldConstants}
     return z;
   }
   function serializeFrom(d) {
-    return { h: Array.from(d.h), u: Array.from(d.u), T: Array.from(d.T), S: Array.from(d.S), eta: Array.from(d.eta), densities: Array.from(labels), vertical: 'hybrid', generator: o.generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(d.shelfMelted ? { shelfMelted: Array.from(d.shelfMelted), shelfDraw: Array.from(d.shelfDraw) } : {}) } : {}) };
+    return { h: Array.from(d.h), u: Array.from(d.u), T: Array.from(d.T), S: Array.from(d.S), eta: Array.from(d.eta), densities: Array.from(labels), vertical: 'hybrid', generator: o.generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(o.thermobaric ? { shelfLoadThermobaric: true } : {}), ...(d.shelfMelted ? { shelfMelted: Array.from(d.shelfMelted), shelfDraw: Array.from(d.shelfDraw) } : {}) } : {}) };
   }
   async function serialize() { return serializeFrom(await download()); }
   async function heldArrays() {
