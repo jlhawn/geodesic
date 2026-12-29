@@ -66,7 +66,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
   if (want.has('albedo')) out.albedo = Float32Array.from({ length: C }, (_, i) => model.diffuseAlbedoAt(i));
   if (want.has('shortwave')) out.shortwave = Float32Array.from(model.radiation.surfaceShortwave);
   if (want.has('longwave')) out.longwave = Float32Array.from(model.radiation.outgoing);
-  if (model.land && want.has('soil')) out.soil = Float32Array.from(model.land.soil, (w, i) => w + model.land.surface[i] + (model.land.deepWater ? model.land.deepWater[i] : 0));
+  if (model.land && want.has('soil')) out.soil = Float32Array.from(model.land.soil, (w, i) => w + model.land.surface[i] + (model.land.deepWater ? model.land.deepWater[i] : 0) + (model.land.canopyWater ? model.land.canopyWater[i] : 0));
   if (model.land && want.has('snow')) out.snow = Float32Array.from(model.land.snow);
   if (model.land && want.has('vegetation')) out.vegetation = Float32Array.from(model.land.vegetation);
   if (want.has('surfaceT')) out.surfaceT = Float32Array.from(state[3]);
