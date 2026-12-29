@@ -87,6 +87,13 @@ export function liquidFraction(T, liquidTemperature = LIQUID_TEMPERATURE, iceTem
   return phaseExponent === 1 ? u : 1 - Math.pow(1 - u, phaseExponent);
 }
 
+export const CIRRUS_FALL_FLOOR = 0.35;
+export function cirrusFallFactor(temperature, iceTemperature = ICE_TEMPERATURE) {
+  if (temperature >= iceTemperature) return 1;
+  const de = (t) => { const c = Math.max(-60, Math.min(-20, t - 273.15)); return 326.3 + c * (12.42 + c * (0.197 + c * 0.0012)); };
+  return Math.max(CIRRUS_FALL_FLOOR, de(temperature) / de(iceTemperature));
+}
+
 export const DEPOSITION = { nuclei: 1000, initialMass: 1e-12, iceDensity: 700, conductivity: 2.4e-2, diffusivity: 2.21, topRate: 0.1, topDepth: 500, topCover: 0.01, activeNuclei: 15000 };
 export const DEPOSITION_INP = { ref: 5e-6, floor: 0.002, cap: 12, dustWeight: 650, bioWeight: 4000, smokeWeight: 5000, macRef: 0.015 };
 
@@ -710,7 +717,7 @@ export const MOIST_DEFAULTS = {
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
   plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
-  condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', iceDeposition: false, depositionScaling: 'fixed', depositionInpScale: 1, detrainedPhase: 'ramp',
+  condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', cirrusFall: false, iceDeposition: false, depositionScaling: 'fixed', depositionInpScale: 1, detrainedPhase: 'ramp',
   liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, aerosolPrognostic: false, aerosolDust: null, aerosolBio: null, aerosolSmoke: null, plumeTrace: false,
 };
 export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep', 'relaxationTime', 'referenceHumidity', 'parcelDepth', 'entrainmentRate', 'capeThreshold', 'activityMemory', 'detrainment', 'anvilDepth',
@@ -724,7 +731,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
     plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation,
     downdraftShare, downdraftEntrainment, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
-    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, iceDeposition, depositionScaling, depositionInpScale, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, aerosolDust, aerosolBio, aerosolSmoke, plumeTrace,
+    condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, cirrusFall, iceDeposition, depositionScaling, depositionInpScale, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, aerosolDust, aerosolBio, aerosolSmoke, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
   if (iceFallMelt !== 'ramp' && iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${iceFallMelt}`);
@@ -787,6 +794,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   if (rainCover !== 'overlap' && !(Number.isFinite(rainCover) && rainCover > 0 && rainCover <= 1)) throw new Error(`rainCover must be 'overlap' or a share above 0 and at most 1, not ${rainCover}`);
   if (rainEvaporationCeiling !== null && !(Number.isFinite(rainEvaporationCeiling) && rainEvaporationCeiling >= 0 && rainEvaporationCeiling <= 1)) throw new Error(`rainEvaporationCeiling must be null or a relative humidity from 0 to 1, not ${rainEvaporationCeiling}`);
   const rainScheme = { rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling };
+  if (typeof cirrusFall !== 'boolean') throw new Error(`cirrusFall must be true or false, not ${cirrusFall}`);
   if (typeof iceDeposition !== 'boolean') throw new Error(`iceDeposition must be true or false, not ${iceDeposition}`);
   if (iceDeposition && iceFall === null) throw new Error('iceDeposition needs iceFall: the ice that deposition grows is the ice that falls');
   if (depositionScaling !== 'fixed' && depositionScaling !== 'aerosol') throw new Error(`depositionScaling must be 'fixed' or 'aerosol', not ${depositionScaling}`);
@@ -1064,7 +1072,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
               ice += grown;
             }
             if (ice > 0) {
-              const speed = iceFall * Math.pow(pressure / (R * temperature) * ice / cover, iceFallExponent);
+              const speed = iceFall * Math.pow(pressure / (R * temperature) * ice / cover, iceFallExponent) * (cirrusFall ? cirrusFallFactor(temperature, iceTemperature) : 1);
               const courant = speed * dt * sigmaMid[k] * g / (R * temperature * dSigma[k]), leaving = ice * courant / (1 + courant);
               qc[idx] -= leaving;
               ice -= leaving;
@@ -1081,7 +1089,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           if (ice > 0) {
             saturation(temperature, pressure);
             const cover = Math.max(CLEAR_AIR, uniformCover(qc[idx], halfWidth(pressure, pi[i])));
-            const speed = iceFall * Math.pow(pressure / (R * temperature) * ice / cover, iceFallExponent);
+            const speed = iceFall * Math.pow(pressure / (R * temperature) * ice / cover, iceFallExponent) * (cirrusFall ? cirrusFallFactor(temperature, iceTemperature) : 1);
             const courant = speed * dt * sigmaMid[k] * g / (R * temperature * dSigma[k]), leaving = ice * courant / (1 + courant);
             qc[idx] -= leaving;
             descending = leaving * mass;

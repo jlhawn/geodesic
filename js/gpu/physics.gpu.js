@@ -2,9 +2,9 @@ import { MINIMUM_CONCENTRATION, MINIMUM_VOLUME, MELTING_POINT, COVER_GRAIN, seaI
 import { MID_MONTH_DAY_OF_YEAR, DAY_OF_YEAR_AT_ZERO, YEAR as CALENDAR_YEAR } from '../monthCalendar.module.js';
 import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, startPlaceholders } from '../physics/land.module.js';
 import { MIXED_LAYER_DEFAULTS, DYCOMS_LONGWAVE } from '../physics/mixedLayer.module.js';
-import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, lognormalNodes } from '../physics/radiation.module.js';
+import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, ICE_EC_RATIO, ICE_EC_MAX, LW_ICE_SCATTERING, lognormalNodes } from '../physics/radiation.module.js';
 import { VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
-import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, MID_LEVEL, RAIN_COVER_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
+import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, MID_LEVEL, RAIN_COVER_FLOOR, CIRRUS_FALL_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
 import { ENTRAINMENT_DEFAULTS, CLOUD_TOP_DEFAULTS, DIAGNOSE_FIRST } from '../physics/boundaryLayer.module.js';
 import { LONGWAVE_TABLE as DEFAULT_LONGWAVE_TABLE, LONGWAVE_CONSTANTS, GAS_MOLAR, longwaveCores, LONGWAVE_CORES, CORE_EDGES, CORE_FACTOR_POINTS, coreFactors } from '../physics/longwave.module.js';
 import { OZONE_GRID, OZONE_PROFILES } from '../physics/ozoneTable.module.js';
@@ -244,7 +244,7 @@ export function physicsConstants(o) {
   const aerosolDroplet = o.aerosolDroplet ?? false;
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !spectralAerosol) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
-  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread']) {
+  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
@@ -457,6 +457,14 @@ function applyPhaseCurve(text) {
 }
 export const physicsFunctions = (o) => {
   let text = o.aerosol === 'mac' || o.aerosol === 'prognostic' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
+  if (o.iceSizeFix) text = patchOnce(text, [
+    '  let crystal = 0.5 * (326.3 + c * (12.42 + c * (0.197 + c * 0.0012)));',
+    `  let crystal = min(${ICE_EC_MAX}.0, (326.3 + c * (12.42 + c * (0.197 + c * 0.0012))) / ${ICE_EC_RATIO});`,
+  ], 'physics functions');
+  if (o.lwIceScattering) text = patchOnce(text, [
+    '  let infrared = IR_DIFFUSIVITY * 1000.0 * (liquid * LIQUID_IR + (1.0 - liquid) * (0.005 + 1.0 / crystal));',
+    `  let infrared = IR_DIFFUSIVITY * 1000.0 * (liquid * LIQUID_IR + (1.0 - liquid) * ${LW_ICE_SCATTERING} * (0.005 + 1.0 / crystal));`,
+  ], 'physics functions');
   if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
   if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
     const p = wgslFloat(o.phaseExponent);
@@ -3264,6 +3272,21 @@ export function freezingIceFallRain(body) {
 export function cloudIceRain(body, phys = {}) {
   const rained = CLOUD_ICE_RAIN.reduce((text, pair) => patchOnce(text, pair, 'adjustRain'), body);
   return DEPOSITION_WGSL(DEPOSITION, phys) + (rained.includes('var iceAbove = false;') ? patchOnce(rained, CLOUD_ICE_ABOVE, 'adjustRain') : rained);
+}
+const CIRRUS_FALL_WGSL = `fn cirrusFallScale(T: f32) -> f32 {
+  if (T >= ICE_T) { return 1.0; }
+  let c = clamp(T - 273.15, -60.0, -20.0);
+  let cRef = clamp(ICE_T - 273.15, -60.0, -20.0);
+  let de = 326.3 + c * (12.42 + c * (0.197 + c * 0.0012));
+  let deRef = 326.3 + cRef * (12.42 + cRef * (0.197 + cRef * 0.0012));
+  return max(${CIRRUS_FALL_FLOOR}, de / deRef);
+}
+`;
+export function cirrusFallRain(body) {
+  return CIRRUS_FALL_WGSL + patchOnce(body, [
+    '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP);',
+    '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP) * cirrusFallScale(temperature);',
+  ], 'adjustRain');
 }
 export function cloudIceMix(body) { return CLOUD_ICE_MIX_FN + patchOnce(body, CLOUD_ICE_MIX, 'adjustMix'); }
 export function cloudIcePlume(body, ramp = true) {
