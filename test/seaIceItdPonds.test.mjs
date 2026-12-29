@@ -22,6 +22,7 @@ if (!skipGpu) {
 }
 const { createGpuModel } = gpuAvailable ? await import('../js/gpu/model.gpu.js') : {};
 const { createForcedOcean } = gpuAvailable ? await import('../js/gpu/forcing.gpu.js') : {};
+const { readRanges } = gpuAvailable ? await import('../js/gpu/device.module.js') : {};
 
 const N = 16;
 const DT = 1350;
@@ -528,7 +529,20 @@ describe('GPU: sea-ice ITD and melt ponds parity and restart', { skip: (!gpuAvai
   }
 
   test('GPU restart roundtrip bit-for-bit with meltPonds: true and categories: 5', async () => {
-    const options = { ocean: { iceExchange: 'turbulent' }, ice: { meltPonds: true, categories: 5 } };
+    const options = { ocean: { iceExchange: 'turbulent', everySteps: 4 }, ice: { meltPonds: true, categories: 5 } };
+    const hostFields = (m) => Object.entries({
+      ...Object.fromEntries(m.state.map((values, a) => [`state${a}`, values])),
+      concentration: m.seaIce.concentration, pondVol: m.seaIce.pondVol, pondLid: m.seaIce.pondLid,
+      catArea: m.seaIce.catArea, catVol: m.seaIce.catVol, catSnow: m.seaIce.catSnow, catSkin: m.seaIce.catSkin,
+      windSpeed: m.surface.windSpeed, seaFlow: m.seaFlow,
+      ...Object.fromEntries(['mlmSubsidence', 'mlmHeight', 'mlmGate', 'meanAbsorbedSolar', 'meanOutgoingLongwave', 'meanPlanetaryAlbedo', 'meanShortwaveCloudEffect', 'meanLongwaveCloudEffect', 'evaporation'].map((name) => [name, m.radiation[name]])),
+      ...Object.fromEntries(['convectiveRain', 'largeScaleRain', 'cumulusCover', 'cumulusWater', 'subcloudVirtual'].map((name) => [name, m.moist[name]])),
+      ...Object.fromEntries(['depth', 'mixingTop', 'regime', 'buoyancyFlux'].map((name) => [`boundary.${name}`, m.boundaryLayer[name]])),
+      ...(m.exchange ? { exchangeWind: m.exchange.wind, ...(m.exchange.fixed ? {} : { exchangeHeat: m.exchange.heat }) } : {}),
+      ...(m.skin ? { warmLayer: m.skin.warm, coolSkin: m.skin.cool } : {}),
+      ...(m.moist.cloudIceShare ? { cloudIceShare: m.moist.cloudIceShare } : {}),
+      ...(m.aerosol?.prognostic ? { dust: m.aerosol.dust, salt: m.aerosol.salt, bio: m.aerosol.bio, smoke: m.aerosol.smoke, aerosolFields: m.aerosol.fields } : {}),
+    }).filter(([, values]) => values);
     const start = async () => {
       const m = await createGpuModel(new Grid(N), options);
       initializeState(m, {}).forEach((v, a) => m.state[a].set(v));
@@ -540,30 +554,38 @@ describe('GPU: sea-ice ITD and melt ponds parity and restart', { skip: (!gpuAvai
     const first = await start();
     let resumed = null;
     try {
-      for (let s = 0; s < 8; s++) await whole.step(DT);
+      const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+      const { radiationEvery, dragEvery, oceanEvery } = whole.cadence;
+      const every = [radiationEvery, dragEvery, oceanEvery].reduce((a, b) => (a * b) / gcd(a, b));
+      const n = every * Math.ceil(4 / every);
+      for (let s = 0; s < 2 * n; s++) await whole.step(DT);
       await whole.sync();
-      for (let s = 0; s < 4; s++) await first.step(DT);
+      for (let s = 0; s < n; s++) await first.step(DT);
       await first.sync();
+      const [snowSaved, snowAlbSaved] = await readRanges(first.gpu.device, first.gpu.buffers.PH, [
+        { offset: first.gpu.layout.PH.SNOW, length: C },
+        { offset: first.gpu.layout.PH.SNOWALB, length: C },
+      ]);
+      const savedHost = Object.fromEntries(hostFields(first).map(([name, values]) => [name, Float64Array.from(values)]));
       const oceanSaved = await first.ocean.serialize({ restart: true });
       const freshSaved = await first.readFreshwater();
       resumed = await createGpuModel(new Grid(N), options);
-      for (let a = 0; a < first.state.length; a++) resumed.state[a].set(first.state[a]);
-      resumed.seaIce.load(resumed.state[6], first.seaIce.concentration, null, {
-        pondVol: first.seaIce.pondVol, pondLid: first.seaIce.pondLid,
-        catArea: first.seaIce.catArea, catVol: first.seaIce.catVol, catSnow: first.seaIce.catSnow, catSkin: first.seaIce.catSkin,
-        surfaceT: resumed.state[3],
-      });
+      for (const [name, values] of hostFields(resumed)) values.set(savedHost[name]);
+      resumed.seaIce.snow.set(snowSaved);
+      resumed.seaIce.snowAlbedo.set(snowAlbSaved);
       resumed.time = first.time;
       resumed.load({ ocean: false });
       resumed.ocean.load(oceanSaved, resumed.state[3], resumed.state[6]);
       resumed.writeFreshwater(freshSaved);
-      for (let s = 0; s < 4; s++) await resumed.step(DT);
+      for (let s = 0; s < n; s++) await resumed.step(DT);
       await resumed.sync();
       assert.deepEqual(Array.from(resumed.state[6]), Array.from(whole.state[6]));
       assert.deepEqual(Array.from(resumed.seaIce.pondVol), Array.from(whole.seaIce.pondVol));
       assert.deepEqual(Array.from(resumed.seaIce.pondLid), Array.from(whole.seaIce.pondLid));
       assert.deepEqual(Array.from(resumed.seaIce.catArea), Array.from(whole.seaIce.catArea));
       assert.deepEqual(Array.from(resumed.seaIce.catVol), Array.from(whole.seaIce.catVol));
+      assert.deepEqual(Array.from(resumed.seaIce.catSnow), Array.from(whole.seaIce.catSnow));
+      assert.deepEqual(Array.from(resumed.seaIce.catSkin), Array.from(whole.seaIce.catSkin));
     } finally {
       whole.destroy(); first.destroy(); resumed?.destroy();
     }

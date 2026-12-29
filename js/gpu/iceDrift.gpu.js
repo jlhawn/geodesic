@@ -284,7 +284,7 @@ ${meltPonds ? '  let PV1 = max(0.0, OD[O_IPV + i] + OD[O_IDPV + i]); OD[O_IDPV +
   let started = OD[O_IA0 + i];
   var sDrop = 0.0;
   if (Atot0 > ID_MAXCONC) {
-    for (var pass: u32 = 0u; pass < 5u; pass++) {
+    for (var rPass: u32 = 0u; rPass < 5u; rPass++) {
       var Atot = 0.0;
       for (var n: u32 = 0u; n < 5u; n++) { Atot += ca[n]; }
       let dClose = Atot - ID_MAXCONC;
