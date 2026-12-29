@@ -1586,7 +1586,10 @@ export function createOcean(mesh, {
     for (let i = 0; i < C; i++) {
       if (shelf[i]) { iced[i] = 0; continue; }
       iced[i] = ice[i] > 0 ? 1 : 0;
-      T0[i] = (iced[i] ? (turbulent ? FREEZING_POINT + (cellOcean[i] ? seaWater[i] / (rhoCp * h[i]) : 0) : drift && drift.arrived[i] ? drift.waterT[i] : FREEZING_POINT) : surfaceT[i]) + (pendingHeld && pendingHeld[i] !== 0 ? pendingHeld[i] / (rhoCp * h[i]) : 0);
+      const ridge = !turbulent && drift && drift.ridgeHeat && drift.ridgeHeat[i] !== 0 ? drift.ridgeHeat[i] : 0;
+      if (ridge !== 0) drift.ridgeHeat[i] = 0;
+      const heldTerm = (pendingHeld && pendingHeld[i] !== 0 ? pendingHeld[i] : 0) - ridge;
+      T0[i] = (iced[i] ? (turbulent ? FREEZING_POINT + (cellOcean[i] ? seaWater[i] / (rhoCp * h[i]) : 0) : drift && drift.arrived[i] ? drift.waterT[i] : FREEZING_POINT) : surfaceT[i]) + (heldTerm !== 0 ? heldTerm / (rhoCp * h[i]) : 0);
       surfaceIn[i] = T0[i];
       Q[i] = h[i] * T0[i];
       lightIn[i] = penetrated[i];

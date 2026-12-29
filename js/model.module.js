@@ -251,13 +251,13 @@ export function createModel(gridOrMesh, {
         if (onLand) { surfaceAlbedo[i] = diffuseAlbedo[i] = land.albedo(i); if (callAlbedo) callAlbedo[i] = surfaceAlbedo[i]; wetness[i] = land.wetness(i, heatCoefficients[i] * (gusty ? exchange.wind[i] : Math.max(surface.windSpeed[i], gustiness)), state[3][i]); continue; }
         const mu = radiation.cosZenith(i);
         const skin = state[3][i], snowy = seaIce.snowAlbedo[i];
-        surfaceAlbedo[i] = seaIce.albedo(h, mu, seaIce.snow[i], area, skin, snowy); diffuseAlbedo[i] = seaIce.albedo(h, null, seaIce.snow[i], area, skin, snowy);
-        if (callAlbedo) callAlbedo[i] = seaIce.albedo(h, radiation.callCosZenith(i, dt), seaIce.snow[i], area, skin, snowy);
+        surfaceAlbedo[i] = seaIce.albedo(h, mu, seaIce.snow[i], area, skin, snowy, i); diffuseAlbedo[i] = seaIce.albedo(h, null, seaIce.snow[i], area, skin, snowy, i);
+        if (callAlbedo) callAlbedo[i] = seaIce.albedo(h, radiation.callCosZenith(i, dt), seaIce.snow[i], area, skin, snowy, i);
         openSea[i] = 1 - area;
         const lakeIce = lakeCell && lakeCell[i] ? lake.albedo(state[6][i], skin) : null;
         if (lakeIce !== null) { surfaceAlbedo[i] = diffuseAlbedo[i] = lakeIce; if (callAlbedo) callAlbedo[i] = lakeIce; continue; }
         if (h > 0 && area < 1) {
-          directContrast[i] = seaIce.albedoContrast(h, mu, seaIce.snow[i], skin, snowy); diffuseContrast[i] = seaIce.albedoContrast(h, null, seaIce.snow[i], skin, snowy);
+          directContrast[i] = seaIce.albedoContrast(h, mu, seaIce.snow[i], skin, snowy, i); diffuseContrast[i] = seaIce.albedoContrast(h, null, seaIce.snow[i], skin, snowy, i);
         }
       }
       radiation.apply(moist ? fluxState : dryFluxState, forcing, gusty ? exchange.wind : surface.windSpeed, sums, iFrom, iTo, surfaceAlbedo, diffuseAlbedo, land ? wetness : null, moist ? openSea : null, boundaryLayer ? boundaryLayer.depth : null, dt, callAlbedo);
@@ -445,7 +445,7 @@ export function createModel(gridOrMesh, {
   model.surfaceAlbedoAt = (i, mu = null) => {
     if (land && landMask[i]) return land.albedo(i);
     const h = state[6][i], lakeIce = lakeCell && lakeCell[i] ? lake.albedo(h, state[3][i]) : null;
-    return lakeIce ?? seaIce.albedo(h, mu, seaIce.snow[i], seaIce.cover(i, h), state[3][i], seaIce.snowAlbedo[i]);
+    return lakeIce ?? seaIce.albedo(h, mu, seaIce.snow[i], seaIce.cover(i, h), state[3][i], seaIce.snowAlbedo[i], i);
   };
   model.diffuseAlbedoAt = (i) => model.surfaceAlbedoAt(i);
   model.diagnostics = function diagnostics(sums = totals) {

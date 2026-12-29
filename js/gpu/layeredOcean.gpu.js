@@ -1468,7 +1468,7 @@ ${o.lakes ? LAKE_DRAIN_WGSL : ''}    }
   OD[O_RAINSEEN + i] = rain;
 }`,
     ...hybridKernels({ ...o, iso }, K, idx),
-    ...(o.drift ? iceDriftKernels({ K, idx, options: o.drift.options, third, brine: o.drift.brine, turbulent: !!(o.iceTransfer && o.iceTransfer.turbulent) }) : {}),
+    ...(o.drift ? iceDriftKernels({ K, idx, options: o.drift.options, third, brine: o.drift.brine, turbulent: !!(o.iceTransfer && o.iceTransfer.turbulent), meltPonds: o.drift.meltPonds, categories: o.drift.categories }) : {}),
   };
 }
 
@@ -1644,7 +1644,10 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
     sec('EDDYK', 'edge'),
     ['PR', 2 * L * nC], sec('MIXED', 'cell'), sec('BLD', 'cell'), sec('DRIED', 'cell'), sec('FCELL', 'cell'), sec('SILL', 'edge'), sec('SHELF', 'cell'), sec('DRAFT', 'cell'), sec('LOAD', 'cell'), sec('LOADT', 'cell'), sec('LOADS', 'cell'), sec('LIQUIDUS', 'cell'), sec('MELT', 'cell'), sec('MELTSUM', 'cell'), sec('DRAW', 'cell'), ['POOLS', 12], sec('UPWM', 'cell', L),
     ...(third ? [['BEY', 2 * nE], ['BED', 2 * nE]] : []),
-    ...(driftOptions ? driftSections(nC, nE, core.layout.PH.BRINE !== undefined).map(([name]) => sec(name, name === 'TAUA' || name === 'IFB' || DRIFT_EDGE_SECTIONS.includes(name) ? 'edge' : 'cell')) : []),
+    ...(driftOptions ? driftSections(nC, nE, core.layout.PH.BRINE !== undefined, core.layout.PH.PONDV !== undefined, core.physics?.categories ?? 1).map(([name, size]) => {
+      const edge = name === 'TAUA' || name === 'IFB' || name === 'IFPV' || name === 'IFPL' || DRIFT_EDGE_SECTIONS.includes(name);
+      return sec(name, edge ? 'edge' : 'cell', edge ? 1 : Math.round(size / nC));
+    }) : []),
     ...(restrat ? [sec('MLED', 'cell'), sec('MLEH', 'cell'), sec('MLEB', 'cell'), sec('MLEU', 'cell'), sec('MLESCALE', 'edge')] : []),
     ...(backgroundKappa ? [sec('BACKK', 'cell')] : []),
     ...(shearScale ? [sec('SHRES', 'edge')] : []),
@@ -1664,7 +1667,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const implicitStress = !!core.physics && core.physics.surfaceExchange === 'roughness' && !!core.physics.implicitDrag;
   const virtualAir = !!core.physics && core.physics.virtualDensity === true;
   const iceThermo = { skinHeatCapacity: core.physics?.skinHeatCapacity ?? 2e5, iceDensity: core.physics?.iceDensity ?? 917, latentHeatFusion: core.physics?.latentHeatFusion ?? 3.34e5, freshSnowAlbedo: core.physics?.freshSnowAlbedo ?? SNOW_AGEING.freshSnowAlbedo };
-  const driftPlan = driftOptions ? { options: driftOptions, waterDensity: o.density, thermo: iceThermo, minimumConcentration: MINIMUM_CONCENTRATION, removal: seaIceRemoval(!!core.physics?.keepSmallIce), remnant: ICE_REMNANT, freezing: FREEZING_POINT, implicitStress, virtualAir, given, brine: core.layout.PH.BRINE !== undefined } : null;
+  const driftPlan = driftOptions ? { options: driftOptions, waterDensity: o.density, thermo: iceThermo, minimumConcentration: MINIMUM_CONCENTRATION, removal: seaIceRemoval(!!core.physics?.keepSmallIce), remnant: ICE_REMNANT, freezing: FREEZING_POINT, implicitStress, virtualAir, given, brine: core.layout.PH.BRINE !== undefined, meltPonds: core.layout.PH.PONDV !== undefined, categories: core.physics?.categories ?? 1 } : null;
   const kernels = oceanKernels({ ...o, restrat, iso, isoCount, table, L, C: nC, E: nE, V: nV, OS, OD, B, rho, labelT, labelS, nu4, omega: mesh.omega, implicitStress, virtualAir, drift: driftPlan, lakes: core.layout.PH.LAKE !== undefined, seaFlow: core.layout.PH.UO !== undefined, iceTransfer: transfer });
   if (turbulent) Object.assign(kernels, turbulentSurfaceKernels(kernels, !!driftOptions));
   const reduced = HYBRID_REDUCED;
@@ -2045,7 +2048,7 @@ ${core.fieldConstants}
     if (++driftCalls % d.dynamicsEvery !== 0) { compute((pass) => dispatch(pass, 'iClearArrived', g, nC)); return; }
     const interval = dt * d.dynamicsEvery, { alpha, beta, passes } = iceDriftPasses(d, interval, o.iceDensity, driftSpacing);
     const sub = Math.max(1, Math.ceil(d.speedLimit * interval / (minSpacing * d.courantLimit)));
-    const moving = d.rheology !== 'frozen', cavitating = d.rheology === 'cavitating';
+    const moving = d.rheology !== 'frozen', cavitating = d.rheology === 'cavitating', nCat = driftPlan.categories;
     setParams([interval, alpha, beta, interval / sub]);
     compute((pass) => {
       dispatch(pass, 'iPrepareCells', g, nC);
@@ -2058,8 +2061,17 @@ ${core.fieldConstants}
         if (passes % 2) dispatch(pass, 'iCopy', g, nE);
         dispatch(pass, 'iStressOut', g, nE);
       }
-      for (let s = 0; s < sub; s++) { dispatch(pass, 'iFlux', g, nE); dispatch(pass, s === sub - 1 ? 'iUpdateLast' : 'iUpdateMid', g, nC); }
+      if (nCat === 1) for (let s = 0; s < sub; s++) { dispatch(pass, 'iFlux', g, nE); dispatch(pass, s === sub - 1 ? 'iUpdateLast' : 'iUpdateMid', g, nC); }
     });
+    if (nCat > 1) {
+      for (let s = 0; s < sub; s++) {
+        for (let c = 0; c < nCat; c++) {
+          setParams([interval, alpha, beta, interval / sub, c]);
+          compute((pass) => { dispatch(pass, 'iFluxCat', g, nE); dispatch(pass, 'iUpdateCat', g, nC); });
+        }
+        compute((pass) => dispatch(pass, s === sub - 1 ? 'iUpdateCatLast' : 'iSubstepEnd', g, nC));
+      }
+    }
   }
   function setAirStress(values) {
     if (!given) throw new Error('setAirStress needs iceDrift: { airStress: \'given\' }');

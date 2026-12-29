@@ -230,6 +230,120 @@ export const ICE_LIGHT = { clear: 0.18, cloudy: 0.35, extinction: 1.5, surfaceLa
 
 export const LEAD_CLOSURES = ['squared', 'hibler'];
 export const SNOW_ICE_FLOODINGS = ['snow', 'pores'];
+export const MELT_PONDS = {
+  aspect: 0.8, maxFraction: 0.5, runoffMin: 0.15, runoffMax: 0.85,
+  drainDays: 10, refreezeDays: 7, opticalDepth: 0.1, lidFull: 0.05,
+  snowMask: 5, deepAlbedo: 0.2, whiteAlbedo: 0.64,
+};
+export const ICE_ITD_BOUNDS = [0, 0.6445072, 1.3914335, 2.4701794, 4.5672879, Infinity];
+const STEFAN = 5.670374419e-8;
+
+function catBracket(h, bounds = ICE_ITD_BOUNDS) {
+  const nMax = bounds.length - 2;
+  for (let n = 0; n < nMax; n++) if (h < bounds[n + 1]) return n;
+  return nMax;
+}
+
+function cat0MeltOutFraction(hOld, delta, H1) {
+  if (!(delta > 0 && hOld > 0)) return 0;
+  const hm = Math.min(hOld, H1);
+  if (hm <= H1 / 3) {
+    const L = 3 * hm, x = Math.min(delta, L) / L;
+    return 2 * x - x * x;
+  }
+  if (hm >= 2 * H1 / 3) {
+    const xL = 3 * hm - 2 * H1;
+    if (delta <= xL) return 0;
+    const L = H1 - xL, x = L > 0 ? Math.min(delta - xL, L) / L : 1;
+    return x * x;
+  }
+  const x = Math.min(delta, H1) / H1, r = hm / H1;
+  return x * (4 - 6 * r + (6 * r - 3) * x);
+}
+
+function linearPdfTransfer(aD, vD, sD, eD, xL, xR, u1, u2) {
+  const W = xR - xL;
+  if (!(aD > 0 && W > 0)) return [0, 0, 0, 0];
+  const etaM = vD / aD - xL;
+  if (!(etaM > 0 && etaM < W)) return [0, 0, 0, 0];
+  let etaL = 0, etaR = W, g0 = 0, g1 = 0;
+  if (etaM <= W / 3) {
+    etaR = 3 * etaM;
+    g0 = 2 / etaR;
+    g1 = -2 / (etaR * etaR);
+  } else if (etaM >= 2 * W / 3) {
+    etaL = 3 * etaM - 2 * W;
+    const L = W - etaL;
+    g0 = -2 * etaL / (L * L);
+    g1 = 2 / (L * L);
+  } else {
+    g0 = (4 * W - 6 * etaM) / (W * W);
+    g1 = (12 * etaM - 6 * W) / (W * W * W);
+  }
+  const p1 = Math.max(u1, etaL), p2 = Math.min(u2, etaR);
+  if (!(p2 > p1)) return [0, 0, 0, 0];
+  const dp = p2 - p1, dp2 = p2 * p2 - p1 * p1, dp3 = p2 * p2 * p2 - p1 * p1 * p1;
+  const da = Math.min(aD, Math.max(0, aD * (g0 * dp + 0.5 * g1 * dp2)));
+  const dv = Math.min(vD, Math.max(0, xL * da + aD * (0.5 * g0 * dp2 + (1 / 3) * g1 * dp3)));
+  const f = da / aD;
+  return [da, dv, f * sD, f * eD];
+}
+
+export function itdRemap(a, v, s, e, hOld = null, bounds = ICE_ITD_BOUNDS) {
+  const N = bounds.length - 1;
+  if (hOld) {
+    const dh = new Float64Array(N), Hnew = new Float64Array(N + 1);
+    for (let n = 0; n < N; n++) dh[n] = a[n] > 0 && hOld[n] > 0 ? v[n] / a[n] - hOld[n] : 0;
+    Hnew[0] = 0;
+    Hnew[N] = Infinity;
+    let mono = true;
+    for (let k = 1; k < N; k++) {
+      const leftOn = a[k - 1] > 0 && hOld[k - 1] > 0, rightOn = a[k] > 0 && hOld[k] > 0;
+      let dH = 0;
+      if (leftOn && rightOn) {
+        const span = hOld[k] - hOld[k - 1];
+        const raw = span > 1e-12 ? dh[k - 1] + (bounds[k] - hOld[k - 1]) / span * (dh[k] - dh[k - 1]) : 0.5 * (dh[k - 1] + dh[k]);
+        dH = Math.min(Math.max(dh[k - 1], dh[k]), Math.max(Math.min(dh[k - 1], dh[k]), raw));
+      } else if (leftOn) dH = dh[k - 1];
+      else if (rightOn) dH = dh[k];
+      Hnew[k] = bounds[k] + dH;
+      if (!(Hnew[k] > Hnew[k - 1] && Hnew[k] > bounds[k - 1] && Hnew[k] < bounds[k + 1])) mono = false;
+    }
+    if (mono) {
+      const da = new Float64Array(N), dv = new Float64Array(N), ds = new Float64Array(N), de = new Float64Array(N);
+      for (let k = 1; k < N; k++) {
+        if (Hnew[k] > bounds[k]) {
+          const d = k - 1, r = k, xL = Hnew[k - 1], xR = Hnew[k];
+          const [ta, tv, ts, te] = linearPdfTransfer(a[d], v[d], s[d], e[d], xL, xR, Math.max(0, bounds[k] - xL), xR - xL);
+          da[d] -= ta; dv[d] -= tv; ds[d] -= ts; de[d] -= te;
+          da[r] += ta; dv[r] += tv; ds[r] += ts; de[r] += te;
+        } else if (Hnew[k] < bounds[k]) {
+          const d = k, r = k - 1, xL = Hnew[k], hD = a[d] > 0 ? v[d] / a[d] : 0;
+          const xR = d === N - 1 ? 3 * hD - 2 * xL : Hnew[k + 1];
+          const [ta, tv, ts, te] = linearPdfTransfer(a[d], v[d], s[d], e[d], xL, xR, 0, Math.min(xR - xL, bounds[k] - xL));
+          da[d] -= ta; dv[d] -= tv; ds[d] -= ts; de[d] -= te;
+          da[r] += ta; dv[r] += tv; ds[r] += ts; de[r] += te;
+        }
+      }
+      for (let n = 0; n < N; n++) {
+        a[n] = Math.max(0, a[n] + da[n]);
+        v[n] = Math.max(0, v[n] + dv[n]);
+        s[n] = Math.max(0, s[n] + ds[n]);
+        e[n] += de[n];
+      }
+    }
+  }
+  const na = new Float64Array(N), nv = new Float64Array(N), ns = new Float64Array(N), ne = new Float64Array(N);
+  for (let n = 0; n < N; n++) {
+    if (a[n] > 0) {
+      const m = catBracket(v[n] / a[n], bounds);
+      na[m] += a[n]; nv[m] += v[n]; ns[m] += s[n]; ne[m] += e[n];
+    } else if (v[n] !== 0 || s[n] !== 0 || e[n] !== 0) {
+      na[n] += a[n]; nv[n] += v[n]; ns[n] += s[n]; ne[n] += e[n];
+    }
+  }
+  for (let n = 0; n < N; n++) { a[n] = na[n]; v[n] = nv[n]; s[n] = ns[n]; e[n] = ne[n]; }
+}
 
 export function openWaterAlbedo(mu) {
   return 0.026 / (Math.pow(mu, 1.7) + 0.065) + 0.15 * (mu - 0.1) * (mu - 0.5) * (mu - 1);
@@ -276,13 +390,17 @@ export function createSeaIce(mesh, options = {}) {
   heatCapacity = null, oceanCells = null, transmission = null, penetrated = null, buffers = null, keepSmallIce = false,
   iceLight = false, brineReservoir = false, leadPenetration = true, iceAlbedoPhases = DEFAULT_ICE_ALBEDO_PHASES, iceDrySnowFloor = ALBEDO_PHASES.iceDrySnowFloor, iceMeltingSnowFloor = ALBEDO_PHASES.iceMeltingSnowFloor,
   whiteIceAlbedo = ALBEDO_PHASES.whiteIceAlbedo, pondAlbedo = ALBEDO_PHASES.pondAlbedo, pondFraction = ALBEDO_PHASES.pondFraction,
+  meltPonds = false, categories = 1,
   } = options;
   const unread = iceAlbedoPhases ? ['meltingIceAlbedo', 'iceSnowFloor', 'wetSnowRange'].filter((name) => options[name] !== undefined) : [];
   if (unread.length) console.warn(`iceAlbedoPhases leaves ${unread.join(', ')} unread: the phases set the melting ice's albedo and age the snow on the ice their own way; give iceAlbedoPhases false to use them`);
+  if (typeof meltPonds !== 'boolean') throw new Error(`meltPonds is true or false, not ${meltPonds}`);
+  if (categories !== 1 && categories !== 5) throw new Error(`categories is 1 or 5, not ${categories}`);
+  if (categories > 1 && brineReservoir) throw new Error('categories > 1 does not support brineReservoir');
   if (brineReservoir && !iceLight) throw new Error('brineReservoir holds the light iceLight lets through the surface');
   if (!LEAD_CLOSURES.includes(leadClosure)) throw new Error(`leadClosure is ${LEAD_CLOSURES.join(' or ')}, not ${leadClosure}`);
   if (!SNOW_ICE_FLOODINGS.includes(snowIceFlooding)) throw new Error(`snowIceFlooding is ${SNOW_ICE_FLOODINGS.join(' or ')}, not ${snowIceFlooding}`);
-  const C = mesh.nCells;
+  const C = mesh.nCells, multiCat = categories > 1;
   const latent = iceDensity * latentHeatFusion, openShare = leadClosure === 'hibler' ? () => 1 : (A) => 1 - A, poreFlood = snowIceFlooding === 'pores';
   const removal = seaIceRemoval(keepSmallIce);
   const transfer = iceExchangeOptions(iceExchange), turbulent = transfer.turbulent, holds = (i) => turbulent && (!oceanCells || oceanCells[i] > 0);
@@ -295,36 +413,99 @@ export function createSeaIce(mesh, options = {}) {
   const snowAlbedo = new Float64Array(buffers && buffers.snowAlbedo ? buffers.snowAlbedo : new SharedArrayBuffer(8 * C));
   if (!(buffers && buffers.snowAlbedo)) snowAlbedo.fill(freshSnowAlbedo);
   const brine = brineReservoir ? new Float64Array(buffers && buffers.brine ? buffers.brine : new SharedArrayBuffer(8 * C)) : null;
+  const pondVol = meltPonds ? new Float64Array(buffers && buffers.pondVol ? buffers.pondVol : new SharedArrayBuffer(8 * C)) : null;
+  const pondLid = meltPonds ? new Float64Array(buffers && buffers.pondLid ? buffers.pondLid : new SharedArrayBuffer(8 * C)) : null;
+  const catArea = multiCat ? new Float64Array(buffers && buffers.catArea ? buffers.catArea : new SharedArrayBuffer(8 * categories * C)) : null;
+  const catVol = multiCat ? new Float64Array(buffers && buffers.catVol ? buffers.catVol : new SharedArrayBuffer(8 * categories * C)) : null;
+  const catSnow = multiCat ? new Float64Array(buffers && buffers.catSnow ? buffers.catSnow : new SharedArrayBuffer(8 * categories * C)) : null;
+  const catSkin = multiCat ? new Float64Array(buffers && buffers.catSkin ? buffers.catSkin : new SharedArrayBuffer(8 * categories * C)) : null;
+  if (catSkin && !(buffers && buffers.catSkin)) catSkin.fill(FREEZING_POINT);
   const ageing = { freshSnowAlbedo, coldSnowAgeing, meltingSnowAgeing, refreshSnowfall, wetSnowRange, ageingActivation };
 
   const waterAlbedo = (mu) => oceanAlbedo ?? (mu === null ? diffuseWaterAlbedo : openWaterAlbedo(mu));
   const meltingEnd = iceAlbedoPhases ? pondedIceAlbedo({ whiteIceAlbedo, pondAlbedo, pondFraction }) : meltingIceAlbedo;
   const bareIceAlbedo = (temperature) => iceAlbedo + (meltingEnd - iceAlbedo) * Math.min(1, Math.max(0, (temperature - MELTING_POINT + iceMeltingRange) / iceMeltingRange));
-  function coverAlbedo(thickness, water, snowCover, temperature, snowy) {
+  function coverAlbedo(thickness, water, snowCover, temperature, snowy, vp = 0, lid = 0) {
     if (thickness <= 0) return water;
+    if (meltPonds) {
+      const bareT = iceAlbedo + (MELT_PONDS.whiteAlbedo - iceAlbedo) * Math.min(1, Math.max(0, (temperature - MELTING_POINT + iceMeltingRange) / iceMeltingRange));
+      const unpond = water + (bareT - water) * Math.min(1, thickness / fullAlbedoThickness);
+      const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
+      const hp = Math.min(0.9 * thickness, MELT_PONDS.aspect * ap);
+      const apEff = ap * Math.max(0, 1 - snowCover / MELT_PONDS.snowMask);
+      const aPondOpen = MELT_PONDS.deepAlbedo + (unpond - MELT_PONDS.deepAlbedo) * Math.exp(-hp / MELT_PONDS.opticalDepth);
+      const aPondEff = aPondOpen + (unpond - aPondOpen) * Math.min(1, lid / MELT_PONDS.lidFull);
+      const snowPart = unpond + Math.min(1, snowCover / iceFullSnow) * ((snowAgeing ? snowy : iceSnowAlbedo) - unpond);
+      return (1 - apEff) * snowPart + apEff * aPondEff;
+    }
     const bare = water + (bareIceAlbedo(temperature) - water) * Math.min(1, thickness / fullAlbedoThickness);
     return bare + ((snowAgeing ? snowy : iceSnowAlbedo) - bare) * Math.min(1, snowCover / iceFullSnow);
   }
 
-  /*
-   * temperature is the ice's skin temperature (cold when not given) and
-   * snowy the albedo of the snow on it (fresh when not given).
-   */
-  function albedo(thickness, mu = null, snowCover = 0, fraction = thickness > 0 ? 1 : 0, temperature = -Infinity, snowy = freshSnowAlbedo) {
-    const water = waterAlbedo(mu);
-    return fraction * coverAlbedo(thickness, water, snowCover, temperature, snowy) + (1 - fraction) * water;
+  function cellCoverAlbedo(thickness, water, snowCover, temperature, snowy, cell) {
+    const vp = meltPonds && cell >= 0 ? pondVol[cell] : 0, lid = meltPonds && cell >= 0 ? pondLid[cell] : 0;
+    if (multiCat && cell >= 0 && thickness > 0) {
+      let sumA = 0, sumAlb = 0;
+      for (let n = 0; n < categories; n++) {
+        const idx = n * C + cell, an = catArea[idx];
+        if (an > 0) {
+          sumA += an;
+          sumAlb += an * coverAlbedo(catVol[idx] / an, water, catSnow[idx] / an, catSkin[idx], snowy, vp, lid);
+        }
+      }
+      if (sumA > 0) return sumAlb / sumA;
+    }
+    return coverAlbedo(thickness, water, snowCover, temperature, snowy, vp, lid);
   }
 
-  function albedoContrast(thickness, mu = null, snowCover = 0, temperature = -Infinity, snowy = freshSnowAlbedo) {
+  function albedo(thickness, mu = null, snowCover = 0, fraction = thickness > 0 ? 1 : 0, temperature = -Infinity, snowy = freshSnowAlbedo, cell = -1) {
     const water = waterAlbedo(mu);
-    return coverAlbedo(thickness, water, snowCover, temperature, snowy) - water;
+    return fraction * cellCoverAlbedo(thickness, water, snowCover, temperature, snowy, cell) + (1 - fraction) * water;
+  }
+
+  function albedoContrast(thickness, mu = null, snowCover = 0, temperature = -Infinity, snowy = freshSnowAlbedo, cell = -1) {
+    const water = waterAlbedo(mu);
+    return cellCoverAlbedo(thickness, water, snowCover, temperature, snowy, cell) - water;
   }
 
   function cover(i, thickness) {
     return thickness > 0 ? (concentration[i] > 0 ? concentration[i] : 1) : 0;
   }
 
-  function load(ice, saved = null, savedBrine = null) {
+  function evolvePond(i, dm, T, hCur, Aold, Anew, dt) {
+    const r = MELT_PONDS.runoffMin + (MELT_PONDS.runoffMax - MELT_PONDS.runoffMin) * (1 - Aold);
+    let vp = pondVol[i] + (1 - r) * dm, lid = pondLid[i];
+    if (T < MELTING_POINT - 0.5) {
+      if (T < MELTING_POINT - 2.0) vp *= Math.exp(-dt / (MELT_PONDS.refreezeDays * 86400));
+      const ap0 = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
+      const hp0 = Math.min(0.9 * hCur, MELT_PONDS.aspect * ap0);
+      lid = vp > 0 ? Math.min(hp0, lid + conductivity * (MELTING_POINT - T) / (latent * Math.max(lid, 0.01)) * dt) : 0;
+    } else {
+      lid = Math.max(0, lid - dm);
+      const hClamp = Math.min(1.5, Math.max(0.2, hCur));
+      vp *= Math.exp(-dt / (MELT_PONDS.drainDays * 86400 * hClamp));
+    }
+    const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
+    const hp = Math.min(0.9 * hCur, MELT_PONDS.aspect * ap);
+    vp = Math.min(vp, ap * hp);
+    lid = Math.min(lid, hp);
+    if (Anew > Aold && Anew > 0) { const sc = Aold / Anew; vp *= sc; lid *= sc; }
+    pondVol[i] = vp;
+    pondLid[i] = lid;
+  }
+
+  function seedCategories(i, A, h, s, T) {
+    for (let n = 0; n < categories; n++) {
+      const idx = n * C + i;
+      catArea[idx] = 0; catVol[idx] = 0; catSnow[idx] = 0; catSkin[idx] = FREEZING_POINT;
+    }
+    if (A > 0 && h > 0) {
+      const idx = catBracket(h) * C + i;
+      catArea[idx] = A; catVol[idx] = A * h; catSnow[idx] = A * s; catSkin[idx] = T;
+    }
+  }
+
+  function load(ice, saved = null, savedBrine = null, savedExtra = null) {
     for (let i = 0; i < C; i++) concentration[i] = ice[i] > 0 ? (saved && saved[i] > 0 ? Math.min(1, saved[i]) : 1) : 0;
     if (brine) for (let i = 0; i < C; i++) brine[i] = ice[i] > 0 && savedBrine ? savedBrine[i] : 0;
     else if (savedBrine) {
@@ -332,19 +513,45 @@ export function createSeaIce(mesh, options = {}) {
       for (let i = 0; i < C; i++) { area += mesh.areaCell[i]; if (ice[i] > 0) heat += mesh.areaCell[i] * concentration[i] * savedBrine[i]; }
       if (heat > 0) console.warn(`the saved sea ice holds ${(heat / area).toExponential(2)} J/m² of brine (a global mean), dropped: this run has no ice.brineReservoir`);
     }
+    if (pondVol) {
+      const pv = savedExtra && savedExtra.pondVol && savedExtra.pondVol.length === C ? savedExtra.pondVol : null;
+      const pl = savedExtra && savedExtra.pondLid && savedExtra.pondLid.length === C ? savedExtra.pondLid : null;
+      for (let i = 0; i < C; i++) { pondVol[i] = ice[i] > 0 && pv ? pv[i] : 0; pondLid[i] = ice[i] > 0 && pl ? pl[i] : 0; }
+    }
+    if (multiCat) {
+      const hasCats = savedExtra && savedExtra.catArea && savedExtra.catArea.length === categories * C && savedExtra.catVol && savedExtra.catVol.length === categories * C && savedExtra.catSnow && savedExtra.catSnow.length === categories * C && savedExtra.catSkin && savedExtra.catSkin.length === categories * C;
+      if (hasCats) {
+        catArea.set(savedExtra.catArea); catVol.set(savedExtra.catVol); catSnow.set(savedExtra.catSnow); catSkin.set(savedExtra.catSkin);
+        for (let i = 0; i < C; i++) {
+          if (!(ice[i] > 0)) {
+            for (let n = 0; n < categories; n++) { const idx = n * C + i; catArea[idx] = 0; catVol[idx] = 0; catSnow[idx] = 0; catSkin[idx] = FREEZING_POINT; }
+            concentration[i] = 0;
+            continue;
+          }
+          let A = 0, V = 0, S = 0, E = 0;
+          for (let n = 0; n < categories; n++) {
+            const idx = n * C + i, an = catArea[idx];
+            if (an > 0) { A += an; V += catVol[idx]; S += catSnow[idx]; E += an * skinHeatCapacity * (catSkin[idx] - FREEZING_POINT); }
+          }
+          if (A > 0) {
+            concentration[i] = A;
+            ice[i] = V / A;
+            snow[i] = S / A;
+            if (savedExtra.surfaceT && savedExtra.surfaceT.length === C) savedExtra.surfaceT[i] = FREEZING_POINT + E / (A * skinHeatCapacity);
+          } else seedCategories(i, concentration[i], ice[i], snow[i], savedExtra.surfaceT && savedExtra.surfaceT.length === C ? savedExtra.surfaceT[i] : FREEZING_POINT);
+        }
+      } else {
+        const snowSrc = savedExtra?.snow ?? savedExtra?.land?.snow ?? snow;
+        const surfSrc = savedExtra?.surfaceT ?? null;
+        for (let i = 0; i < C; i++) seedCategories(i, ice[i] > 0 ? concentration[i] : 0, ice[i], snowSrc ? snowSrc[i] : 0, surfSrc ? surfSrc[i] : FREEZING_POINT);
+      }
+    }
   }
 
   function energy(surfaceT, ice, snowCover = 0, area = ice > 0 ? 1 : 0, reservoir = 0) {
     return ice > 0 ? area * (skinHeatCapacity * (surfaceT - FREEZING_POINT) - latent * ice - latentHeatFusion * snowCover + reservoir) : slabHeatCapacity * (surfaceT - FREEZING_POINT);
   }
 
-  /*
-   * Ice that melts away, whether by the thermodynamics or because transport
-   * left too little of it: the cell is open water again, its temperature
-   * `base` (freezing for a cell that held ice) plus `energyLeft`, the skin
-   * heat and brine less the latent heat of the ice and snow, over the water's heat
-   * capacity; `volume` and `snowMass` (m³ and kg) go to the budget.
-   */
   function meltAway(surfaceT, ice, i, energyLeft, volume, snowMass, base = FREEZING_POINT) {
     budget.melted += volume;
     budget.snowMelted += snowMass;
@@ -354,15 +561,12 @@ export function createSeaIce(mesh, options = {}) {
     snowAlbedo[i] = freshSnowAlbedo;
     concentration[i] = 0;
     if (brine) brine[i] = 0;
+    if (pondVol) { pondVol[i] = 0; pondLid[i] = 0; }
+    if (multiCat) for (let n = 0; n < categories; n++) { const idx = n * C + i; catArea[idx] = 0; catVol[idx] = 0; catSnow[idx] = 0; catSkin[idx] = FREEZING_POINT; }
     if (turbulent) waterHeat[i] = 0;
   }
 
   const capacityOf = (i) => (heatCapacity ? heatCapacity[i] : slabHeatCapacity);
-  /*
-   * The temperature of the water under the ice of cell i: the freezing point,
-   * and above it by waterHeat over the layer's heat capacity when the ice
-   * exchanges heat with the water as turbulence does.
-   */
   const waterTemperature = (i) => (holds(i) ? FREEZING_POINT + waterHeat[i] / capacityOf(i) : FREEZING_POINT);
   const holdWater = (i, temperature) => { if (holds(i)) waterHeat[i] = capacityOf(i) * (temperature - FREEZING_POINT); };
   const leadTemperature = transfer.leadTemperature === 'water' ? waterTemperature : () => FREEZING_POINT;
@@ -371,17 +575,246 @@ export function createSeaIce(mesh, options = {}) {
     if (airTemperature >= MELTING_POINT || amount <= 0) return false;
     budget.snowfall += mesh.areaCell[i] * amount;
     if (ice[i] > 0) {
-      const area = cover(i, ice[i]), leads = (1 - area) * amount;
+      const area = cover(i, ice[i]), leads = (1 - area) * amount, leadVol = leads / iceDensity;
+      if (multiCat) {
+        let sumA = 0, sumV = 0;
+        for (let n = 0; n < categories; n++) { const idx = n * C + i; sumA += catArea[idx]; sumV += catVol[idx]; }
+        if (!(sumA > 0)) { seedCategories(i, area, ice[i], snow[i], surfaceT[i]); sumA = area; sumV = area * ice[i]; }
+        for (let n = 0; n < categories; n++) {
+          const idx = n * C + i, an = catArea[idx];
+          if (an > 0) {
+            catSnow[idx] += an * amount;
+            catVol[idx] += sumV > 0 ? leadVol * (catVol[idx] / sumV) : leadVol * (an / sumA);
+          }
+        }
+      }
       snow[i] += amount;
       ice[i] += leads / (iceDensity * area);
       snowAlbedo[i] = refreshedSnowAlbedo(snowAlbedo[i], amount, ageing);
       budget.snowMelted += mesh.areaCell[i] * leads;
-      budget.frozen += mesh.areaCell[i] * leads / iceDensity;
+      budget.frozen += mesh.areaCell[i] * leadVol;
     } else { surfaceT[i] -= latentHeatFusion * amount / (heatCapacity ? heatCapacity[i] : slabHeatCapacity); budget.snowMelted += mesh.areaCell[i] * amount; }
     return true;
   }
 
+  function updateCategories(surfaceT, ice, flux, i, dt, contrast, solar, diffuse, tileSplit) {
+    const ocean = oceanFlux[i], capacity = heatCapacity ? heatCapacity[i] : slabHeatCapacity, cellArea = mesh.areaCell[i];
+    if (ice[i] <= 0) {
+      concentration[i] = 0;
+      if (snow[i] > 0) { surfaceT[i] -= latentHeatFusion * snow[i] / capacity; budget.snowMelted += cellArea * snow[i]; snow[i] = 0; }
+      snowAlbedo[i] = freshSnowAlbedo;
+      if (pondVol) { pondVol[i] = 0; pondLid[i] = 0; }
+      for (let n = 0; n < categories; n++) { const idx = n * C + i; catArea[idx] = 0; catVol[idx] = 0; catSnow[idx] = 0; catSkin[idx] = FREEZING_POINT; }
+      const pen = transmission ? solar * transmission[i] : 0;
+      surfaceT[i] += dt * (flux[i] + ocean - pen) / capacity;
+      if (transmission) penetrated[i] += dt * pen;
+      if (surfaceT[i] < FREEZING_POINT) {
+        const volume = (FREEZING_POINT - surfaceT[i]) * capacity / latent, area = Math.min(1, volume / leadClosing);
+        if (area >= MINIMUM_CONCENTRATION && volume >= MINIMUM_VOLUME) {
+          const hNew = volume / area;
+          ice[i] = hNew;
+          concentration[i] = area;
+          surfaceT[i] = FREEZING_POINT;
+          seedCategories(i, area, hNew, 0, FREEZING_POINT);
+          if (turbulent) waterHeat[i] = 0;
+          budget.frozen += cellArea * volume;
+        }
+      }
+      return;
+    }
+    const a = new Float64Array(categories), v = new Float64Array(categories), s = new Float64Array(categories), Tcat = new Float64Array(categories), hOld = new Float64Array(categories), hCur = new Float64Array(categories), sCat = new Float64Array(categories);
+    let A = 0, V0 = 0, S0 = 0, E0 = 0;
+    for (let n = 0; n < categories; n++) {
+      const idx = n * C + i;
+      a[n] = catArea[idx]; v[n] = catVol[idx]; s[n] = catSnow[idx]; Tcat[n] = catSkin[idx];
+      if (a[n] > 0) { A += a[n]; V0 += v[n]; S0 += s[n]; E0 += a[n] * skinHeatCapacity * (Tcat[n] - FREEZING_POINT); }
+    }
+    if (!(A > 0)) {
+      const hInit = ice[i], aInit = cover(i, hInit), sInit = snow[i], tInit = surfaceT[i];
+      seedCategories(i, aInit, hInit, sInit, tInit);
+      const b = catBracket(hInit);
+      a[b] = aInit; v[b] = aInit * hInit; s[b] = aInit * sInit; Tcat[b] = tInit;
+      A = aInit; V0 = v[b]; S0 = s[b]; E0 = aInit * skinHeatCapacity * (tInit - FREEZING_POINT);
+    }
+    const Tice = FREEZING_POINT + E0 / (A * skinHeatCapacity);
+    const split = contrast + (tileSplit !== null ? tileSplit : -leadExchange * (leadTemperature(i) - Tice));
+    const iceFlux = flux[i] - (1 - A) * split, waterFlux = flux[i] + A * split;
+    const leadLight = leadPenetration && transmission ? (1 - A) * (solar + A * contrast) * transmission[i] : 0;
+    if (leadLight) penetrated[i] += dt * leadLight;
+    const lambdaCat = Math.min(4 * STEFAN * Tice * Tice * Tice + leadExchange, 0.25 * skinHeatCapacity / dt);
+    let anyMelting = false, pondMeltSum = 0;
+    for (let n = 0; n < categories; n++) {
+      if (!(a[n] > 0)) continue;
+      const hn0 = v[n] / a[n];
+      let sn = s[n] / a[n], Tn = Tcat[n], Fn = iceFlux - lambdaCat * (Tn - Tice);
+      hOld[n] = hn0;
+      let through = 0;
+      if (iceLight) {
+        const passed = Math.max(0, solar - (1 - A) * contrast) * (ICE_LIGHT.clear + (ICE_LIGHT.cloudy - ICE_LIGHT.clear) * diffuse) * Math.max(0, 1 - sn / iceFullSnow);
+        through = passed * Math.exp(-ICE_LIGHT.extinction * Math.max(0, hn0 - ICE_LIGHT.surfaceLayer));
+        Fn -= through;
+      }
+      const depth = Math.max(hn0, minimumThickness), insulation = sn / (snowDensity * snowConductivity);
+      const conduction = (FREEZING_POINT - Tn) / (depth / conductivity + insulation);
+      Tn += dt * (Fn + conduction) / skinHeatCapacity;
+      let hn = hn0 + dt * (conduction - ocean) / latent;
+      if (iceLight) {
+        const share = transmission ? transmission[i] : 0;
+        hn -= dt * through * (1 - share) / latent;
+        if (transmission) penetrated[i] += dt * a[n] * through * share;
+      }
+      if (Tn > MELTING_POINT) {
+        anyMelting = true;
+        let exc = (Tn - MELTING_POINT) * skinHeatCapacity;
+        Tn = MELTING_POINT;
+        const fromSnow = Math.min(sn, exc / latentHeatFusion);
+        sn -= fromSnow;
+        budget.snowMelted += cellArea * a[n] * fromSnow;
+        exc -= fromSnow * latentHeatFusion;
+        const topMelt = exc / latent;
+        hn -= topMelt;
+        if (meltPonds) pondMeltSum += a[n] * (fromSnow / 1000 + (iceDensity / 1000) * topMelt);
+      }
+      hCur[n] = hn; sCat[n] = sn; Tcat[n] = Tn;
+    }
+    let leadHeat = ((1 - A) * (waterFlux + ocean) - leadLight) * dt, excess = 0, side = 0, lost = 0;
+    if (holds(i)) {
+      const stored = waterHeat[i] + leadHeat, rise = Math.max(0, stored) / capacity;
+      leadHeat = Math.min(0, stored);
+      excess = Math.max(0, stored);
+      const wantBasal = conductance[i] * rise * dt, lateral = Math.min(1, transfer.lateralRate * Math.pow(rise, transfer.lateralExponent) * dt);
+      const wantSide = transfer.traceMelt && rise > 0 && A < MINIMUM_CONCENTRATION ? 1 : lateral >= COVER_GRAIN ? lateral : 0;
+      let vPos = 0;
+      for (let n = 0; n < categories; n++) if (a[n] > 0) vPos += a[n] * Math.max(0, hCur[n]);
+      const wanted = A * wantBasal + latent * wantSide * vPos;
+      const share = wanted > excess ? excess / wanted : 1;
+      side = share * wantSide;
+      const basalDh = share * wantBasal / latent;
+      for (let n = 0; n < categories; n++) {
+        if (!(a[n] > 0)) continue;
+        hCur[n] -= basalDh;
+        lost += side * a[n] * Math.max(0, hCur[n]);
+      }
+      excess = Math.max(0, excess - A * share * wantBasal - latent * lost);
+    }
+    const leadMelt = Math.max(0, leadHeat / latent), leadIce = Math.max(0, -leadHeat / latent);
+    budget.leadFrozen += cellArea * leadIce;
+    budget.lateralMelted += cellArea * (leadMelt + lost);
+    if (leadMelt > 0) {
+      const dhLead = leadMelt / A;
+      for (let n = 0; n < categories; n++) if (a[n] > 0) hCur[n] -= dhLead;
+    }
+    const e = new Float64Array(categories);
+    let surplusEnergy = 0;
+    for (let n = 0; n < categories; n++) {
+      if (!(a[n] > 0)) { a[n] = 0; v[n] = 0; s[n] = 0; e[n] = 0; Tcat[n] = FREEZING_POINT; continue; }
+      const an = a[n], sn = sCat[n], Tn = Tcat[n], hn = hCur[n];
+      const dAside = side * an, aKeep = an - dAside;
+      const latLostVol = side * an * Math.max(0, hn);
+      let vn = an * hn - latLostVol + dAside * (sn / iceDensity - skinHeatCapacity * (Tn - FREEZING_POINT) / latent);
+      let sKeep = aKeep * sn;
+      if (dAside > 0) budget.snowMelted += cellArea * dAside * sn;
+      let aNext = aKeep;
+      if (n === 0 && aNext > 0 && hn > 0 && hn < hOld[0]) {
+        const fOut = cat0MeltOutFraction(hOld[0], hOld[0] - hn, ICE_ITD_BOUNDS[1]);
+        const dA0 = aNext * fOut;
+        if (dA0 > 0) {
+          aNext -= dA0;
+          vn += dA0 * (sn / iceDensity - skinHeatCapacity * (Tn - FREEZING_POINT) / latent);
+          sKeep = aNext * sn;
+          budget.snowMelted += cellArea * dA0 * sn;
+        }
+      }
+      if (aNext <= 0 || vn <= 0) {
+        surplusEnergy += aNext * skinHeatCapacity * (Tn - FREEZING_POINT) - latent * vn - latentHeatFusion * sKeep;
+        if (sKeep > 0) budget.snowMelted += cellArea * sKeep;
+        a[n] = 0; v[n] = 0; s[n] = 0; e[n] = 0; Tcat[n] = FREEZING_POINT;
+      } else {
+        a[n] = aNext; v[n] = vn; s[n] = sKeep; e[n] = aNext * skinHeatCapacity * (Tn - FREEZING_POINT);
+      }
+    }
+    let Acur = 0, Vsurv = 0;
+    for (let n = 0; n < categories; n++) { Acur += a[n]; Vsurv += v[n]; }
+    if (surplusEnergy !== 0 && Acur > 0) {
+      if (surplusEnergy > 0) {
+        const meltNeed = surplusEnergy / latent;
+        if (Vsurv > meltNeed) {
+          const keep = 1 - meltNeed / Vsurv;
+          for (let n = 0; n < categories; n++) v[n] *= keep;
+          surplusEnergy = 0;
+        } else {
+          for (let n = 0; n < categories; n++) {
+            if (a[n] > 0) { surplusEnergy += e[n] - latent * v[n] - latentHeatFusion * s[n]; if (s[n] > 0) budget.snowMelted += cellArea * s[n]; }
+            a[n] = 0; v[n] = 0; s[n] = 0; e[n] = 0; Tcat[n] = FREEZING_POINT;
+          }
+          Acur = 0; Vsurv = 0;
+        }
+      } else {
+        const addVol = -surplusEnergy / latent;
+        for (let n = 0; n < categories; n++) if (a[n] > 0) v[n] += (a[n] / Acur) * addVol;
+        surplusEnergy = 0;
+      }
+    }
+    if (leadIce > 0) {
+      const dAlead = Math.min(Math.max(0, 1 - Acur), openShare(A) * leadIce / leadClosing);
+      a[0] += dAlead;
+      v[0] += leadIce;
+      Acur += dAlead;
+    }
+    let Atot = 0, Vtot = 0, Stot = 0, Etot = 0;
+    for (let n = 0; n < categories; n++) { Atot += a[n]; Vtot += v[n]; Stot += s[n]; Etot += e[n]; }
+    const energyLeft = Etot - latent * Vtot - latentHeatFusion * Stot + surplusEnergy;
+    if (Atot < removal.concentration || Vtot < removal.volume) {
+      meltAway(surfaceT, ice, i, energyLeft, cellArea * V0, cellArea * S0, turbulent ? FREEZING_POINT + excess / capacity : FREEZING_POINT);
+      return;
+    }
+    for (let n = 0; n < categories; n++) {
+      if (!(a[n] > 0)) continue;
+      const hn = v[n] / a[n], sn = s[n] / a[n];
+      let Tn = FREEZING_POINT + e[n] / (a[n] * skinHeatCapacity), snowUsed = 0, iceGain = 0;
+      if (poreFlood) {
+        const floodedH = Math.max(0, sn - (waterDensity - iceDensity) * hn) / (waterDensity - iceDensity + snowDensity);
+        snowUsed = snowDensity * floodedH;
+        const poreHeat = latentHeatFusion * (iceDensity - snowDensity) * floodedH;
+        const skinRoom = Math.max(0, (FREEZING_POINT - Tn) * skinHeatCapacity);
+        const toSkin = Math.min(poreHeat, skinRoom);
+        Tn += toSkin / skinHeatCapacity;
+        const remHeat = poreHeat - toSkin;
+        iceGain = floodedH;
+        if (remHeat > 0) {
+          if (holds(i)) excess += a[n] * remHeat;
+          else iceGain -= remHeat / latent;
+        }
+      } else {
+        snowUsed = Math.max(0, sn - (waterDensity - iceDensity) * hn) * iceDensity / waterDensity;
+        iceGain = snowUsed / iceDensity;
+      }
+      s[n] -= a[n] * snowUsed;
+      v[n] += a[n] * iceGain;
+      e[n] = a[n] * skinHeatCapacity * (Tn - FREEZING_POINT);
+      budget.snowIce += cellArea * a[n] * snowUsed;
+    }
+    itdRemap(a, v, s, e, hOld);
+    let Anew = 0, Vnew = 0, Snew = 0, Enew = 0;
+    for (let n = 0; n < categories; n++) {
+      const idx = n * C + i;
+      catArea[idx] = a[n]; catVol[idx] = v[n]; catSnow[idx] = s[n];
+      catSkin[idx] = a[n] > 0 ? FREEZING_POINT + e[n] / (a[n] * skinHeatCapacity) : FREEZING_POINT;
+      Anew += a[n]; Vnew += v[n]; Snew += s[n]; Enew += e[n];
+    }
+    if (turbulent) waterHeat[i] = excess;
+    const Tnew = FREEZING_POINT + Enew / (Anew * skinHeatCapacity), hNew = Vnew / Anew, sNew = Snew / Anew;
+    surfaceT[i] = Tnew;
+    snow[i] = sNew;
+    ice[i] = hNew;
+    concentration[i] = Anew;
+    budget.frozen += cellArea * (Vnew - V0);
+    snowAlbedo[i] = sNew > 0 ? (iceAlbedoPhases ? phasedSnowAlbedo(snowAlbedo[i], Tnew, anyMelting, dt, iceDrySnowFloor, iceMeltingSnowFloor, ageing) : agedSnowAlbedo(snowAlbedo[i], Tnew, dt, iceSnowFloor, ageing)) : freshSnowAlbedo;
+    if (meltPonds) evolvePond(i, pondMeltSum / A, Tnew, hNew, A, Anew, dt);
+  }
+
   function update(surfaceT, ice, flux, i, dt, contrast = 0, solar = 0, diffuse = 0, tileSplit = null) {
+    if (multiCat) { updateCategories(surfaceT, ice, flux, i, dt, contrast, solar, diffuse, tileSplit); return; }
     const ocean = oceanFlux[i];
     const capacity = heatCapacity ? heatCapacity[i] : slabHeatCapacity;
     const cellArea = mesh.areaCell[i];
@@ -389,6 +822,7 @@ export function createSeaIce(mesh, options = {}) {
       concentration[i] = 0;
       if (snow[i] > 0) { surfaceT[i] -= latentHeatFusion * snow[i] / capacity; budget.snowMelted += cellArea * snow[i]; snow[i] = 0; }
       snowAlbedo[i] = freshSnowAlbedo;
+      if (pondVol) { pondVol[i] = 0; pondLid[i] = 0; }
       const pen = transmission ? solar * transmission[i] : 0;
       surfaceT[i] += dt * (flux[i] + ocean - pen) / capacity;
       if (transmission) penetrated[i] += dt * pen;
@@ -399,6 +833,7 @@ export function createSeaIce(mesh, options = {}) {
           concentration[i] = area;
           surfaceT[i] = FREEZING_POINT;
           if (brine) brine[i] = 0;
+          if (pondVol) { pondVol[i] = 0; pondLid[i] = 0; }
           if (turbulent) waterHeat[i] = 0;
           budget.frozen += cellArea * volume;
         }
@@ -437,6 +872,7 @@ export function createSeaIce(mesh, options = {}) {
       if (transmission) penetrated[i] += dt * A * through * share;
     }
     const melting = T > MELTING_POINT;
+    let pondDm = 0;
     if (melting) {
       let excess = (T - MELTING_POINT) * skinHeatCapacity;
       T = MELTING_POINT;
@@ -444,7 +880,9 @@ export function createSeaIce(mesh, options = {}) {
       s -= fromSnow;
       budget.snowMelted += cellArea * A * fromSnow;
       excess -= fromSnow * latentHeatFusion;
-      thickness -= excess / latent;
+      const topMelt = excess / latent;
+      thickness -= topMelt;
+      if (meltPonds) pondDm = fromSnow / 1000 + (iceDensity / 1000) * topMelt;
     }
     let leadHeat = ((1 - A) * (waterFlux + ocean) - leadLight) * dt, excess = 0, side = 0, lost = 0;
     if (holds(i)) {
@@ -507,11 +945,18 @@ export function createSeaIce(mesh, options = {}) {
     ice[i] = newThickness + iceGain;
     concentration[i] = area;
     if (brine) brine[i] = kept;
+    if (meltPonds) evolvePond(i, pondDm, skin, ice[i], A, area, dt);
   }
 
   return {
     albedo, albedoContrast, cover, load, energy, update, deposit, meltAway, budget, removal, slabHeatCapacity, skinHeatCapacity, freshSnowAlbedo, latent, latentHeatFusion, leadClosing, leadExchange, oceanFlux, snow, snowAlbedo, concentration, brine, iceLight,
     iceExchange: transfer, turbulent, iceAlbedoPhases, waterHeat, conductance, waterTemperature, holdWater, leadTemperature,
-    shared: { oceanFlux: oceanFlux.buffer, snow: snow.buffer, snowAlbedo: snowAlbedo.buffer, concentration: concentration.buffer, waterHeat: waterHeat.buffer, conductance: conductance.buffer, ...(brine ? { brine: brine.buffer } : {}) },
+    meltPonds, pondVol, pondLid, categories, catArea, catVol, catSnow, catSkin,
+    shared: {
+      oceanFlux: oceanFlux.buffer, snow: snow.buffer, snowAlbedo: snowAlbedo.buffer, concentration: concentration.buffer, waterHeat: waterHeat.buffer, conductance: conductance.buffer,
+      ...(brine ? { brine: brine.buffer } : {}),
+      ...(pondVol ? { pondVol: pondVol.buffer, pondLid: pondLid.buffer } : {}),
+      ...(catArea ? { catArea: catArea.buffer, catVol: catVol.buffer, catSnow: catSnow.buffer, catSkin: catSkin.buffer } : {}),
+    },
   };
 }

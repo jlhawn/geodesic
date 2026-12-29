@@ -35,7 +35,7 @@ export function resumedIce(saved, ice = {}) {
 
 export function restoreSurface(model, saved, report = (line) => console.error(line)) {
   const { state, seaIce, land } = model;
-  seaIce.load(state[6], saved.concentration ?? null);
+  seaIce.load(state[6], saved.concentration ?? null, saved.brine ?? null, saved);
   const exchange = seaIce.turbulent ? [['iceWater', seaIce.waterHeat], ['iceConductance', seaIce.conductance]].filter(([name, field]) => {
     const held = saved.ocean?.[name];
     if (held && held.length === field.length) field.set(held);
