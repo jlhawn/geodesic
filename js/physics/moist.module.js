@@ -24,6 +24,7 @@ export const MID_LEVEL = { humidity: 0.8, height: 1e4, entrainment: 2, buoyancy:
 export const IFS_PRECIPITATION = { conversion: 1.4e-3, liquidFactor: 1.3, critical: 5e-4, seaThreshold: 3e-4, landThreshold: 5e-4, bergeron: 268.16, ice: 250.16, speed: 10, velocityScale: 0.75 };
 export const SOURCE_EXCESS = { coefficient: 1.5, temperature: 3, humidity: 2e-3, scale: 1.2, layer: 1.5, karman: 0.4, friction: 0.1, virtual: 0.61 };
 export const KESSLER_EVAPORATION = { rate: 5.44e-4, flux: 5.09e-3, exponent: 0.5777, cloudsc: 0.5 };
+export const CONVECTIVE_KESSLER = { cover: 0.05, landRh: 0.7, seaRh: 0.9 };
 export const RAIN_COVER_FLOOR = 0.1;
 export const rainCeilingHumidity = (ceiling, clear, cover = 0) => (ceiling == null ? 1 : Math.min(1, ceiling + (1 - ceiling) * clear / Math.max(1e-14, 1 - cover)));
 export const rainShareBelow = (share, cover, above) => Math.max(RAIN_COVER_FLOOR, 1 - (1 - share) * (1 - Math.max(cover, above)) / (1 - Math.min(above, 1 - 1e-6)));
@@ -716,7 +717,7 @@ export const MOIST_DEFAULTS = {
   cumulusClosure: 0.03, cumulusEntrainment: 2.5e-3, cumulusDetrainment: 3e-3, cumulusSourceDepth: 50e2, cumulusBoundaryLoss: 0.1,
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
-  plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
+  plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumeEvaporationLaw: 'exponential', plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, downdraftLfs: false, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
   condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', cirrusFall: false, iceDeposition: false, depositionScaling: 'fixed', depositionInpScale: 1, detrainedPhase: 'ramp',
   liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, aerosolPrognostic: false, aerosolDust: null, aerosolBio: null, aerosolSmoke: null, plumeTrace: false,
 };
@@ -729,8 +730,8 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     latentHeat, inhibitionThreshold, shallowTop, autoconversionThreshold, autoconversionRate, cloudLifetime, upperCloudLifetime, bergeronAutoconversion, bergeronScaling, stratiformLifetime, marineStratiform, rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling, autoconversionFloor, fogDroplets, fogDeposition, fogDepositionLimit,
     deckVeto, coupledVeto, stratocumulusInversion, evaporationInCloud, virtualBuoyancy,
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
-    plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation,
-    downdraftShare, downdraftEntrainment, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
+    plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation, plumeEvaporationLaw,
+    downdraftShare, downdraftEntrainment, downdraftLfs, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
     condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, cirrusFall, iceDeposition, depositionScaling, depositionInpScale, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, aerosolDust, aerosolBio, aerosolSmoke, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
@@ -775,6 +776,9 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   const midLevel = midLevelConvection && byParcel;
   if (typeof shallowRetype !== 'boolean') throw new Error(`shallowRetype must be true or false, not ${shallowRetype}`);
   const deepening = shallowRetype && byParcel;
+  if (typeof downdraftLfs !== 'boolean') throw new Error(`downdraftLfs must be true or false, not ${downdraftLfs}`);
+  if (plumeEvaporationLaw !== 'exponential' && plumeEvaporationLaw !== 'kessler') throw new Error(`plumeEvaporationLaw must be 'exponential' or 'kessler', not ${plumeEvaporationLaw}`);
+  const kesslerPlumeEvap = plumeEvaporationLaw === 'kessler';
   if (plumeDeparture !== 'surface' && plumeDeparture !== 'elevated' && plumeDeparture !== 'elevatedStable') throw new Error(`plumeDeparture must be 'surface', 'elevated' or 'elevatedStable', not ${plumeDeparture}`);
   if (plumeDeparture !== 'surface' && !(byParcel && bechtold)) throw new Error(`plumeDeparture '${plumeDeparture}' needs convectionType 'testParcel' and capeClosure 'bechtold'`);
   const elevatedDeparture = plumeDeparture !== 'surface', stableDeparture = plumeDeparture === 'elevatedStable';
@@ -1029,8 +1033,19 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           const qs = dry > 0 ? EPSILON * es / dry : 1;
           const effectiveLatent = latentHeat + frozenShare * FUSION_HEAT;
           const slope = qs * effectiveLatent / (R_VAPOR * temperature * temperature);
-          const airborne = -convective * Math.expm1(-plumeRainEvaporation * Math.max(0, 1 - q[idx] / qs) * R * temperature * dSigma[k] / (sigmaMid[k] * g));
-          const evaporated = Math.min(spare, airborne, rainEvaporation * Math.max(0, (qs - q[idx]) / (1 + effectiveLatent * slope / cp)) * mass);
+          let evaporated;
+          if (kesslerPlumeEvap) {
+            const rhCr = land && land[i] ? CONVECTIVE_KESSLER.landRh : CONVECTIVE_KESSLER.seaRh, cc = CONVECTIVE_KESSLER.cover;
+            const dq = Math.max(0, rhCr * qs - q[idx]), gamma = effectiveLatent * slope / cp;
+            if (dq > 0 && convective > 0) {
+              const r = KESSLER_EVAPORATION.rate * Math.pow(Math.sqrt(sigmaMid[k]) * (convective / dt) / (cc * KESSLER_EVAPORATION.flux), KESSLER_EVAPORATION.exponent);
+              const eK = (cc * r * dq * dt * mass) / (1 + cc * r * dt * (1 + rhCr * gamma));
+              evaporated = Math.min(spare, eK, rainEvaporation * (dq / (1 + rhCr * gamma)) * mass);
+            } else evaporated = 0;
+          } else {
+            const airborne = -convective * Math.expm1(-plumeRainEvaporation * Math.max(0, 1 - q[idx] / qs) * R * temperature * dSigma[k] / (sigmaMid[k] * g));
+            evaporated = Math.min(spare, airborne, rainEvaporation * Math.max(0, (qs - q[idx]) / (1 + effectiveLatent * slope / cp)) * mass);
+          }
           if (evaporated > 0) {
             const sublimated = frozen > 0 ? evaporated * frozen / convective : 0;
             convective -= evaporated;
@@ -1759,16 +1774,31 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       }
     }
     draftFlux.fill(0); draftEvaporation.fill(0);
-    let start = -1, share = 0;
+    let start = -1, share = 0, startEnergy = 0, startQ = 0;
+    const envTv = (k) => { const idx = k * C + i; return T[k] * (1 + virtual * Math.max(0, q[idx]) - loading * (qc ? Math.max(0, qc[idx]) : 0)); };
     if (downdraftShare > 0 && rainAbove > 0) {
-      for (let k = top + 1; k < base; k++) if (start < 0 || envS[k] + latentHeat * envQ[k] < envS[start] + latentHeat * envQ[start]) start = k;
+      if (downdraftLfs) {
+        let kMin = -1;
+        for (let k = top + 1; k < base; k++) if (kMin < 0 || envS[k] + latentHeat * envQ[k] < envS[kMin] + latentHeat * envQ[kMin]) kMin = k;
+        if (kMin >= 0) {
+          for (let k = kMin; k < base; k++) {
+            const hMix = 0.5 * ((plumeS[k] + latentHeat * plumeQ[k]) + (envS[k] + latentHeat * envQ[k]));
+            const qMix = 0.5 * (plumeQ[k] + envQ[k]);
+            saturatedDraft(hMix, z[k], p[k], T[k]);
+            const tvDraft = (draft.s - g * z[k]) / cp * (1 + virtual * draft.q);
+            if (tvDraft < envTv(k)) { start = k; startEnergy = hMix; startQ = qMix; break; }
+          }
+        }
+      } else {
+        for (let k = top + 1; k < base; k++) if (start < 0 || envS[k] + latentHeat * envQ[k] < envS[start] + latentHeat * envQ[start]) start = k;
+      }
     }
     if (start >= 0) {
-      let energy = envS[start] + latentHeat * envQ[start], flux = 1, subcloud = 0;
+      let energy = downdraftLfs ? startEnergy : envS[start] + latentHeat * envQ[start], flux = 1, subcloud = 0;
       for (let k = base + 1; k <= bottom; k++) subcloud += dp[k];
       saturatedDraft(energy, upperInterface(i, start + 1), pi[i] * levels[start + 1], T[start]);
       draftFlux[start + 1] = -1; draftS[start + 1] = draft.s; draftQ[start + 1] = draft.q;
-      draftEvaporation[start] = draft.q - envQ[start];
+      draftEvaporation[start] = downdraftLfs ? Math.max(0, draft.q - startQ) : draft.q - envQ[start];
       let water = draft.q, left = subcloud, atBase = 1;
       for (let k = start + 1; k < bottom; k++) {
         let mixedQ = water;
@@ -1782,9 +1812,15 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           left -= dp[k];
           flux = atBase * left / subcloud;
         }
-        saturatedDraft(energy, upperInterface(i, k + 1), pi[i] * levels[k + 1], T[k]);
+        const zInt = upperInterface(i, k + 1);
+        saturatedDraft(energy, zInt, pi[i] * levels[k + 1], T[k]);
+        if (downdraftLfs && k <= base) {
+          const tvEnvInt = 0.5 * (envTv(k) + envTv(k + 1));
+          const tvDraft = (draft.s - g * zInt) / cp * (1 + virtual * draft.q);
+          if (tvDraft >= tvEnvInt) { draftFlux[k + 1] = 0; draftEvaporation[k] = 0; break; }
+        }
         draftFlux[k + 1] = -flux; draftS[k + 1] = draft.s; draftQ[k + 1] = draft.q;
-        draftEvaporation[k] = (draft.q - mixedQ) * flux;
+        draftEvaporation[k] = downdraftLfs ? Math.max(0, (draft.q - mixedQ) * flux) : (draft.q - mixedQ) * flux;
         water = draft.q;
       }
       share = downdraftShare;

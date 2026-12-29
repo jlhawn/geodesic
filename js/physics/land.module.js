@@ -1,5 +1,6 @@
 import { MELTING_POINT, SNOW_AGEING, agedSnowAlbedo, refreshedSnowAlbedo } from './ice.module.js';
 import { SOLAR_CONSTANT, AXIAL_TILT } from './radiation.module.js';
+import { saturationHumidity, LATENT_HEAT, R_VAPOR } from './moist.module.js';
 import { monthWeights } from '../monthCalendar.module.js';
 
 /*
@@ -220,6 +221,7 @@ export function treelineFactor(length, warmth, { seasonThreshold = 0.9, minimumS
 
 export const FOREST_ARIDITY = [0.2, 1.0];
 export const DEEP_CAPACITY = 300;
+export const CANOPY_INTERCEPTION = { forestCapacity: 1.0, grassCapacity: 0.4, efficiency: 0.5 };
 
 export function aridityFactor(rain, demand, [dry, wet] = FOREST_ARIDITY) {
   return Math.min(1, Math.max(0, (rain / Math.max(demand, 1e-3) - dry) / (wet - dry)));
@@ -386,7 +388,7 @@ export function soilColumn({ soil = DEFAULT_SOIL, heatCapacity, soilDepths = SOI
 export function createLandSurface(mesh, geography, {
   heatCapacity: givenCapacity, bucketCapacity = 150, wetnessThreshold = 0.75, albedo = 0.2, snowAlbedo = 0.55, fullSnow = 20,
   latentHeatFusion = 3.34e5, vegetation: vegetated = true, bareAlbedo = 0.30, vegetatedAlbedo = 0.13, rootZoneCapacity = 300, dryWetness = 0.1, wetWetness = 0.6, growthTime = 180 * 86400, declineTime = 365 * 86400,
-  snowDeclineTime = 720 * 86400, snowHold = false, iceSheetAlbedo = 0.8, iceSheetBalance = false, snowCap = 1000, bareIceAlbedo = 0.5, surfaceCapacity = 15, percolationTime = 86400, stomatalResistance = 70,
+  snowDeclineTime = 720 * 86400, snowHold = false, iceSheetAlbedo = 0.8, iceSheetBalance = false, snowCap = 1000, bareIceAlbedo = 0.5, surfaceCapacity = 15, percolationTime = 86400, stomatalResistance = 70, forestResistance = null, canopyInterception = false,
   growthColdest = 278.15, growthWarmest = 288.15, soilDarkening = 'surface', wetSoilAlbedo = 0.15, darkeningWetness = null,
   snowAgeing = true, oldSnowAlbedo = 0.50, freshSnowAlbedo = SNOW_AGEING.freshSnowAlbedo, coldSnowAgeing = SNOW_AGEING.coldSnowAgeing, meltingSnowAgeing = SNOW_AGEING.meltingSnowAgeing,
   refreshSnowfall = SNOW_AGEING.refreshSnowfall, wetSnowRange = SNOW_AGEING.wetSnowRange, ageingActivation = SNOW_AGEING.ageingActivation,
@@ -408,8 +410,12 @@ export function createLandSurface(mesh, geography, {
   if (deepCapacity === null) deepCapacity = vegetated ? DEEP_CAPACITY : 0;
   if (!(typeof deepCapacity === 'number' && deepCapacity >= 0 && Number.isFinite(deepCapacity))) throw new Error(`deepCapacity is the deep store's capacity in kg/m², 0 (none) or more, not ${deepCapacity}`);
   if (deepCapacity > 0 && !vegetated) throw new Error('deepCapacity needs vegetation: only the trees draw on the deep store');
+  if (forestResistance !== null && !(typeof forestResistance === 'number' && Number.isFinite(forestResistance) && forestResistance > 0)) throw new Error(`forestResistance must be null or a resistance above 0 s/m, not ${forestResistance}`);
+  if (typeof canopyInterception !== 'boolean') throw new Error(`canopyInterception must be true or false, not ${canopyInterception}`);
+  if (canopyInterception && !vegetated) throw new Error('canopyInterception needs vegetation');
   const shared = (name, length = C) => new Float64Array(buffers && buffers[name] ? buffers[name] : new SharedArrayBuffer(8 * length));
   const deepWater = deepCapacity > 0 ? shared('deepWater') : null, deepShare = deepWater ? new Float64Array(C) : null;
+  const canopyWater = canopyInterception ? shared('canopyWater') : null, canopyShare = canopyWater ? new Float64Array(C) : null;
   const soil = shared('soil'), snow = shared('snow'), runoff = shared('runoff'), vegetation = shared('vegetation'), surface = shared('surface');
   const snowAlbedoField = shared('snowAlbedo'), canopy = shared('canopy'), seasonLength = shared('seasonLength'), seasonWarmth = shared('seasonWarmth');
   const rainMean = shared('rainMean'), demandMean = shared('demandMean'), soilCarbon = shared('soilCarbon'), litterMean = shared('litterMean'), decayMean = shared('decayMean');
@@ -506,18 +512,52 @@ export function createLandSurface(mesh, geography, {
     }
   }
 
-  function wetness(i, aero = 0, temperature = growthWarmest) {
-    if (snow[i] > TRACE_SNOW) { bareShare[i] = 0; if (deepShare) deepShare[i] = 0; return 1; }
+  const canopyCapacity = (i) => {
+    if (onIceSheet(i)) return 0;
+    const v = vegetation[i], cT = Math.min(v, canopy[i]), cG = Math.max(0, v - cT);
+    return CANOPY_INTERCEPTION.forestCapacity * cT + CANOPY_INTERCEPTION.grassCapacity * cG;
+  };
+
+  function wetness(i, aero = 0, temperature = growthWarmest, implicit = null) {
+    if (snow[i] > TRACE_SNOW) { bareShare[i] = 0; if (canopyShare) canopyShare[i] = 0; if (deepShare) deepShare[i] = 0; return 1; }
     const roots = Math.min(1, soil[i] / (wetnessThreshold * capacity(i)));
     if (!vegetated) { bareShare[i] = 0; return roots; }
     const bare = (1 - vegetation[i]) * Math.min(1, surface[i] / surfaceCapacity);
-    const trees = deepWater && vegetation[i] > 0 ? Math.min(1, canopy[i] / vegetation[i]) : 0;
+    if (forestResistance === null && !canopyInterception) {
+      const trees = deepWater && vegetation[i] > 0 ? Math.min(1, canopy[i] / vegetation[i]) : 0;
+      const deepFactor = deepWater ? Math.min(1, deepWater[i] / (wetnessThreshold * deepCapacity)) : 0;
+      const drawing = deepWater ? (1 - trees) * roots + trees * Math.max(roots, deepFactor) : roots;
+      const transpiring = vegetation[i] * drawing / (1 + stomatalResistance * aero / Math.max(0.05, warmth(temperature)));
+      const total = bare + transpiring;
+      bareShare[i] = total > 0 ? bare / total : 0;
+      if (deepShare) deepShare[i] = deepFactor > roots && trees > 0 ? (1 - bareShare[i]) * trees * deepFactor / drawing : 0;
+      return total;
+    }
+    const v = vegetation[i], cT = Math.min(v, canopy[i]), cG = Math.max(0, v - cT);
     const deepFactor = deepWater ? Math.min(1, deepWater[i] / (wetnessThreshold * deepCapacity)) : 0;
-    const drawing = deepWater ? (1 - trees) * roots + trees * Math.max(roots, deepFactor) : roots;
-    const transpiring = vegetation[i] * drawing / (1 + stomatalResistance * aero / Math.max(0.05, warmth(temperature)));
-    const total = bare + transpiring;
+    const dT = deepWater ? Math.max(roots, deepFactor) : roots;
+    const fT = Math.max(0.05, warmth(temperature));
+    const rTree = forestResistance ?? stomatalResistance;
+    const wTree = cT * dT / (1 + rTree * aero / fT);
+    const wGrass = cG * roots / (1 + stomatalResistance * aero / fT);
+    let fWet = 0, wCanopy = 0;
+    if (canopyInterception) {
+      const wLmax = canopyCapacity(i);
+      fWet = wLmax > 0 ? Math.min(1, canopyWater[i] / wLmax) : 0;
+      const cWet = v * fWet;
+      if (cWet > 0 && implicit && implicit.dt > 0) {
+        const qs = saturationHumidity(temperature, implicit.pi);
+        const ePot = implicit.exchange * Math.max(0, qs - implicit.qAir);
+        const L = implicit.latentHeat ?? LATENT_HEAT;
+        const slope = qs * L / (R_VAPOR * temperature * temperature);
+        wCanopy = cWet / (1 + (v * ePot * implicit.dt) / Math.max(wLmax, 1e-6) + (L * cWet * implicit.exchange * slope * implicit.dt) / skinCapacity(i));
+      } else wCanopy = cWet;
+    }
+    const wTransp = (1 - fWet) * (wTree + wGrass);
+    const total = bare + wCanopy + wTransp;
     bareShare[i] = total > 0 ? bare / total : 0;
-    if (deepShare) deepShare[i] = deepFactor > roots && trees > 0 ? (1 - bareShare[i]) * trees * deepFactor / drawing : 0;
+    if (canopyShare) canopyShare[i] = total > 0 ? wCanopy / total : 0;
+    if (deepShare) deepShare[i] = deepFactor > roots && cT > 0 && total > 0 ? (1 - fWet) * wTree / total : 0;
     return total;
   }
 
@@ -609,9 +649,17 @@ export function createLandSurface(mesh, geography, {
     surfaceT[i] -= latentHeatFusion * fromSnow / skinC;
     if (vegetated) {
       const drawn = left;
-      const fromSurface = Math.min(surface[i], left * bareShare[i]);
-      surface[i] -= fromSurface; left -= fromSurface;
-      if (deepWater) { const fromDeep = Math.min(deepWater[i], drawn * deepShare[i]); deepWater[i] -= fromDeep; left -= fromDeep; }
+      if (canopyWater) {
+        const fromCanopy = Math.min(canopyWater[i], drawn * canopyShare[i]);
+        canopyWater[i] -= fromCanopy; left -= fromCanopy;
+        const fromSurface = Math.min(surface[i], drawn * bareShare[i], left);
+        surface[i] -= fromSurface; left -= fromSurface;
+        if (deepWater) { const fromDeep = Math.min(deepWater[i], drawn * deepShare[i], left); deepWater[i] -= fromDeep; left -= fromDeep; }
+      } else {
+        const fromSurface = Math.min(surface[i], left * bareShare[i]);
+        surface[i] -= fromSurface; left -= fromSurface;
+        if (deepWater) { const fromDeep = Math.min(deepWater[i], drawn * deepShare[i]); deepWater[i] -= fromDeep; left -= fromDeep; }
+      }
       const seep = surface[i] * (1 - Math.exp(-dt / percolationTime));
       surface[i] -= seep; soil[i] += seep;
     }
@@ -634,6 +682,16 @@ export function createLandSurface(mesh, geography, {
     if (vegetated && airTemperature !== null) season(i, airTemperature, dt);
     if (vegetated && potential !== null) moisture(i, potential, dt);
     if (vegetated) grow(i, dt, temperature);
+    if (canopyWater) {
+      const cap = canopyCapacity(i);
+      if (canopyWater[i] > cap) {
+        const drip = canopyWater[i] - cap;
+        canopyWater[i] = cap;
+        const toSurface = Math.min(drip, Math.max(0, surfaceCapacity - surface[i]));
+        surface[i] += toSurface;
+        soil[i] += drip - toSurface;
+      }
+    }
     if (humic && airTemperature !== null) humify(i, dt, airTemperature);
     snowAlbedoField[i] = snow[i] > 0 ? agedSnowAlbedo(snowAlbedoField[i], surfaceT[i], dt, oldSnowAlbedo, ageing) : freshSnowAlbedo;
     overflow(i);
@@ -651,7 +709,14 @@ export function createLandSurface(mesh, geography, {
       return;
     }
     if (!vegetated) { soil[i] += rain; overflow(i); return; }
-    surface[i] += rain;
+    let throughfall = rain;
+    if (canopyWater && !(snow[i] > TRACE_SNOW) && !onIceSheet(i)) {
+      const wLmax = canopyCapacity(i);
+      const dWl = Math.min(Math.max(0, wLmax - canopyWater[i]), CANOPY_INTERCEPTION.efficiency * vegetation[i] * rain);
+      canopyWater[i] += dWl;
+      throughfall -= dWl;
+    }
+    surface[i] += throughfall;
     if (surface[i] > surfaceCapacity) {
       const infiltration = surface[i] - surfaceCapacity;
       surface[i] = surfaceCapacity;
@@ -713,6 +778,7 @@ export function createLandSurface(mesh, geography, {
       if (land[i]) snow[i] = glacier(i) ? snowCap : 0;
       runoff[i] = 0; discharge[i] = 0; iceLoss[i] = 0; surface[i] = seeded ? fill * surfaceCapacity : 0; snowAlbedoField[i] = freshSnowAlbedo;
       if (deepWater) deepWater[i] = startingDeep(i);
+      if (canopyWater) canopyWater[i] = 0;
     }
     record[0] = 0; record[1] = vegetated ? code : 0; record[2] = code;
     if (layered) startDeepLayers(time);
@@ -775,7 +841,7 @@ export function createLandSurface(mesh, geography, {
 
   function water() {
     let total = 0;
-    for (let i = 0; i < C; i++) if (land[i]) total += mesh.areaCell[i] * (soil[i] + surface[i] + snow[i] + runoff[i] - iceLoss[i] + (deepWater ? deepWater[i] : 0));
+    for (let i = 0; i < C; i++) if (land[i]) total += mesh.areaCell[i] * (soil[i] + surface[i] + snow[i] + runoff[i] - iceLoss[i] + (deepWater ? deepWater[i] : 0) + (canopyWater ? canopyWater[i] : 0));
     return total;
   }
 
@@ -827,6 +893,7 @@ export function createLandSurface(mesh, geography, {
       else estimateCarbonRecord(i);
     }
     if (deepWater) for (let i = 0; i < C; i++) deepWater[i] = !land[i] || onIceSheet(i) ? 0 : saved.deep ? Math.min(deepCapacity, Math.max(0, saved.deep[i])) : startingDeep(i);
+    if (canopyWater) for (let i = 0; i < C; i++) canopyWater[i] = !land[i] || onIceSheet(i) ? 0 : saved.canopyWater ? Math.max(0, saved.canopyWater[i]) : 0;
     if (goaled) for (const [name, array] of [['goalAdded', goalAdded], ['goalRemoved', goalRemoved], ['goalCover', goalCover], ['goalTrees', goalTrees]]) {
       if (saved[name]) for (let i = 0; i < C; i++) array[i] = land[i] ? saved[name][i] : 0; else array.fill(0);
     }
@@ -848,8 +915,8 @@ export function createLandSurface(mesh, geography, {
 
   return {
     layered, column, deep, deepNames, skinCapacity, startDeep, ...Object.fromEntries(deepNames.map((name, k) => [name, deep[k]])),
-    soil, surface, snow, runoff, vegetation, snowAlbedo: snowAlbedoField, canopy, seasonLength, seasonWarmth, rainMean, demandMean, soilCarbon, litterMean, decayMean, snowFreeCover, discharge, iceLoss, record, dryAlbedo, treeFactor, moistureFactor, land, budget, heatCapacity, latentHeatFusion, bucketCapacity, capacity, wetness, albedo: surfaceAlbedo, update, deposit, initialize, water, load, advance, setTime, resetIncrements, goaled, goalAdded, goalRemoved, goalCover, goalTrees, jump, weights, placeholders, deepWater, deepCapacity,
-    serialize() { return { soil: Float64Array.from(soil), snow: Float64Array.from(snow), snowAlbedo: Float64Array.from(snowAlbedoField), ...(vegetated ? { vegetation: Float64Array.from(vegetation), surface: Float64Array.from(surface), canopy: Float64Array.from(canopy), seasonLength: Float64Array.from(seasonLength), seasonWarmth: Float64Array.from(seasonWarmth), rainMean: Float64Array.from(rainMean), demandMean: Float64Array.from(demandMean), snowFreeCover: Float64Array.from(snowFreeCover), record: Float64Array.from(record) } : {}), ...(humic ? { soilCarbon: Float64Array.from(soilCarbon), litterMean: Float64Array.from(litterMean), decayMean: Float64Array.from(decayMean) } : {}), ...Object.fromEntries(deepNames.map((name, k) => [name, Float64Array.from(deep[k])])), ...(deepWater ? { deep: Float64Array.from(deepWater) } : {}), ...(goaled ? { goalAdded: Float64Array.from(goalAdded), goalRemoved: Float64Array.from(goalRemoved), goalCover: Float64Array.from(goalCover), goalTrees: Float64Array.from(goalTrees) } : {}) }; },
-    shared: { soil: soil.buffer, surface: surface.buffer, snow: snow.buffer, runoff: runoff.buffer, vegetation: vegetation.buffer, snowAlbedo: snowAlbedoField.buffer, canopy: canopy.buffer, seasonLength: seasonLength.buffer, seasonWarmth: seasonWarmth.buffer, rainMean: rainMean.buffer, demandMean: demandMean.buffer, soilCarbon: soilCarbon.buffer, litterMean: litterMean.buffer, decayMean: decayMean.buffer, snowFreeCover: snowFreeCover.buffer, discharge: discharge.buffer, iceLoss: iceLoss.buffer, record: record.buffer, ...Object.fromEntries(deepNames.map((name, k) => [name, deep[k].buffer])), ...(deepWater ? { deepWater: deepWater.buffer } : {}), ...(goaled ? { goalClock: goalClock.buffer, goalAdded: goalAdded.buffer, goalRemoved: goalRemoved.buffer, goalCover: goalCover.buffer, goalTrees: goalTrees.buffer } : {}) },
+    soil, surface, snow, runoff, vegetation, snowAlbedo: snowAlbedoField, canopy, seasonLength, seasonWarmth, rainMean, demandMean, soilCarbon, litterMean, decayMean, snowFreeCover, discharge, iceLoss, record, dryAlbedo, treeFactor, moistureFactor, land, budget, heatCapacity, latentHeatFusion, bucketCapacity, capacity, wetness, albedo: surfaceAlbedo, update, deposit, initialize, water, load, advance, setTime, resetIncrements, goaled, goalAdded, goalRemoved, goalCover, goalTrees, jump, weights, placeholders, deepWater, deepCapacity, canopyWater,
+    serialize() { return { soil: Float64Array.from(soil), snow: Float64Array.from(snow), snowAlbedo: Float64Array.from(snowAlbedoField), ...(vegetated ? { vegetation: Float64Array.from(vegetation), surface: Float64Array.from(surface), canopy: Float64Array.from(canopy), seasonLength: Float64Array.from(seasonLength), seasonWarmth: Float64Array.from(seasonWarmth), rainMean: Float64Array.from(rainMean), demandMean: Float64Array.from(demandMean), snowFreeCover: Float64Array.from(snowFreeCover), record: Float64Array.from(record) } : {}), ...(humic ? { soilCarbon: Float64Array.from(soilCarbon), litterMean: Float64Array.from(litterMean), decayMean: Float64Array.from(decayMean) } : {}), ...Object.fromEntries(deepNames.map((name, k) => [name, Float64Array.from(deep[k])])), ...(deepWater ? { deep: Float64Array.from(deepWater) } : {}), ...(canopyWater ? { canopyWater: Float64Array.from(canopyWater) } : {}), ...(goaled ? { goalAdded: Float64Array.from(goalAdded), goalRemoved: Float64Array.from(goalRemoved), goalCover: Float64Array.from(goalCover), goalTrees: Float64Array.from(goalTrees) } : {}) }; },
+    shared: { soil: soil.buffer, surface: surface.buffer, snow: snow.buffer, runoff: runoff.buffer, vegetation: vegetation.buffer, snowAlbedo: snowAlbedoField.buffer, canopy: canopy.buffer, seasonLength: seasonLength.buffer, seasonWarmth: seasonWarmth.buffer, rainMean: rainMean.buffer, demandMean: demandMean.buffer, soilCarbon: soilCarbon.buffer, litterMean: litterMean.buffer, decayMean: decayMean.buffer, snowFreeCover: snowFreeCover.buffer, discharge: discharge.buffer, iceLoss: iceLoss.buffer, record: record.buffer, ...Object.fromEntries(deepNames.map((name, k) => [name, deep[k].buffer])), ...(deepWater ? { deepWater: deepWater.buffer } : {}), ...(canopyWater ? { canopyWater: canopyWater.buffer } : {}), ...(goaled ? { goalClock: goalClock.buffer, goalAdded: goalAdded.buffer, goalRemoved: goalRemoved.buffer, goalCover: goalCover.buffer, goalTrees: goalTrees.buffer } : {}) },
   };
 }
