@@ -244,6 +244,9 @@ export function physicsConstants(o) {
   const aerosolDroplet = o.aerosolDroplet ?? false;
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !spectralAerosol) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
+  const marineDms = o.marineDms ?? false;
+  if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
+  if (marineDms && o.aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
   for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
@@ -480,7 +483,8 @@ export const physicsFunctions = (o) => {
     const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
     if (aerosolPhase) {
       const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
-      const inpExpr = prognostic ? `macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
+      const fineExpr = o.marineDms ? 'max(0.0, macField(0, i) - max(0.0, PH[PH_DMSTAU + i]))' : 'macField(0, i)';
+      const inpExpr = prognostic ? `${fineExpr} + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
       text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = ${inpExpr}; PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); let e = PHASE_EXP_CELL - 1.0; if (base <= 0.0) { return select(0.0, PHASE_EXP_CELL * span, e == 0.0); } return PHASE_EXP_CELL * pow(base, e) * span; }\n` + applyPhaseCurve(text);
     } else {
       text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); if (base <= 0.0) { return 0.0; } return ${p} * pow(base, ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
@@ -490,7 +494,8 @@ export const physicsFunctions = (o) => {
     const prognostic = o.aerosol === 'prognostic';
     const spectralAerosol = o.aerosol === 'mac' || prognostic;
     const sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
-    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
+    const fineExpr = o.marineDms ? 'max(0.0, macField(0, i) - max(0.0, PH[PH_DMSTAU + i]))' : 'macField(0, i)';
+    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = ${fineExpr} + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
   }
   if (o.aerosolDroplet && (o.aerosol === 'mac' || o.aerosol === 'prognostic')) {
     const t = TWOMEY_DROPLET, span = wgslFloat(DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR);
@@ -499,7 +504,8 @@ fn aerosolDroplet(i: i32, continental: bool) -> f32 {
   let fine = max(0.0, macField(0, i));
   let coarse = max(0.0, macField(1, i));
   let dustShare = clamp((macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}) / ${span}, 0.0, 1.0);
-  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;
+${o.marineDms ? `  let dmsTau = max(0.0, PH[PH_DMSTAU + i]);
+  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * max(0.0, fine - dmsTau) + ${wgslFloat(t.dmsWeight)} * dmsTau;` : `  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;`}
   if (continental) { return clamp(${wgslFloat(t.landBase)} * pow(${wgslFloat(t.landRef)} / max(${wgslFloat(t.landMin)}, ccn), ${wgslFloat(t.landExp)}), ${wgslFloat(t.landRange[0])}, ${wgslFloat(t.landRange[1])}); }
   return clamp(DROP_SEA * pow(${wgslFloat(t.seaRef)} / max(${wgslFloat(t.seaMin)}, ccn), ${wgslFloat(t.seaExp)}), ${wgslFloat(t.seaRange[0])}, ${wgslFloat(t.seaRange[1])});
 }

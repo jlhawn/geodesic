@@ -41,7 +41,7 @@ export const DUST_FINE_SHARE = 0.22;
 export const DUST_FINE_ABSORPTION = 0.070;
 export const BIO_ABSORPTION = 0.040;
 export const SMOKE_ABSORPTION = 0.120;
-export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, land = null, seaBase = 11.8 } = {}) {
+export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, land = null, seaBase = 11.8, dms = null } = {}) {
   const dust = new Float32Array(C), seaSalt = new Float32Array(C), smoke = new Float32Array(C), aerosol = new Float32Array(C);
   const inp = new Float32Array(C), ccn = new Float32Array(C), dropletRadius = new Float32Array(C);
   const span = DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR, coarseShare = 1 - DUST_FINE_SHARE;
@@ -60,9 +60,11 @@ export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { 
       smoke[i] = fineOther * smokeShare;
     }
     aerosol[i] = f + c;
-    const inpLoad = f + 10 * c * Math.max(0, coarseAbs[i] - saltFloor);
+    const dmsVal = dms ? Math.max(0, dms[i]) : 0;
+    const fineNonDms = dms ? Math.max(0, f - dmsVal) : f;
+    const inpLoad = fineNonDms + 10 * c * Math.max(0, coarseAbs[i] - saltFloor);
     inp[i] = 1 - Math.exp(-inpLoad / phaseScale);
-    const ccnVal = seaSalt[i] + TWOMEY_DROPLET.fineWeight * f;
+    const ccnVal = seaSalt[i] + TWOMEY_DROPLET.fineWeight * fineNonDms + (dms ? TWOMEY_DROPLET.dmsWeight * dmsVal : 0);
     ccn[i] = ccnVal;
     const isLand = land && land[i] > 0.5 && !(land[i] > 1.5);
     if (isLand) {
@@ -75,25 +77,28 @@ export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { 
   }
   return { dust, seaSalt, smoke, aerosol, inp, ccn, dropletRadius };
 }
-export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0) {
+export function aerosolPhaseExponent(fields, C, i, maxExponent, scale = AEROSOL_PHASE_SCALE, saltFloor = 0, dmsTau = 0) {
   if (!fields || maxExponent === 1) return maxExponent;
-  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
+  const fine = dmsTau > 0 ? Math.max(0, fields[i] - dmsTau) : fields[i];
+  const inp = fine + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
   return 1 + (maxExponent - 1) * Math.exp(-inp / scale);
 }
-export function aerosolInpFactor(fields, C, i, scale = AEROSOL_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR) {
+export function aerosolInpFactor(fields, C, i, scale = AEROSOL_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, dmsTau = 0) {
   if (!fields) return 1;
-  const inp = fields[i] + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
+  const fine = dmsTau > 0 ? Math.max(0, fields[i] - dmsTau) : fields[i];
+  const inp = fine + 10 * fields[C + i] * Math.max(0, fields[3 * C + i] - saltFloor);
   return 1 - Math.exp(-inp / scale);
 }
 export const TWOMEY_DROPLET = {
   seaRef: 0.040, seaExp: 0.25, seaMin: 0.015, seaRange: [10.0, 15.0],
   landBase: 10.5, landRef: 0.08, landExp: 0.20, landMin: 0.015, landRange: [8.5, 12.5],
-  fineWeight: 0.5,
+  fineWeight: 0.5, dmsWeight: 2.0,
 };
-export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8) {
+export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8, dmsTau = 0) {
   const fine = Math.max(0, fields[i]), coarse = Math.max(0, fields[C + i]);
   const dustShare = Math.min(1, Math.max(0, (fields[3 * C + i] - SALT_ABSORPTION_FLOOR) / (DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR)));
-  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * fine;
+  const dms = Math.max(0, dmsTau);
+  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * Math.max(0, fine - dms) + (dms > 0 ? TWOMEY_DROPLET.dmsWeight * dms : 0);
   if (continental) {
     const r = TWOMEY_DROPLET.landBase * Math.pow(TWOMEY_DROPLET.landRef / Math.max(TWOMEY_DROPLET.landMin, ccn), TWOMEY_DROPLET.landExp);
     return Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));

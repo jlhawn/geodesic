@@ -766,7 +766,7 @@ export function createRadiation(mesh, core, {
   ozoneAbsorption = 0.03, ozoneHeight = 25e3, ozoneWidth = 5e3, ozoneOpacity = 4, scaleHeight = 7e3, vaporAbsorption = 1,
   exchangeCoefficient = SEA_DRAG, exchangeCoefficients = null, referenceCoefficients = null, surfaceLayer = false, seaHumidity = 1, gustiness = 3, virtualDensity = false, seaIceTile = null, latentHeat = LATENT_HEAT, vaporCoupling = 0.55, skylight = 0, clearSkyPass = false, buffers = null,
   longwaveScheme = 'correlated', longwaveOverlap = 'exponentialRandom', traceCloudPath = null, longwaveLines = 'voigt', solarGases = 'clirad', nearInfrared = 'bands', carbonDioxide = GREENHOUSE_GASES.carbonDioxide, methane = GREENHOUSE_GASES.methane, nitrousOxide = GREENHOUSE_GASES.nitrousOxide, ozone = 'afgl', ozoneColumn = OZONE_COLUMN, ozoneProfile = null, vaporStrength = VAPOR_STRENGTH,
-  rayleighBands = RAYLEIGH_BANDS, rayleighDepth = null, nearInfraredRayleigh = NEAR_INFRARED_RAYLEIGH, upwardAbsorption = true, visibleFraction = VISIBLE_FRACTION, landAerosol = LAND_AEROSOL, seaAerosol = SEA_AEROSOL, aerosolAlbedo = 0.95, aerosolAsymmetry = 0.7, aerosolHeight = 2000, aerosol = DEFAULT_AEROSOL, aerosolScale = 1, aerosolFields = null, land = null, iceSheet = null, longwaveTable = null,
+  rayleighBands = RAYLEIGH_BANDS, rayleighDepth = null, nearInfraredRayleigh = NEAR_INFRARED_RAYLEIGH, upwardAbsorption = true, visibleFraction = VISIBLE_FRACTION, landAerosol = LAND_AEROSOL, seaAerosol = SEA_AEROSOL, aerosolAlbedo = 0.95, aerosolAsymmetry = 0.7, aerosolHeight = 2000, aerosol = DEFAULT_AEROSOL, aerosolScale = 1, aerosolFields = null, aerosolDmsDepth = null, marineDms = false, land = null, iceSheet = null, longwaveTable = null,
   liquidTemperature = CLOUD_OPTICS.liquidTemperature, iceTemperature = CLOUD_OPTICS.iceTemperature, phaseExponent = CLOUD_OPTICS.phaseExponent, aerosolPhase = aerosol === 'mac' || aerosol === 'prognostic', aerosolDroplet = false, overcastFix = false, buoyancyLengthWind = false, deckSolarFix = false, deckFix = false, correlatedSpread = false, smoothStandDown = false, cumulusSubcolumn = false, seaDropletRadius = CLOUD_OPTICS.seaDropletRadius, landDropletRadius = CLOUD_OPTICS.landDropletRadius,
   liquidInfrared = CLOUD_OPTICS.liquidInfrared, diffusivity = CLOUD_OPTICS.diffusivity, iceFitWarmest = CLOUD_OPTICS.iceFitWarmest, iceFitColdest = CLOUD_OPTICS.iceFitColdest, iceSizeFix = CLOUD_OPTICS.iceSizeFix, lwIceScattering = CLOUD_OPTICS.lwIceScattering, radiationEvery = 1, cloudPhase = 'ramp',
 } = {}) {
@@ -922,6 +922,8 @@ export function createRadiation(mesh, core, {
   if (aerosolPhase && !mac) throw new Error("aerosolPhase needs aerosol 'mac'");
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !mac) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
+  if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
+  if (marineDms && aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
   for (const [name, flag] of [['overcastFix', overcastFix], ['buoyancyLengthWind', buoyancyLengthWind], ['deckSolarFix', deckSolarFix], ['deckFix', deckFix], ['correlatedSpread', correlatedSpread], ['iceSizeFix', iceSizeFix], ['lwIceScattering', lwIceScattering]]) {
     if (typeof flag !== 'boolean') throw new Error(`${name} is true or false, not ${flag}`);
   }
@@ -1517,9 +1519,10 @@ export function createRadiation(mesh, core, {
    * `aerosol` 'flat' meets the flat aerosol of the cell under aerosol 'mac' and changes nothing under 'flat'.
    */
   function column(i, pi, theta, surfaceT, windSpeed, tau0 = tauCell[i], sunlight, qAir = null, q = null, qc = null, surfaceAlbedo = albedo, diffuseAlbedo = surfaceAlbedo, wetness = 1, exchangeCoefficientAt = exchangeCoefficient, openSea = 0, mixedDepth = 0, dt = 0, mixingDepth = 0, part = 'all') {
-    if (aerosolPhase && macFields && phaseExponent !== 1) optics.phaseExponent = aerosolPhaseExponent(macFields, C, i, phaseExponent, inpScale, inpSaltFloor);
+    const dmsTau = marineDms && aerosolDmsDepth ? aerosolDmsDepth[i] : 0;
+    if (aerosolPhase && macFields && phaseExponent !== 1) optics.phaseExponent = aerosolPhaseExponent(macFields, C, i, phaseExponent, inpScale, inpSaltFloor, dmsTau);
     if (aerosolDroplet && macFields) {
-      const r = aerosolDropletRadius(macFields, C, i, continental[i] === 1, seaDropletRadius);
+      const r = aerosolDropletRadius(macFields, C, i, continental[i] === 1, seaDropletRadius, dmsTau);
       optics.seaDropletRadius = r;
       optics.landDropletRadius = r;
     }

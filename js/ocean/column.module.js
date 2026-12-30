@@ -157,10 +157,32 @@ export function langmuirFactor(ustar, depth, cap) {
  */
 export const JERLOV = { I: [0.58, 0.35, 23], IA: [0.62, 0.6, 20], IB: [0.67, 1.0, 17], II: [0.77, 1.5, 14], III: [0.78, 1.4, 7.9] };
 export const PENETRATION_DEPTH = 300;
+export const MARINE_BIOLOGY = {
+  chlMin: 0.03, chlMax: 5.0,
+  irShare: 0.58, irDepth: 0.35, blueShare: 0.21, redShare: 0.21,
+  kb0: 0.0232, kbScale: 0.074, kbExp: 0.674,
+  kr0: 0.225, krScale: 0.037, krExp: 0.629,
+  initRefT: 291.15, initSpanT: 20.0, initNMin: 0.08, initNMax: 0.90, initChlBase: 0.06, initChlSlope: 0.35,
+  subDepth: 100.0, subRefT: 291.15, subSpanT: 14.0,
+  mldRef: 20.0, mldSpan: 80.0, mldMax: 1.5,
+  supplySubWeight: 0.25, supplyMldWeight: 0.75, supplyDays: 20.0, bgSupplyDays: 180.0,
+  parShare: 0.43, kPar0: 0.04, kParScale: 0.054, kParExp: 0.67, mldFloor: 10.0, xMlFloor: 0.01,
+  mu0PerDay: 0.6, q10Base: 1.066, tMinC: -2.0, tMaxC: 30.0,
+  kN: 0.12, iSat: 18.0,
+  lossBasePerDay: 0.08, lossQuadPerDay: 0.28,
+  nToChl: 0.18, reminShare: 0.55, nFloor: 0.01,
+};
 const jerlovShare = ([R, z1, z2], z) => R * Math.exp(-z / z1) + (1 - R) * Math.exp(-z / z2);
 export function transmitted(z, type = 'IB') {
   const bands = JERLOV[type];
   return jerlovShare(bands, Math.min(z, PENETRATION_DEPTH)) - jerlovShare(bands, PENETRATION_DEPTH);
+}
+export function bioTransmitted(z, chl) {
+  const c = Math.max(0.03, Math.min(5.0, chl));
+  const kb = 0.0232 + 0.074 * Math.pow(c, 0.674);
+  const kr = 0.225 + 0.037 * Math.pow(c, 0.629);
+  const share = (d) => 0.58 * Math.exp(-d / 0.35) + 0.21 * Math.exp(-kb * d) + 0.21 * Math.exp(-kr * d);
+  return share(Math.min(z, PENETRATION_DEPTH)) - share(PENETRATION_DEPTH);
 }
 export function deposited(z, depth, type = 'IB') {
   const [R, z1, z2] = JERLOV[type];
