@@ -273,7 +273,10 @@ function initialState(model, saved, N) {
  */
 function placeIce(model, saved, N) {
   const kept = !saved ? model.seaIce.concentration : !saved.concentration ? null : saved.N === N ? saved.concentration : regridConcentration(sourceFor(saved), model, saved.concentration, { land: saved.land ?? null, surfaceT: saved.surfaceT });
-  model.seaIce.load(model.state[6], kept, !saved ? model.seaIce.brine : !saved.brine ? null : saved.N === N ? saved.brine : regridIceField(sourceFor(saved), model, saved.brine));
+  const extra = !saved ? { pondVol: model.seaIce.pondVol, pondLid: model.seaIce.pondLid, catArea: model.seaIce.catArea, catVol: model.seaIce.catVol, catSnow: model.seaIce.catSnow, catSkin: model.seaIce.catSkin, surfaceT: model.state[3], snow: model.land ? model.land.snow : model.seaIce.snow }
+    : saved.N === N ? { ...saved, surfaceT: model.state[3], snow: saved.land?.snow ?? (model.land ? model.land.snow : model.seaIce.snow) }
+    : { pondVol: saved.pondVol ? regridIceField(sourceFor(saved), model, saved.pondVol) : null, pondLid: saved.pondLid ? regridIceField(sourceFor(saved), model, saved.pondLid) : null, surfaceT: model.state[3], snow: model.land ? model.land.snow : model.seaIce.snow };
+  model.seaIce.load(model.state[6], kept, !saved ? model.seaIce.brine : !saved.brine ? null : saved.N === N ? saved.brine : regridIceField(sourceFor(saved), model, saved.brine), extra);
 }
 
 /*
@@ -294,11 +297,11 @@ function placeDeck(model, saved, N) {
   placeCarried(model, saved && saved.N === N ? saved : null);
   if (model.seaFlow) { const flow = saved && saved.N === N ? saved.seaFlow : null; if (flow && flow.length === model.seaFlow.length) model.seaFlow.set(flow); else model.seaFlow.fill(0); }
   if (model.aerosol && model.aerosol.prognostic) {
-    if (saved && saved.N === N && (saved.prognosticDust || saved.prognosticSalt || saved.prognosticBio || saved.prognosticSmoke)) {
-      model.aerosol.load(saved.prognosticDust, saved.prognosticSalt, model.state[0], saved.prognosticBio, saved.prognosticSmoke);
+    if (saved && saved.N === N && (saved.prognosticDust || saved.prognosticSalt || saved.prognosticBio || saved.prognosticSmoke || saved.prognosticDms)) {
+      model.aerosol.load(saved.prognosticDust, saved.prognosticSalt, model.state[0], saved.prognosticBio, saved.prognosticSmoke, saved.prognosticDms);
       if (saved.aerosolFields && saved.aerosolFields.length === model.aerosol.fields.length) model.aerosol.fields.set(saved.aerosolFields);
     } else {
-      model.aerosol.load(null, null, model.state[0], null, null);
+      model.aerosol.load(null, null, model.state[0], null, null, null);
     }
   }
 }
@@ -646,6 +649,13 @@ export async function snapshotArrays(model) {
   const arrays = Object.fromEntries(names.map((name, a) => [name, Float64Array.from(model.state[a]).buffer]));
   arrays.concentration = Float64Array.from(model.seaIce.concentration).buffer;
   if (model.seaIce.brine) arrays.brine = Float64Array.from(model.seaIce.brine).buffer;
+  if (model.seaIce.pondVol) { arrays.pondVol = Float64Array.from(model.seaIce.pondVol).buffer; arrays.pondLid = Float64Array.from(model.seaIce.pondLid).buffer; }
+  if (model.seaIce.catArea) {
+    arrays.catArea = Float64Array.from(model.seaIce.catArea).buffer;
+    arrays.catVol = Float64Array.from(model.seaIce.catVol).buffer;
+    arrays.catSnow = Float64Array.from(model.seaIce.catSnow).buffer;
+    arrays.catSkin = Float64Array.from(model.seaIce.catSkin).buffer;
+  }
   for (const name of Object.keys(DECK_FIELDS)) arrays[name] = Float64Array.from(model.radiation[name]).buffer;
   for (const name of Object.keys(MOIST_FIELDS)) arrays[name] = Float64Array.from(model.moist[name]).buffer;
   Object.assign(arrays, savedCumulus(model));
@@ -657,6 +667,7 @@ export async function snapshotArrays(model) {
     arrays.prognosticSalt = Float64Array.from(model.aerosol.salt).buffer;
     arrays.prognosticBio = Float64Array.from(model.aerosol.bio).buffer;
     arrays.prognosticSmoke = Float64Array.from(model.aerosol.smoke).buffer;
+    if (model.aerosol.dms) arrays.prognosticDms = Float64Array.from(model.aerosol.dms).buffer;
     arrays.aerosolFields = Float64Array.from(model.aerosol.fields).buffer;
   }
   if (model.skin) for (const [name, values] of Object.entries(model.skin.serialize())) arrays[name] = values.buffer;

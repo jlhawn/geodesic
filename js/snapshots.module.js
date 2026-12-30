@@ -71,7 +71,21 @@ export const startOptions = (saved, given) => {
   return options;
 };
 
-export const withIceRecords = (options, saved = null) => ({ ...options, ...(options.ocean === false ? {} : { ocean: { iceExchange: saved ? savedIceExchange(saved) : DEFAULT_ICE_EXCHANGE, ...(options.ocean ?? {}) } }), ice: { iceAlbedoPhases: saved ? savedIceAlbedoPhases(saved) : DEFAULT_ICE_ALBEDO_PHASES, ...(options.ice ?? {}) } });
+const FRONTIER_OCEAN = ['brinePlume', 'thermobaric', 'thermobaricStability', 'biology'];
+const FRONTIER_ICE = ['categories', 'meltPonds'];
+const FRONTIER_LAND = ['forestResistance', 'canopyInterception'];
+const pickKeys = (obj, keys) => (obj && typeof obj === 'object' ? Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]])) : {});
+export const withIceRecords = (options, saved = null) => {
+  const gOcean = pickKeys(saved?.given?.ocean, FRONTIER_OCEAN);
+  const gIce = pickKeys(saved?.given?.ice, FRONTIER_ICE);
+  const gLand = pickKeys(saved?.given?.land, FRONTIER_LAND);
+  return {
+    ...options,
+    ...(options.ocean === false ? {} : { ocean: { iceExchange: saved ? savedIceExchange(saved) : DEFAULT_ICE_EXCHANGE, ...gOcean, ...(options.ocean ?? {}) } }),
+    ice: { iceAlbedoPhases: saved ? savedIceAlbedoPhases(saved) : DEFAULT_ICE_ALBEDO_PHASES, ...gIce, ...(options.ice ?? {}) },
+    ...(Object.keys(gLand).length && options.land !== false ? { land: { ...gLand, ...(options.land ?? {}) } } : {}),
+  };
+};
 
 const savedPageOptions = (saved) => { const lake = savedLakeOptions(saved); return withIceRecords({ ...(saved.options ?? {}), ...(Object.keys(lake).length ? { lake } : {}) }, saved); };
 

@@ -2,6 +2,7 @@ import { cellVector } from './dynamics/operators.module.js';
 import { levelFields, dewPoint, wetBulb, miseryIndex, verticalVelocity, smoothCells } from './levels.module.js';
 import { LEVEL_FIELDS, OCEAN_FIELDS, CLOUD_TYPES, VERTICAL_MEMORY, SURFACE_UPWELLING_DEPTH } from './frames.module.js';
 import { LATENT_HEAT } from './physics/moist.module.js';
+import { MELT_PONDS } from './physics/ice.module.js';
 import { AEROSOL_FIELD, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, aerosolComponents } from './aerosol.module.js';
 
 const FREEZING = 273.15;
@@ -63,10 +64,24 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
   if (rain && want.has('rain')) out.rain = Float32Array.from(rain);
   if (want.has('ice')) out.ice = Float32Array.from(iceField);
   if (want.has('concentration')) out.concentration = Float32Array.from(model.seaIce.concentration);
+  if (want.has('meltPond')) {
+    const pv = model.seaIce && model.seaIce.pondVol, pl = model.seaIce && model.seaIce.pondLid;
+    const pond = new Float32Array(C);
+    if (pv) {
+      for (let i = 0; i < C; i++) {
+        if ((onLand && onLand[i]) || !(iceField[i] > 0)) continue;
+        const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, pv[i]) / MELT_PONDS.aspect));
+        const lid = pl ? Math.max(0, pl[i]) : 0;
+        pond[i] = ap * Math.max(0, 1 - lid / MELT_PONDS.lidFull);
+      }
+    }
+    out.meltPond = pond;
+  }
   if (want.has('albedo')) out.albedo = Float32Array.from({ length: C }, (_, i) => model.diffuseAlbedoAt(i));
   if (want.has('shortwave')) out.shortwave = Float32Array.from(model.radiation.surfaceShortwave);
   if (want.has('longwave')) out.longwave = Float32Array.from(model.radiation.outgoing);
-  if (model.land && want.has('soil')) out.soil = Float32Array.from(model.land.soil, (w, i) => w + model.land.surface[i] + (model.land.deepWater ? model.land.deepWater[i] : 0));
+  if (model.land && want.has('soil')) out.soil = Float32Array.from(model.land.soil, (w, i) => w + model.land.surface[i] + (model.land.deepWater ? model.land.deepWater[i] : 0) + (model.land.canopyWater ? model.land.canopyWater[i] : 0));
+  if (want.has('canopyWater')) out.canopyWater = model.land && model.land.canopyWater ? Float32Array.from(model.land.canopyWater) : new Float32Array(C);
   if (model.land && want.has('snow')) out.snow = Float32Array.from(model.land.snow);
   if (model.land && want.has('vegetation')) out.vegetation = Float32Array.from(model.land.vegetation);
   if (want.has('surfaceT')) out.surfaceT = Float32Array.from(state[3]);
@@ -79,7 +94,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
     if (want.has('zonalStress')) out.zonalStress = Float32Array.from({ length: C }, (_, i) => -Math.sin(lonCell[i]) * stress[3 * i] + Math.cos(lonCell[i]) * stress[3 * i + 1]);
     if (want.has('meridionalStress')) out.meridionalStress = Float32Array.from({ length: C }, (_, i) => { const s = Math.sin(latCell[i]); return -s * Math.cos(lonCell[i]) * stress[3 * i] - s * Math.sin(lonCell[i]) * stress[3 * i + 1] + Math.cos(latCell[i]) * stress[3 * i + 2]; });
   }
-  const aerNames = ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'];
+  const aerNames = ['dust', 'seaSalt', 'smoke', 'dms', 'aerosol', 'inp', 'ccn', 'dropletRadius'];
   if (aerNames.some((name) => want.has(name))) {
     if (model.aerosol && model.aerosol.fields) {
       if (model.aerosol.update) model.aerosol.update(time);
@@ -92,7 +107,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
         f.subarray(AEROSOL_FIELD.coarseAbsorption * C, (AEROSOL_FIELD.coarseAbsorption + 1) * C),
         C,
         f.subarray(AEROSOL_FIELD.fineAbsorption * C, (AEROSOL_FIELD.fineAbsorption + 1) * C),
-        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined },
+        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined, dms: model.aerosol.dmsDepth ?? null },
       );
       for (const name of aerNames) if (want.has(name)) out[name] = parts[name];
     } else {
@@ -102,6 +117,8 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;
   if (ocean) {
     for (const [name, values] of Object.entries({ sst: ocean.temperature, sss: ocean.surfaceSalinity, layerDepth: ocean.h1, thermocline: ocean.thermoclineDepth, ssh: ocean.eta, current: ocean.speed, upwelling: ocean.upwelling })) if (want.has(name) && (name !== 'upwelling' || memories)) out[name] = sea(values);
+    if (want.has('chlorophyll')) out.chlorophyll = ocean.chlorophyll ? sea(ocean.chlorophyll) : new Float32Array(C).fill(NaN);
+    if (want.has('nutrients')) out.nutrients = ocean.nutrients ? sea(ocean.nutrients) : new Float32Array(C).fill(NaN);
     if (want.has('currents')) {
       const vector = ocean.current;
       if (onLand) for (let i = 0; i < C; i++) if (onLand[i]) vector.fill(0, 3 * i, 3 * i + 3);

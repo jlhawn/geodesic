@@ -130,12 +130,12 @@ export function createModel(gridOrMesh, {
   const formDrag = subgridFields && subgridFields.filtered && formDragOptions !== false ? { ...formDragOptions, sigma: Float64Array.from(subgridFields.filtered, (value, i) => (geography.land[i] ? value : 0)) } : null;
   const exchange = geography || rough ? createSurfaceExchange(mesh, core, { ...surfaceOptions, geography, vegetated: landOptions.vegetation !== false, mode, seaDrag: surfaceOptions.dragCoefficient ?? SEA_DRAG, landDrag: landOptions.dragCoefficient ?? LAND_DRAG, gustiness: surfaceOptions.gustiness ?? 3, buffers: buffers ? buffers.exchange : null }) : null;
   const dragCoefficients = exchange ? exchange.drag : null, heatCoefficients = exchange ? exchange.heat : null, gusty = !!(exchange && exchange.gusty);
-  const aerosol = !physics ? null : climatologyOn(radiationOptions) ? createAerosolSampler(mesh, loadAerosol(radiationOptions.aerosolData)) : prognosticAerosolOn(radiationOptions) ? createPrognosticAerosol(mesh, core, radiationOptions.prognosticAerosol) : null;
+  const aerosol = !physics ? null : climatologyOn(radiationOptions) ? createAerosolSampler(mesh, loadAerosol(radiationOptions.aerosolData)) : prognosticAerosolOn(radiationOptions) ? createPrognosticAerosol(mesh, core, { ...(radiationOptions.prognosticAerosol || {}), marineDms: radiationOptions.marineDms ?? false }) : null;
   const gustiness = surfaceOptions.gustiness ?? 3;
   const virtualDensity = surfaceOptions.virtualDensity !== false;
   const twoTileIce = !!(rough && exchange && exchange.seaIceTiles === 'two');
   const seaIceTile = twoTileIce ? { iceT: new Float64Array(C), leadT: new Float64Array(C), area: new Float64Array(C), iceAero: exchange.iceAero, leadAero: exchange.leadAero, tileSplit: new Float64Array(C) } : null;
-  const radiation = createRadiation(mesh, core, { buffers: buffers ? buffers.radiation : null, ...(aerosol ? { aerosolFields: aerosol.fields } : {}), gustiness: gusty ? 0 : gustiness, virtualDensity, seaIceTile, exchangeCoefficients: heatCoefficients, referenceCoefficients: rough ? exchange.reference : null, surfaceLayer: rough, land: geography ? geography.land : null, iceSheet: geography ? geography.iceSheet : null, seaHumidity, ...radiationOptions });
+  const radiation = createRadiation(mesh, core, { buffers: buffers ? buffers.radiation : null, ...(aerosol ? { aerosolFields: aerosol.fields, ...(aerosol.dmsDepth ? { aerosolDmsDepth: aerosol.dmsDepth } : {}) } : {}), gustiness: gusty ? 0 : gustiness, virtualDensity, seaIceTile, exchangeCoefficients: heatCoefficients, referenceCoefficients: rough ? exchange.reference : null, surfaceLayer: rough, land: geography ? geography.land : null, iceSheet: geography ? geography.iceSheet : null, seaHumidity, ...radiationOptions });
   const relativeWind = relativeWindOf(surfaceOptions, !!implicitDrag);
   if (relativeWind && !implicitDrag) throw new Error('surface.relativeWind needs the implicit drag of the roughness exchange');
   const seaFlow = relativeWind ? new Float64Array(buffers && buffers.seaFlow ? buffers.seaFlow : new SharedArrayBuffer(8 * mesh.nEdges)) : null;
@@ -149,7 +149,7 @@ export function createModel(gridOrMesh, {
     buffers: buffers ? buffers.moist : null, boundaryDepth: boundaryLayer ? boundaryLayer.depth : null, boundaryRegime: boundaryLayer ? boundaryLayer.regime : null, deckGate: radiation.mlmGate, stabilityLayer: radiation.stabilityLayer,
     boundaryTop: boundaryLayer && boundaryLayer.turbulence === 'moist' ? boundaryLayer.mixingTop : null, boundaryCloudLayer: boundaryLayer && boundaryLayer.turbulence === 'moist' ? boundaryLayer.cloudLayer : null, stratiform: radiation.stratiform,
     surfaceBuoyancy: boundaryLayer ? boundaryLayer.buoyancyFlux : null, frictionVelocity: boundaryLayer ? boundaryLayer.friction : null, land: geography ? geography.land : null, iceSheet: geography ? geography.iceSheet : null, surfaceDrag: boundaryLayer && boundaryLayer.implicitDrag ? boundaryLayer.surfaceDrag : null, surfaceSensible: radiation.sensibleHeat, virtualDensity, surfaceEvaporation: radiation.evaporation,
-    ...(aerosol ? { aerosolFields: aerosol.fields, aerosolPrognostic: !!aerosol.prognostic, ...(aerosol.prognostic ? { aerosolDust: aerosol.dust, aerosolBio: aerosol.bio, aerosolSmoke: aerosol.smoke } : {}) } : {}),
+    ...(aerosol ? { aerosolFields: aerosol.fields, aerosolPrognostic: !!aerosol.prognostic, ...(aerosol.prognostic ? { aerosolDust: aerosol.dust, aerosolBio: aerosol.bio, aerosolSmoke: aerosol.smoke, ...(aerosol.dmsDepth ? { aerosolDmsDepth: aerosol.dmsDepth } : {}) } : {}) } : {}),
     ...Object.fromEntries(['liquidTemperature', 'iceTemperature', 'phaseExponent', 'aerosolPhase'].filter((key) => key in radiationOptions).map((key) => [key, radiationOptions[key]])), ...moistOptions,
   });
   if (moist) radiation.useCumulus(moistPhysics.cumulusCover, moistPhysics.cumulusWater);
@@ -191,7 +191,7 @@ export function createModel(gridOrMesh, {
   const heatCapacity = ocean ? ocean.capacity : sharedCapacity, capacityOf = (i) => (heatCapacity ? heatCapacity[i] : seaIce.slabHeatCapacity);
   const seaSkin = physics && (skinSet.warmLayer || skinSet.coolSkin) ? createSkin(C, skinSet, { light: JERLOV[ocean && ocean.penetration ? ocean.penetration : 'IB'], buffers: buffers ? buffers.skin : null }) : null;
   moistPhysics.useSeaIce(seaIce.concentration);
-  if (ocean) ocean.useSeaIce(seaIce.concentration, seaIce);
+  if (ocean) { ocean.useSeaIce(seaIce.concentration, seaIce); ocean.useShortwave(radiation.surfaceShortwave); }
   const totals = { absorbedSolar: 0, atmosphereSolar: 0, outgoingLongwave: 0, sensibleHeat: 0, evaporation: 0, insolation: 0, reflectedSolar: 0 };
   const surfaceAlbedo = new Float64Array(C), diffuseAlbedo = new Float64Array(C), wetness = new Float64Array(C).fill(1), stressScratch = new Float64Array(E);
   const fluxT = new Float64Array(C), directContrast = new Float64Array(C), diffuseContrast = new Float64Array(C), callAlbedo = radiation.callCosZenith && (radiationOptions.radiationEvery ?? 1) > 1 ? new Float64Array(C) : null;
@@ -235,6 +235,16 @@ export function createModel(gridOrMesh, {
       const bottom = (K - 1) * C;
       forcing[3].fill(0, iFrom, iTo);
       for (let k = 0; k < K; k++) { forcing[1].fill(0, k * C + iFrom, k * C + iTo); forcing[4].fill(0, k * C + iFrom, k * C + iTo); }
+      const { R, g, sigmaMid: sMid, dSigma: dSig, exnerLayer: exLayer } = core.diagnostics;
+      const canopyImplicit = land && land.canopyWater ? { pi: 0, qAir: 0, exchange: 0, dt, latentHeat: moistPhysics.latentHeat } : null;
+      const fillImplicit = (i, aero) => {
+        if (!canopyImplicit) return null;
+        const qAir = moist ? state[4][bottom + i] : 0, airT = state[1][bottom + i] * exLayer[bottom + i];
+        const rho = state[0][i] * sMid[K - 1] / (R * airT * (virtualDensity && moist ? 1 + VIRTUAL_FACTOR * qAir : 1));
+        const maxEx = dt > 0 ? state[0][i] * dSig[K - 1] / (g * dt) : Infinity;
+        canopyImplicit.pi = state[0][i]; canopyImplicit.qAir = qAir; canopyImplicit.exchange = Math.min(rho * aero, maxEx);
+        return canopyImplicit;
+      };
       for (let i = iFrom; i < iTo; i++) {
         fluxT[i] = state[3][i];
         const onLand = land && landMask[i], onLake = !!(lakeCell && lakeCell[i]), h = state[6][i], area = onLand ? 0 : seaIce.cover(i, h);
@@ -244,20 +254,27 @@ export function createModel(gridOrMesh, {
         if (twoTileIce) { seaIceTile.area[i] = partialIce ? area : 0; seaIceTile.iceT[i] = state[3][i]; seaIceTile.leadT[i] = leadTemp; }
         if (seaSkin && !onLand && !(h > 0) && !onLake) fluxT[i] += seaSkin.offset(i, capacityOf(i));
         if (rough) {
-          const before = onLand ? land.wetness(i, heatCoefficients[i] * (gusty ? exchange.wind[i] : Math.max(surface.windSpeed[i], gustiness)), state[3][i]) : 0;
+          const aeroBefore = onLand ? heatCoefficients[i] * (gusty ? exchange.wind[i] : Math.max(surface.windSpeed[i], gustiness)) : 0;
+          const before = onLand ? land.wetness(i, aeroBefore, state[3][i], fillImplicit(i, aeroBefore)) : 0;
           const depthAbove = boundaryLayer ? boundaryLayer.depth[i] - core.diagnostics.geopotential[bottom + i] / core.diagnostics.g : 0;
           exchange.cell(i, state[0], state[1], moist ? state[4] : null, moist ? state[5] : null, twoTileIce && partialIce ? state[3][i] : fluxT[i], surface.windSpeed[i], area, land ? land.snow[i] : 0, land ? land.vegetation[i] : 0, land ? land.canopy[i] : 0, before, depthAbove, leadTemp);
         }
-        if (onLand) { surfaceAlbedo[i] = diffuseAlbedo[i] = land.albedo(i); if (callAlbedo) callAlbedo[i] = surfaceAlbedo[i]; wetness[i] = land.wetness(i, heatCoefficients[i] * (gusty ? exchange.wind[i] : Math.max(surface.windSpeed[i], gustiness)), state[3][i]); continue; }
+        if (onLand) {
+          surfaceAlbedo[i] = diffuseAlbedo[i] = land.albedo(i);
+          if (callAlbedo) callAlbedo[i] = surfaceAlbedo[i];
+          const aero = heatCoefficients[i] * (gusty ? exchange.wind[i] : Math.max(surface.windSpeed[i], gustiness));
+          wetness[i] = land.wetness(i, aero, state[3][i], fillImplicit(i, aero));
+          continue;
+        }
         const mu = radiation.cosZenith(i);
         const skin = state[3][i], snowy = seaIce.snowAlbedo[i];
-        surfaceAlbedo[i] = seaIce.albedo(h, mu, seaIce.snow[i], area, skin, snowy); diffuseAlbedo[i] = seaIce.albedo(h, null, seaIce.snow[i], area, skin, snowy);
-        if (callAlbedo) callAlbedo[i] = seaIce.albedo(h, radiation.callCosZenith(i, dt), seaIce.snow[i], area, skin, snowy);
+        surfaceAlbedo[i] = seaIce.albedo(h, mu, seaIce.snow[i], area, skin, snowy, i); diffuseAlbedo[i] = seaIce.albedo(h, null, seaIce.snow[i], area, skin, snowy, i);
+        if (callAlbedo) callAlbedo[i] = seaIce.albedo(h, radiation.callCosZenith(i, dt), seaIce.snow[i], area, skin, snowy, i);
         openSea[i] = 1 - area;
         const lakeIce = lakeCell && lakeCell[i] ? lake.albedo(state[6][i], skin) : null;
         if (lakeIce !== null) { surfaceAlbedo[i] = diffuseAlbedo[i] = lakeIce; if (callAlbedo) callAlbedo[i] = lakeIce; continue; }
         if (h > 0 && area < 1) {
-          directContrast[i] = seaIce.albedoContrast(h, mu, seaIce.snow[i], skin, snowy); diffuseContrast[i] = seaIce.albedoContrast(h, null, seaIce.snow[i], skin, snowy);
+          directContrast[i] = seaIce.albedoContrast(h, mu, seaIce.snow[i], skin, snowy, i); diffuseContrast[i] = seaIce.albedoContrast(h, null, seaIce.snow[i], skin, snowy, i);
         }
       }
       radiation.apply(moist ? fluxState : dryFluxState, forcing, gusty ? exchange.wind : surface.windSpeed, sums, iFrom, iTo, surfaceAlbedo, diffuseAlbedo, land ? wetness : null, moist ? openSea : null, boundaryLayer ? boundaryLayer.depth : null, dt, callAlbedo);
@@ -417,7 +434,7 @@ export function createModel(gridOrMesh, {
     phases.adjust(0, C, dt);
     phases.mixMomentum(0, E, dt);
     phases.dissipate(0, C);
-    if (aerosol && aerosol.prognostic) aerosol.step(state, dt, { landMask, iceSheet: geography ? geography.iceSheet : null, lakeCell, land, seaIce, wind: gusty ? exchange.wind : surface.windSpeed, boundaryLayer, rain: moist ? moistPhysics.rain : null });
+    if (aerosol && aerosol.prognostic) aerosol.step(state, dt, { landMask, iceSheet: geography ? geography.iceSheet : null, lakeCell, land, seaIce, wind: gusty ? exchange.wind : surface.windSpeed, boundaryLayer, rain: moist ? moistPhysics.rain : null, ocean, surfaceShortwave: radiation.surfaceShortwave });
     if (land) land.advance(dt);
     model.time += dt;
     model.radiationSteps++;
@@ -445,7 +462,7 @@ export function createModel(gridOrMesh, {
   model.surfaceAlbedoAt = (i, mu = null) => {
     if (land && landMask[i]) return land.albedo(i);
     const h = state[6][i], lakeIce = lakeCell && lakeCell[i] ? lake.albedo(h, state[3][i]) : null;
-    return lakeIce ?? seaIce.albedo(h, mu, seaIce.snow[i], seaIce.cover(i, h), state[3][i], seaIce.snowAlbedo[i]);
+    return lakeIce ?? seaIce.albedo(h, mu, seaIce.snow[i], seaIce.cover(i, h), state[3][i], seaIce.snowAlbedo[i], i);
   };
   model.diffuseAlbedoAt = (i) => model.surfaceAlbedoAt(i);
   model.diagnostics = function diagnostics(sums = totals) {

@@ -26,6 +26,17 @@ export function halineContraction(t, s) {
   return (b0 * (1 - lambda2 * (s - s0)) - nu * (t - t0)) / rho0;
 }
 
+export const THERMOBARIC = { mu1: 1.497e-4, mu2: 1.109e-5 };
+export const THERMOBARIC_EXPANSION = a0 * THERMOBARIC.mu1 / rho0, THERMOBARIC_CONTRACTION = b0 * THERMOBARIC.mu2 / rho0;
+
+export function thermobaricSlope(t, s) {
+  return -a0 * THERMOBARIC.mu1 * (t - t0) - b0 * THERMOBARIC.mu2 * (s - s0);
+}
+
+export function inSituDensity(t, s, z) {
+  return seawaterDensity(t, s) + thermobaricSlope(t, s) * z;
+}
+
 /*
  * The temperature at which water of salinity s has density rho, on the
  * warm side of the density maximum; a density beyond the maximum gives

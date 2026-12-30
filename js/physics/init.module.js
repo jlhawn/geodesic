@@ -121,7 +121,7 @@ export function initializeState(model, {
     if (snow) snow[i] = observed && !(lakeCell && lakeCell[i]) ? observed.snow : 0;
     surfaceT[i] = ice[i] > 0 ? FREEZING_POINT : Math.max(FREEZING_POINT + 0.3, 273.15 + 30 * Math.cos(latCell[i]) ** 2 - 2 - 4 * polar);
   }
-  if (model.seaIce) model.seaIce.load(ice, cover);
+  if (model.seaIce) model.seaIce.load(ice, cover, null, { surfaceT, snow });
 
   for (let i = 0; i < C; i++) {
     const offset = surfaceT[i] - REFERENCE_SURFACE_T;

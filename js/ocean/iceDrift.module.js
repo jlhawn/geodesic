@@ -1,4 +1,69 @@
-import { FREEZING_POINT, MELTING_POINT, MINIMUM_CONCENTRATION } from '../physics/ice.module.js';
+import { FREEZING_POINT, MELTING_POINT, MINIMUM_CONCENTRATION, ICE_ITD_BOUNDS, itdRemap } from '../physics/ice.module.js';
+
+const RDG_ASTAR = 0.05;
+const RDG_HSTAR = 25;
+const RDG_RAFT = 0.3;
+const RDG_FSNOW = 0.5;
+const RDG_NORM = 1 - Math.exp(-1 / RDG_ASTAR);
+
+function catBracket(h) {
+  const nMax = ICE_ITD_BOUNDS.length - 2;
+  for (let n = 0; n < nMax; n++) if (h < ICE_ITD_BOUNDS[n + 1]) return n;
+  return nMax;
+}
+
+export function ridgeCategories(a, v, s, e, maxConc = 1) {
+  const N = a.length;
+  let sDropTotal = 0;
+  for (let pass = 0; pass < 5; pass++) {
+    let Atot = 0;
+    for (let n = 0; n < N; n++) Atot += a[n];
+    const dClose = Atot - maxConc;
+    if (!(dClose > 1e-12)) break;
+    const p = new Float64Array(N), kRdg = new Float64Array(N);
+    let G = 0, nClose = 0;
+    for (let n = 0; n < N; n++) {
+      if (!(a[n] > 0)) continue;
+      const Gn = G + a[n] / Atot;
+      p[n] = (Math.exp(-G / RDG_ASTAR) - Math.exp(-Gn / RDG_ASTAR)) / RDG_NORM;
+      G = Gn;
+      const hn = v[n] / a[n];
+      const kn = hn < RDG_RAFT ? 2 : Math.min(5, Math.max(2, (hn + Math.sqrt(RDG_HSTAR * hn)) / hn));
+      kRdg[n] = kn;
+      nClose += p[n] * (1 - 1 / kn);
+    }
+    if (!(nClose > 0)) break;
+    const Ardg = dClose / nClose;
+    const da = new Float64Array(N), dv = new Float64Array(N), ds = new Float64Array(N), de = new Float64Array(N);
+    for (let n = 0; n < N; n++) {
+      if (!(a[n] > 0 && p[n] > 0)) continue;
+      const take = Math.min(a[n], p[n] * Ardg);
+      if (!(take > 0)) continue;
+      const f = take / a[n], kn = kRdg[n];
+      const tv = f * v[n], ts = f * s[n], te = f * e[n];
+      const aNew = take / kn, hNew = tv / aNew;
+      const sKeep = RDG_FSNOW * ts;
+      sDropTotal += ts - sKeep;
+      const m = catBracket(hNew);
+      da[n] -= take; dv[n] -= tv; ds[n] -= ts; de[n] -= te;
+      da[m] += aNew; dv[m] += tv; ds[m] += sKeep; de[m] += te;
+    }
+    for (let n = 0; n < N; n++) {
+      a[n] = Math.max(0, a[n] + da[n]);
+      v[n] = Math.max(0, v[n] + dv[n]);
+      s[n] = Math.max(0, s[n] + ds[n]);
+      e[n] += de[n];
+    }
+  }
+  let Atot = 0;
+  for (let n = 0; n < N; n++) Atot += a[n];
+  if (Atot > maxConc) {
+    const scale = maxConc / Atot;
+    for (let n = 0; n < N; n++) a[n] *= scale;
+  }
+  itdRemap(a, v, s, e, null);
+  return sDropTotal;
+}
 
 /*
  * The drift of sea ice on the ocean's own C-grid: one velocity component
@@ -162,6 +227,8 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
   const hi = new Float64Array(C), si = new Float64Array(C), di = new Float64Array(C), ai = new Float64Array(C);
   const dA = new Float64Array(C), dV = new Float64Array(C), dS = new Float64Array(C), dE = new Float64Array(C), dSa = new Float64Array(C);
   const Br = new Float64Array(C), bi = new Float64Array(C), dB = new Float64Array(C);
+  let PV = null, PL = null, pvi = null, pli = null, dPV = null, dPL = null;
+  let CA = null, CV = null, CS = null, CE = null, dCA = null, dCV = null, dCS = null, dCE = null, ridgeHeat = null, nCat = 1;
   const Vstart = new Float64Array(C), Astart = new Float64Array(C), touched = new Uint8Array(C), touchedList = new Int32Array(C), cellList = new Int32Array(C);
   const Ae = new Float64Array(E), mu = new Float64Array(E), uw = new Float64Array(E), uwt = new Float64Array(E), tilt = new Float64Array(E);
   const act = new Int32Array(E), upd = new Int32Array(E);
@@ -174,10 +241,22 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
     removal = seaIce.removal;
     enthalpyLow = seaIce.skinHeatCapacity * (ICE_REMNANT.skinLow - FREEZING_POINT);
     enthalpyHigh = seaIce.skinHeatCapacity * (ICE_REMNANT.skinHigh - FREEZING_POINT);
+    if (seaIce.pondVol) {
+      PV = new Float64Array(C); PL = new Float64Array(C);
+      pvi = new Float64Array(C); pli = new Float64Array(C);
+      dPV = new Float64Array(C); dPL = new Float64Array(C);
+    } else { PV = PL = pvi = pli = dPV = dPL = null; }
+    nCat = seaIce.categories ?? 1;
+    if (nCat > 1) {
+      CA = new Float64Array(nCat * C); CV = new Float64Array(nCat * C); CS = new Float64Array(nCat * C); CE = new Float64Array(nCat * C);
+      dCA = new Float64Array(nCat * C); dCV = new Float64Array(nCat * C); dCS = new Float64Array(nCat * C); dCE = new Float64Array(nCat * C);
+      ridgeHeat = new Float64Array(C);
+    } else { CA = CV = CS = CE = dCA = dCV = dCS = dCE = ridgeHeat = null; }
   }
   const remnant = (a, v, s, e) => v > ICE_REMNANT.thickness * a || s > ICE_REMNANT.snow * a || e < enthalpyLow * a || e > enthalpyHigh * a;
   function reset(saved = null, savedSigma = null) {
     velocity.fill(0); spare.fill(0); sigma.fill(0); iceStress.fill(0); volumeFlux.fill(0); valid.fill(0); arrived.fill(0); calls = 0;
+    if (ridgeHeat) ridgeHeat.fill(0);
     if (saved && saved.length === E) velocity.set(saved);
     if (savedSigma && savedSigma.length === C) sigma.set(savedSigma);
   }
@@ -185,16 +264,36 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
   function prepare({ surfaceT, ice: thickness, concentration }) {
     if (!ice) throw new Error('the ice drift has no sea ice: call ocean.useSeaIce(concentration, seaIce) first');
     if (!concentration) throw new Error('the ice drift moves the sea ice concentration, which the ocean was not given');
-    const { snow, snowAlbedo, skinHeatCapacity, freshSnowAlbedo, brine } = ice;
+    const { snow, snowAlbedo, skinHeatCapacity, brine, pondVol, pondLid, catArea, catVol, catSnow, catSkin } = ice;
     nCellsActive = 0;
     for (let i = 0; i < C; i++) {
       const a = cellOpen[i] ? coverOf(thickness, concentration, i) : 0;
       if (a > 0) {
-        A[i] = a; V[i] = a * thickness[i]; Sn[i] = a * snow[i]; En[i] = a * skinHeatCapacity * (surfaceT[i] - FREEZING_POINT); Sa[i] = Sn[i] * snowAlbedo[i];
-        if (brine) Br[i] = a * brine[i];
+        if (nCat > 1) {
+          let sumA = 0, sumV = 0, sumS = 0, sumE = 0;
+          for (let c = 0; c < nCat; c++) {
+            const idx = c * C + i, ac = catArea[idx], vc = catVol[idx], sc = catSnow[idx], ec = ac * skinHeatCapacity * (catSkin[idx] - FREEZING_POINT);
+            CA[idx] = ac; CV[idx] = vc; CS[idx] = sc; CE[idx] = ec;
+            sumA += ac; sumV += vc; sumS += sc; sumE += ec;
+          }
+          if (!(sumA > 0)) {
+            const b = catBracket(thickness[i]), idx = b * C + i;
+            sumA = a; sumV = a * thickness[i]; sumS = a * snow[i]; sumE = a * skinHeatCapacity * (surfaceT[i] - FREEZING_POINT);
+            CA[idx] = sumA; CV[idx] = sumV; CS[idx] = sumS; CE[idx] = sumE;
+          }
+          A[i] = sumA; V[i] = sumV; Sn[i] = sumS; En[i] = sumE; Sa[i] = sumS * snowAlbedo[i];
+        } else {
+          A[i] = a; V[i] = a * thickness[i]; Sn[i] = a * snow[i]; En[i] = a * skinHeatCapacity * (surfaceT[i] - FREEZING_POINT); Sa[i] = Sn[i] * snowAlbedo[i];
+        }
+        if (brine) Br[i] = A[i] * brine[i];
+        if (PV) { PV[i] = A[i] * pondVol[i]; PL[i] = A[i] * pondLid[i]; }
         mass[i] = iceDensity * V[i] + Sn[i];
         cellList[nCellsActive++] = i;
-      } else { A[i] = 0; V[i] = 0; Sn[i] = 0; En[i] = 0; Sa[i] = 0; mass[i] = 0; sigma[i] = 0; Br[i] = 0; }
+      } else {
+        A[i] = 0; V[i] = 0; Sn[i] = 0; En[i] = 0; Sa[i] = 0; mass[i] = 0; sigma[i] = 0; Br[i] = 0;
+        if (PV) { PV[i] = 0; PL[i] = 0; }
+        if (nCat > 1) for (let c = 0; c < nCat; c++) { const idx = c * C + i; CA[idx] = 0; CV[idx] = 0; CS[idx] = 0; CE[idx] = 0; }
+      }
     }
     nAct = 0;
     for (let e = 0; e < E; e++) {
@@ -272,7 +371,7 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
   }
 
   function carry({ surfaceT, ice: thickness, concentration }, dt) {
-    const { skinHeatCapacity, freshSnowAlbedo, snow, snowAlbedo, latent, latentHeatFusion, meltAway, brine, waterTemperature, holdWater } = ice;
+    const { skinHeatCapacity, freshSnowAlbedo, snow, snowAlbedo, latent, latentHeatFusion, meltAway, brine, pondVol, pondLid, catArea, catVol, catSnow, catSkin, waterTemperature, holdWater, turbulent, waterHeat, oceanFlux, budget } = ice;
     let courant = 0;
     for (let n = 0; n < nAct; n++) { const e = act[n]; courant = Math.max(courant, Math.abs(velocity[e]) * dt / dcEdge[e]); }
     count.courant = courant; count.removed = 0;
@@ -280,17 +379,126 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
     if (!(courant > 0)) return;
     const sub = Math.ceil(courant / o.courantLimit), step = dt / sub;
     nTouched = 0;
+    if (nCat > 1) {
+      for (let s = 0; s < sub; s++) {
+        for (let i = 0; i < C; i++) {
+          ai[i] = Sn[i] > 0 ? Sa[i] / Sn[i] : freshSnowAlbedo;
+          if (PV) { const a = A[i]; pvi[i] = a > 0 ? PV[i] / a : 0; pli[i] = a > 0 ? PL[i] / a : 0; }
+        }
+        for (let c = 0; c < nCat; c++) {
+          const off = c * C;
+          const caView = CA.subarray(off, off + C);
+          for (let i = 0; i < C; i++) {
+            const ac = caView[i];
+            if (ac > 0) { hi[i] = CV[off + i] / ac; si[i] = CS[off + i] / ac; di[i] = CE[off + i] / ac; } else { hi[i] = 0; si[i] = 0; di[i] = 0; }
+          }
+          for (let n = 0; n < nAct; n++) {
+            const e = act[n], u = velocity[e];
+            if (u === 0) continue;
+            const side = u > 0 ? 0 : 1, a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], up = side === 0 ? a : b, down = side === 0 ? b : a;
+            if (!(caView[up] > 0)) continue;
+            let Astar = caView[up], hs = hi[up], ss = si[up], ds = di[up], as = ai[up], pvs = PV ? pvi[up] : 0, pls = PV ? pli[up] : 0;
+            if (beyond) {
+              const uu = beyond.cell[2 * e + side];
+              if (cellOpen[uu]) {
+                const dUp = dcEdge[beyond.edge[2 * e + side]], dCentral = dcEdge[e];
+                Astar = Math.max(0, limited(caView, up, down, uu, dUp, dCentral));
+                if (caView[down] > 0 && caView[uu] > 0) {
+                  hs = limited(hi, up, down, uu, dUp, dCentral); ss = limited(si, up, down, uu, dUp, dCentral);
+                  ds = limited(di, up, down, uu, dUp, dCentral); as = limited(ai, up, down, uu, dUp, dCentral);
+                  if (PV) { pvs = limited(pvi, up, down, uu, dUp, dCentral); pls = limited(pli, up, down, uu, dUp, dCentral); }
+                }
+              } else count.fallbacks++;
+            }
+            const fA = u * Astar, fV = fA * hs, fS = fA * ss, fE = fA * ds, fSa = fS * as, scale = step * dvEdge[e], ia = scale / areaCell[a], ib = scale / areaCell[b];
+            volumeFlux[e] += fV / sub;
+            dCA[off + a] -= fA * ia; dCV[off + a] -= fV * ia; dCS[off + a] -= fS * ia; dCE[off + a] -= fE * ia; dSa[a] -= fSa * ia;
+            dCA[off + b] += fA * ib; dCV[off + b] += fV * ib; dCS[off + b] += fS * ib; dCE[off + b] += fE * ib; dSa[b] += fSa * ib;
+            if (PV) { dPV[a] -= fA * pvs * ia; dPV[b] += fA * pvs * ib; dPL[a] -= fA * pls * ia; dPL[b] += fA * pls * ib; }
+            if (!touched[a]) { touched[a] = 1; touchedList[nTouched++] = a; Vstart[a] = V[a]; Astart[a] = A[a]; }
+            if (!touched[b]) { touched[b] = 1; touchedList[nTouched++] = b; Vstart[b] = V[b]; Astart[b] = A[b]; }
+          }
+        }
+        for (let n = 0; n < nTouched; n++) {
+          const i = touchedList[n];
+          let sumA = 0, sumV = 0, sumS = 0, sumE = 0;
+          for (let c = 0; c < nCat; c++) {
+            const idx = c * C + i;
+            CA[idx] = Math.max(0, CA[idx] + dCA[idx]); CV[idx] = Math.max(0, CV[idx] + dCV[idx]);
+            CS[idx] = Math.max(0, CS[idx] + dCS[idx]); CE[idx] += dCE[idx];
+            dCA[idx] = 0; dCV[idx] = 0; dCS[idx] = 0; dCE[idx] = 0;
+            sumA += CA[idx]; sumV += CV[idx]; sumS += CS[idx]; sumE += CE[idx];
+          }
+          A[i] = sumA; V[i] = sumV; Sn[i] = sumS; En[i] = sumE;
+          Sa[i] = Math.max(0, Sa[i] + dSa[i]); dSa[i] = 0;
+          if (PV) { PV[i] = Math.max(0, PV[i] + dPV[i]); dPV[i] = 0; PL[i] = Math.max(0, PL[i] + dPL[i]); dPL[i] = 0; }
+        }
+      }
+      const ca = new Float64Array(nCat), cv = new Float64Array(nCat), cs = new Float64Array(nCat), ce = new Float64Array(nCat);
+      for (let n = 0; n < nTouched; n++) {
+        const i = touchedList[n];
+        touched[i] = 0;
+        let Atot0 = 0, Vtot0 = 0, Stot0 = 0, Etot0 = 0;
+        for (let c = 0; c < nCat; c++) {
+          const idx = c * C + i;
+          ca[c] = CA[idx]; cv[c] = CV[idx]; cs[c] = CS[idx]; ce[c] = CE[idx];
+          Atot0 += ca[c]; Vtot0 += cv[c]; Stot0 += cs[c]; Etot0 += ce[c];
+        }
+        previousVolume[i] += Vtot0 - Vstart[i];
+        let sDrop = 0, Sa1 = Sa[i];
+        if (Atot0 > o.maximumConcentration) {
+          count.closedArea += (Atot0 - o.maximumConcentration) * areaCell[i];
+          count.closures++;
+          sDrop = ridgeCategories(ca, cv, cs, ce, o.maximumConcentration);
+          if (Stot0 > 0) Sa1 *= Math.max(0, Stot0 - sDrop) / Stot0;
+        } else {
+          itdRemap(ca, cv, cs, ce, null);
+        }
+        let A1 = 0, V1 = 0, S1 = 0, E1 = 0;
+        for (let c = 0; c < nCat; c++) { A1 += ca[c]; V1 += cv[c]; S1 += cs[c]; E1 += ce[c]; }
+        if (A1 < removal.concentration || V1 < removal.volume || (A1 < MINIMUM_CONCENTRATION && remnant(A1, V1, S1 + sDrop, E1))) {
+          count.removed += areaCell[i] * V1;
+          meltAway(surfaceT, thickness, i, E1 - latent * V1 - latentHeatFusion * (S1 + sDrop), areaCell[i] * V1, areaCell[i] * (S1 + sDrop), Astart[i] > 0 ? waterTemperature(i) : surfaceT[i]);
+          continue;
+        }
+        if (Astart[i] === 0) { waterT[i] = surfaceT[i]; arrived[i] = 1; holdWater(i, surfaceT[i]); }
+        if (sDrop > 0) {
+          const Qdrop = latentHeatFusion * sDrop;
+          budget.snowMelted += areaCell[i] * sDrop;
+          if (turbulent) waterHeat[i] -= Qdrop;
+          else { oceanFlux[i] -= Qdrop / dt; ridgeHeat[i] += Qdrop; }
+        }
+        for (let c = 0; c < nCat; c++) {
+          const idx = c * C + i;
+          catArea[idx] = ca[c]; catVol[idx] = cv[c]; catSnow[idx] = cs[c];
+          catSkin[idx] = ca[c] > 0 ? FREEZING_POINT + ce[c] / (ca[c] * skinHeatCapacity) : FREEZING_POINT;
+        }
+        thickness[i] = V1 / A1; concentration[i] = A1; snow[i] = S1 / A1;
+        surfaceT[i] = FREEZING_POINT + E1 / (A1 * skinHeatCapacity);
+        if (PV) { pondVol[i] = PV[i] / A1; pondLid[i] = PL[i] / A1; }
+        snowAlbedo[i] = S1 > 0 ? Math.min(1, Sa1 / S1) : freshSnowAlbedo;
+        count.thickest = Math.max(count.thickest, thickness[i]);
+      }
+      return;
+    }
     for (let s = 0; s < sub; s++) {
       for (let i = 0; i < C; i++) {
         const a = A[i];
-        if (a > 0) { hi[i] = V[i] / a; si[i] = Sn[i] / a; di[i] = En[i] / a; ai[i] = Sn[i] > 0 ? Sa[i] / Sn[i] : freshSnowAlbedo; if (brine) bi[i] = Br[i] / a; } else { bi[i] = 0; hi[i] = 0; si[i] = 0; di[i] = 0; ai[i] = freshSnowAlbedo; }
+        if (a > 0) {
+          hi[i] = V[i] / a; si[i] = Sn[i] / a; di[i] = En[i] / a; ai[i] = Sn[i] > 0 ? Sa[i] / Sn[i] : freshSnowAlbedo;
+          if (brine) bi[i] = Br[i] / a;
+          if (PV) { pvi[i] = PV[i] / a; pli[i] = PL[i] / a; }
+        } else {
+          bi[i] = 0; hi[i] = 0; si[i] = 0; di[i] = 0; ai[i] = freshSnowAlbedo;
+          if (PV) { pvi[i] = 0; pli[i] = 0; }
+        }
       }
       for (let n = 0; n < nAct; n++) {
         const e = act[n], u = velocity[e];
         if (u === 0) continue;
         const side = u > 0 ? 0 : 1, a = cellsOnEdge[2 * e], b = cellsOnEdge[2 * e + 1], up = side === 0 ? a : b, down = side === 0 ? b : a;
         if (!(A[up] > 0)) continue;
-        let Astar = A[up], hs = hi[up], ss = si[up], ds = di[up], as = ai[up], bs = bi[up];
+        let Astar = A[up], hs = hi[up], ss = si[up], ds = di[up], as = ai[up], bs = bi[up], pvs = PV ? pvi[up] : 0, pls = PV ? pli[up] : 0;
         if (beyond) {
           const uu = beyond.cell[2 * e + side];
           if (cellOpen[uu]) {
@@ -300,6 +508,7 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
               hs = limited(hi, up, down, uu, dUp, dCentral); ss = limited(si, up, down, uu, dUp, dCentral);
               ds = limited(di, up, down, uu, dUp, dCentral); as = limited(ai, up, down, uu, dUp, dCentral);
               if (brine) bs = limited(bi, up, down, uu, dUp, dCentral);
+              if (PV) { pvs = limited(pvi, up, down, uu, dUp, dCentral); pls = limited(pli, up, down, uu, dUp, dCentral); }
             }
           } else count.fallbacks++;
         }
@@ -308,6 +517,7 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
         dA[a] -= fA * ia; dV[a] -= fV * ia; dS[a] -= fS * ia; dE[a] -= fE * ia; dSa[a] -= fSa * ia;
         dA[b] += fA * ib; dV[b] += fV * ib; dS[b] += fS * ib; dE[b] += fE * ib; dSa[b] += fSa * ib;
         if (brine) { dB[a] -= fA * bs * ia; dB[b] += fA * bs * ib; }
+        if (PV) { dPV[a] -= fA * pvs * ia; dPV[b] += fA * pvs * ib; dPL[a] -= fA * pls * ia; dPL[b] += fA * pls * ib; }
         if (!touched[a]) { touched[a] = 1; touchedList[nTouched++] = a; Vstart[a] = V[a]; Astart[a] = A[a]; }
         if (!touched[b]) { touched[b] = 1; touchedList[nTouched++] = b; Vstart[b] = V[b]; Astart[b] = A[b]; }
       }
@@ -316,6 +526,7 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
         A[i] = Math.max(0, A[i] + dA[i]); V[i] = Math.max(0, V[i] + dV[i]); Sn[i] = Math.max(0, Sn[i] + dS[i]); En[i] += dE[i]; Sa[i] = Math.max(0, Sa[i] + dSa[i]);
         dA[i] = 0; dV[i] = 0; dS[i] = 0; dE[i] = 0; dSa[i] = 0;
         if (brine) { Br[i] = Math.max(0, Br[i] + dB[i]); dB[i] = 0; }
+        if (PV) { PV[i] = Math.max(0, PV[i] + dPV[i]); dPV[i] = 0; PL[i] = Math.max(0, PL[i] + dPL[i]); dPL[i] = 0; }
       }
     }
     for (let n = 0; n < nTouched; n++) {
@@ -331,7 +542,7 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
         continue;
       }
       if (Astart[i] === 0) { waterT[i] = surfaceT[i]; arrived[i] = 1; holdWater(i, surfaceT[i]); }
-      thickness[i] = V1 / A1; concentration[i] = A1; snow[i] = S1 / A1; surfaceT[i] = FREEZING_POINT + E1 / (A1 * skinHeatCapacity); if (brine) brine[i] = Br[i] / A1; snowAlbedo[i] = S1 > 0 ? Math.min(1, Sa1 / S1) : freshSnowAlbedo;
+      thickness[i] = V1 / A1; concentration[i] = A1; snow[i] = S1 / A1; surfaceT[i] = FREEZING_POINT + E1 / (A1 * skinHeatCapacity); if (brine) brine[i] = Br[i] / A1; if (PV) { pondVol[i] = PV[i] / A1; pondLid[i] = PL[i] / A1; } snowAlbedo[i] = S1 > 0 ? Math.min(1, Sa1 / S1) : freshSnowAlbedo;
       count.thickest = Math.max(count.thickest, thickness[i]);
     }
   }
@@ -365,5 +576,5 @@ export function createIceDrift(mesh, options, { cellOpen, edgeOcean, waterDensit
     };
   }
 
-  return { options: o, rheology: o.rheology, velocity, sigma, waterT, arrived, valid, iceStress, volumeFlux, dynamic, count, attach, reset, solve, transport, advance, transportAcross, diagnostics };
+  return { options: o, rheology: o.rheology, velocity, sigma, waterT, arrived, valid, iceStress, volumeFlux, dynamic, count, get ridgeHeat() { return ridgeHeat; }, attach, reset, solve, transport, advance, transportAcross, diagnostics };
 }

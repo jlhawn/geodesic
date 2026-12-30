@@ -148,6 +148,7 @@ export function createForcedOcean(model) {
   const { gpu, mesh, oceanEngine: ocean } = model;
   const { device } = gpu;
   for (const option of ['iceLight', 'leadPenetration']) if (gpu.physics[option]) throw new Error(`the forced surface restores the sea through the leads' share of the sunlight contrast, so it takes no ice.${option}`);
+  if ((gpu.physics.categories ?? 1) > 1) throw new Error('the forced surface does not support multi-category ice (ice.categories > 1)');
   const C = mesh.nCells, E = mesh.nEdges, PH = gpu.layout.PH;
   const F = seq([['netFlux', C], ['shortwave', C], ['shortwaveDown', C], ['sst', C], ['snowfall', C], ['stress', E]]);
   const forcing = emptyBuffer(device, 4 * F.total);
@@ -161,7 +162,7 @@ export function createForcedOcean(model) {
   let pull = -P[1] * (select(skin, FREEZING, ice > 0.0) - OUT[FC_sst + i]);
   let net = OUT[FC_netFlux + i] + (1.0 - cover) * pull;
   let absorbed = OUT[FC_shortwave + i];
-  let contrast = OUT[FC_shortwaveDown + i] * (surfaceAlbedo(ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i]) - ALB_DIF_WATER) + pull;
+  let contrast = OUT[FC_shortwaveDown + i] * (${gpu.physics.meltPonds ? 'iceCellAlbedo(i, ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i])' : 'surfaceAlbedo(ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i])'} - ALB_DIF_WATER) + pull;
   let ocean = PH[PH_OFLUX + i]; let capacity = PH[PH_CAP + i];
   var T = skin; var h = ice;
   ${seaSurfaceWgsl({ ...gpu.physics, exchangeOptions: { ...gpu.physics.exchangeOptions, seaIceTiles: 'single' } })}

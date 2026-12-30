@@ -1,10 +1,10 @@
-import { MINIMUM_CONCENTRATION, MINIMUM_VOLUME, MELTING_POINT, COVER_GRAIN, seaIceRemoval, ICE_LIGHT, pondedIceAlbedo, iceExchangeOptions } from '../physics/ice.module.js';
+import { MINIMUM_CONCENTRATION, MINIMUM_VOLUME, MELTING_POINT, COVER_GRAIN, seaIceRemoval, ICE_LIGHT, pondedIceAlbedo, iceExchangeOptions, MELT_PONDS, ICE_ITD_BOUNDS } from '../physics/ice.module.js';
 import { MID_MONTH_DAY_OF_YEAR, DAY_OF_YEAR_AT_ZERO, YEAR as CALENDAR_YEAR } from '../monthCalendar.module.js';
-import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, startPlaceholders } from '../physics/land.module.js';
+import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, CANOPY_INTERCEPTION, startPlaceholders } from '../physics/land.module.js';
 import { MIXED_LAYER_DEFAULTS, DYCOMS_LONGWAVE } from '../physics/mixedLayer.module.js';
-import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, lognormalNodes } from '../physics/radiation.module.js';
+import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, ICE_EC_RATIO, ICE_EC_MAX, LW_ICE_SCATTERING, lognormalNodes } from '../physics/radiation.module.js';
 import { VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
-import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, MID_LEVEL, RAIN_COVER_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
+import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, CONVECTIVE_KESSLER, MID_LEVEL, RAIN_COVER_FLOOR, CIRRUS_FALL_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
 import { ENTRAINMENT_DEFAULTS, CLOUD_TOP_DEFAULTS, DIAGNOSE_FIRST } from '../physics/boundaryLayer.module.js';
 import { LONGWAVE_TABLE as DEFAULT_LONGWAVE_TABLE, LONGWAVE_CONSTANTS, GAS_MOLAR, longwaveCores, LONGWAVE_CORES, CORE_EDGES, CORE_FACTOR_POINTS, coreFactors } from '../physics/longwave.module.js';
 import { OZONE_GRID, OZONE_PROFILES } from '../physics/ozoneTable.module.js';
@@ -244,7 +244,10 @@ export function physicsConstants(o) {
   const aerosolDroplet = o.aerosolDroplet ?? false;
   if (typeof aerosolDroplet !== 'boolean') throw new Error(`aerosolDroplet is true or false, not ${aerosolDroplet}`);
   if (aerosolDroplet && !spectralAerosol) throw new Error("aerosolDroplet needs aerosol 'mac' or 'prognostic'");
-  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread']) {
+  const marineDms = o.marineDms ?? false;
+  if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
+  if (marineDms && o.aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
+  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
@@ -256,6 +259,11 @@ export function physicsConstants(o) {
   if (typeof o.convectionRetype !== 'boolean') throw new Error(`convectionRetype must be true or false, not ${o.convectionRetype}`);
   if (typeof o.midLevelConvection !== 'boolean') throw new Error(`midLevelConvection must be true or false, not ${o.midLevelConvection}`);
   if (typeof o.shallowRetype !== 'boolean') throw new Error(`shallowRetype must be true or false, not ${o.shallowRetype}`);
+  if (typeof o.downdraftLfs !== 'boolean') throw new Error(`downdraftLfs must be true or false, not ${o.downdraftLfs}`);
+  if (o.plumeEvaporationLaw !== 'exponential' && o.plumeEvaporationLaw !== 'kessler') throw new Error(`plumeEvaporationLaw must be 'exponential' or 'kessler', not ${o.plumeEvaporationLaw}`);
+  if (o.forestResistance !== null && !(typeof o.forestResistance === 'number' && Number.isFinite(o.forestResistance) && o.forestResistance > 0)) throw new Error(`forestResistance must be null or a resistance above 0 s/m, not ${o.forestResistance}`);
+  if (typeof o.canopyInterception !== 'boolean') throw new Error(`canopyInterception must be true or false, not ${o.canopyInterception}`);
+  if (o.canopyInterception && !o.vegetation) throw new Error('canopyInterception needs vegetation');
   if (o.stratusIndex !== 'eis' && o.stratusIndex !== 'ectei') throw new Error(`stratusIndex must be 'eis' or 'ectei', not ${o.stratusIndex}`);
   if (!((o.countergradient ?? 0) >= 0)) throw new Error(`countergradient must be 0 or more, not ${o.countergradient}`);
   if (!['capped', 'holtslagBoville'].includes(o.velocityScale ?? 'holtslagBoville')) throw new Error(`velocityScale must be 'capped' or 'holtslagBoville', not ${o.velocityScale}`);
@@ -407,7 +415,9 @@ fn phasedSnow(albedo: f32, T: f32, dt: f32, melting: bool) -> f32 {
 const ALB_ICESNOW: f32 = ${o.iceSnowAlbedo}; const FULLSNOW_ICE: f32 = ${o.iceFullSnow}; const KSNOW: f32 = ${o.snowConductivity}; const RHOSNOW: f32 = ${o.snowDensity}; const RHOICE: f32 = ${o.iceDensity}; const RHOWATER: f32 = ${o.waterDensity};
 const FREEZING: f32 = 271.35; const MELTING: f32 = 273.15; const SKINC: f32 = ${o.skinHeatCapacity}; const COND: f32 = ${o.conductivity}; const HMIN: f32 = ${o.minimumThickness}; const LATENT_ICE: f32 = ${o.iceDensity * o.latentHeatFusion};
 const LEADC: f32 = ${o.leadClosing}; const LEADX: f32 = ${o.leadExchange};${(o.iceTransfer && o.iceTransfer.turbulent) || (o.areaLossFactor !== undefined && o.areaLossFactor !== 1) ? ` const AREA_LOSS: f32 = ${o.areaLossFactor ?? 1};` : ''} const MIN_CONC: f32 = ${MINIMUM_CONCENTRATION}; const MIN_VOLUME: f32 = ${MINIMUM_VOLUME}; const GONE_CONC: f32 = ${seaIceRemoval(!!o.keepSmallIce).concentration}; const GONE_VOLUME: f32 = ${seaIceRemoval(!!o.keepSmallIce).volume}; const PENETRATING: bool = ${!!o.penetration};${iceExchangeOptions(o.iceExchange).turbulent ? turbulentConstants(iceExchangeOptions(o.iceExchange)) : ''}${o.iceLight ? `
-const I0_CLEAR: f32 = ${ICE_LIGHT.clear}; const I0_CLOUDY: f32 = ${ICE_LIGHT.cloudy}; const ICE_EXT: f32 = ${ICE_LIGHT.extinction}; const ICE_TOP: f32 = ${ICE_LIGHT.surfaceLayer};${o.brineReservoir ? ` const BRINE_SHARE: f32 = ${ICE_LIGHT.reservoirShare};` : ''}` : ''}
+const I0_CLEAR: f32 = ${ICE_LIGHT.clear}; const I0_CLOUDY: f32 = ${ICE_LIGHT.cloudy}; const ICE_EXT: f32 = ${ICE_LIGHT.extinction}; const ICE_TOP: f32 = ${ICE_LIGHT.surfaceLayer};${o.brineReservoir ? ` const BRINE_SHARE: f32 = ${ICE_LIGHT.reservoirShare};` : ''}` : ''}${o.meltPonds ? `
+const POND_ASPECT: f32 = ${MELT_PONDS.aspect}; const POND_MAXF: f32 = ${MELT_PONDS.maxFraction}; const POND_RMIN: f32 = ${MELT_PONDS.runoffMin}; const POND_RSPAN: f32 = ${MELT_PONDS.runoffMax - MELT_PONDS.runoffMin}; const POND_DRAIN: f32 = ${MELT_PONDS.drainDays * 86400}; const POND_REFREEZE: f32 = ${MELT_PONDS.refreezeDays * 86400}; const POND_TAU: f32 = ${MELT_PONDS.opticalDepth}; const POND_LIDFULL: f32 = ${MELT_PONDS.lidFull}; const POND_SNOWMASK: f32 = ${MELT_PONDS.snowMask}; const POND_DEEP: f32 = ${MELT_PONDS.deepAlbedo}; const POND_WHITE: f32 = ${MELT_PONDS.whiteAlbedo};` : ''}${(o.categories ?? 1) > 1 ? `
+const ITD_BOUNDS: array<f32, 5> = array<f32, 5>(${ICE_ITD_BOUNDS.slice(0, 5).map(wgslFloat).join(', ')});` : ''}
 ${o.warmLayer || o.coolSkin ? skinConstants(o) : ''}const AUTO_T: f32 = ${o.autoconversionThreshold}; const AUTO_R: f32 = ${o.autoconversionRate}; const CLOUD_LIFE: f32 = ${o.cloudLifetime}; const UPPER_LIFE: f32 = ${o.upperCloudLifetime ?? o.cloudLifetime}; const UPPER_SPLIT: bool = ${o.upperCloudLifetime != null}; const STRAT_LIFE: f32 = ${o.stratiformLifetime ?? o.cloudLifetime}; const STRAT_SPLIT: bool = ${o.stratiformLifetime != null};
 const RAIN_EVAP: f32 = ${o.rainEvaporation}; const RAIN_KESSLER: bool = ${o.rainEvaporationLaw === 'kessler'}; const RAIN_CLOUDSC: bool = ${o.rainEvaporationLaw === 'cloudsc'}; const RAIN_OVERLAP: bool = ${o.rainCover === 'overlap' && (o.rainEvaporationLaw !== 'deficit' || o.rainEvaporationCeiling != null)}; const RAIN_FLOOR: f32 = ${RAIN_COVER_FLOOR}; const RAIN_COVER: f32 = ${o.rainCover === 'overlap' ? 0 : o.rainCover}; const RAIN_CEILING: bool = ${o.rainCover === 'overlap' ? o.rainEvaporationCeiling != null : rainCeilingHumidity(o.rainEvaporationCeiling, o.rainCover) < 1}; const RAIN_RH: f32 = ${o.rainCover === 'overlap' ? o.rainEvaporationCeiling ?? 1 : rainCeilingHumidity(o.rainEvaporationCeiling, o.rainCover)}; const KE_RATE: f32 = ${KESSLER_EVAPORATION.rate}; const KE_FLUX: f32 = ${KESSLER_EVAPORATION.flux}; const KE_EXP: f32 = ${KESSLER_EVAPORATION.exponent}; const KE_SHAFT: f32 = ${KESSLER_EVAPORATION.cloudsc};
 const UNIFORM: bool = ${o.condensation === 'uniform'}; const BL_UNIFORM: bool = ${o.boundaryCondensation === 'uniform'}; const BL_CLOUDLAYER: bool = ${o.boundaryCondensation === 'cloudLayer' && moistTurbulence}; const ICE_SAT: bool = ${!!o.iceSaturation}; const NUCLEATION: bool = ${!!o.iceNucleation && !!o.iceSaturation}; const LFUSION: f32 = ${FUSION_HEAT}; const RHC_SURF: f32 = ${o.surfaceCriticalHumidity}; const RHC_TOP: f32 = ${o.topCriticalHumidity}; const RHC_EXP: f32 = ${o.criticalExponent};
@@ -457,6 +467,14 @@ function applyPhaseCurve(text) {
 }
 export const physicsFunctions = (o) => {
   let text = o.aerosol === 'mac' || o.aerosol === 'prognostic' ? aerosolLight(PHYSICS_FUNCTIONS) : PHYSICS_FUNCTIONS;
+  if (o.iceSizeFix) text = patchOnce(text, [
+    '  let crystal = 0.5 * (326.3 + c * (12.42 + c * (0.197 + c * 0.0012)));',
+    `  let crystal = min(${ICE_EC_MAX}.0, (326.3 + c * (12.42 + c * (0.197 + c * 0.0012))) / ${ICE_EC_RATIO});`,
+  ], 'physics functions');
+  if (o.lwIceScattering) text = patchOnce(text, [
+    '  let infrared = IR_DIFFUSIVITY * 1000.0 * (liquid * LIQUID_IR + (1.0 - liquid) * (0.005 + 1.0 / crystal));',
+    `  let infrared = IR_DIFFUSIVITY * 1000.0 * (liquid * LIQUID_IR + (1.0 - liquid) * ${LW_ICE_SCATTERING} * (0.005 + 1.0 / crystal));`,
+  ], 'physics functions');
   if (o.cloudPhase === 'memory') text = patchOnce(text, MEMORY_OPTICS, 'physics functions');
   if (o.phaseExponent !== undefined && o.phaseExponent !== 1) {
     const p = wgslFloat(o.phaseExponent);
@@ -465,7 +483,8 @@ export const physicsFunctions = (o) => {
     const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
     if (aerosolPhase) {
       const dm = wgslFloat(o.phaseExponent - 1), sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
-      const inpExpr = prognostic ? `macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
+      const fineExpr = o.marineDms ? 'max(0.0, macField(0, i) - max(0.0, PH[PH_DMSTAU + i]))' : 'macField(0, i)';
+      const inpExpr = prognostic ? `${fineExpr} + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)})` : 'macField(0, i) + 10.0 * macField(1, i) * macField(3, i)';
       text = `var<private> PHASE_EXP_CELL: f32 = 1.0;\nfn setAerosolPhase(i: i32) { let inp = ${inpExpr}; PHASE_EXP_CELL = 1.0 + ${dm} * exp(-inp / ${sc}); }\nfn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, PHASE_EXP_CELL); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); let e = PHASE_EXP_CELL - 1.0; if (base <= 0.0) { return select(0.0, PHASE_EXP_CELL * span, e == 0.0); } return PHASE_EXP_CELL * pow(base, e) * span; }\n` + applyPhaseCurve(text);
     } else {
       text = `fn phaseLiquid(T: f32) -> f32 { let u = clamp((T - ICE_T) / (LIQUID_T - ICE_T), 0.0, 1.0); return 1.0 - pow(1.0 - u, ${p}); }\nfn phaseSlope(T: f32) -> f32 { let span = 1.0 / (LIQUID_T - ICE_T); let u = clamp((T - ICE_T) * span, 0.0, 1.0); let base = max(0.0, 1.0 - u); if (base <= 0.0) { return 0.0; } return ${p} * pow(base, ${wgslFloat(o.phaseExponent - 1)}) * span; }\n` + applyPhaseCurve(text);
@@ -475,7 +494,8 @@ export const physicsFunctions = (o) => {
     const prognostic = o.aerosol === 'prognostic';
     const spectralAerosol = o.aerosol === 'mac' || prognostic;
     const sc = wgslFloat(prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE);
-    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = macField(0, i) + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
+    const fineExpr = o.marineDms ? 'max(0.0, macField(0, i) - max(0.0, PH[PH_DMSTAU + i]))' : 'macField(0, i)';
+    text = (spectralAerosol ? `fn aerosolInp(i: i32) -> f32 { let inp = ${fineExpr} + 10.0 * macField(1, i) * max(0.0, macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}); return 1.0 - exp(-inp / ${sc}); }\n` : 'fn aerosolInp(i: i32) -> f32 { return 1.0; }\n') + text;
   }
   if (o.aerosolDroplet && (o.aerosol === 'mac' || o.aerosol === 'prognostic')) {
     const t = TWOMEY_DROPLET, span = wgslFloat(DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR);
@@ -484,12 +504,168 @@ fn aerosolDroplet(i: i32, continental: bool) -> f32 {
   let fine = max(0.0, macField(0, i));
   let coarse = max(0.0, macField(1, i));
   let dustShare = clamp((macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}) / ${span}, 0.0, 1.0);
-  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;
+${o.marineDms ? `  let dmsTau = max(0.0, PH[PH_DMSTAU + i]);
+  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * max(0.0, fine - dmsTau) + ${wgslFloat(t.dmsWeight)} * dmsTau;` : `  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;`}
   if (continental) { return clamp(${wgslFloat(t.landBase)} * pow(${wgslFloat(t.landRef)} / max(${wgslFloat(t.landMin)}, ccn), ${wgslFloat(t.landExp)}), ${wgslFloat(t.landRange[0])}, ${wgslFloat(t.landRange[1])}); }
   return clamp(DROP_SEA * pow(${wgslFloat(t.seaRef)} / max(${wgslFloat(t.seaMin)}, ccn), ${wgslFloat(t.seaExp)}), ${wgslFloat(t.seaRange[0])}, ${wgslFloat(t.seaRange[1])});
 }
 fn setAerosolDroplet(i: i32) { DROP_CELL = aerosolDroplet(i, PH[PH_LAND + i] > 0.5 && !(PH[PH_LAND + i] > 1.5)); }
 ` + patchOnce(text, ['let droplet = select(DROP_SEA, DROP_LAND, continental);', 'let droplet = DROP_CELL;'], 'aerosolDroplet');
+  }
+  if (o.meltPonds) {
+    text += `
+fn pondCoverAlbedo(h: f32, water: f32, snow: f32, T: f32, snowAlbedo: f32, vp: f32, lid: f32) -> f32 {
+  if (h <= 0.0) { return water; }
+  let bareT = ALB_ICE + (POND_WHITE - ALB_ICE) * clamp((T - MELTING + ICE_MELTRANGE) / ICE_MELTRANGE, 0.0, 1.0);
+  let unpond = water + (bareT - water) * min(1.0, h / FULLALB);
+  let ap = min(POND_MAXF, sqrt(max(0.0, vp) / POND_ASPECT));
+  let hp = min(0.9 * h, POND_ASPECT * ap);
+  let apEff = ap * max(0.0, 1.0 - snow / POND_SNOWMASK);
+  let aPondOpen = POND_DEEP + (unpond - POND_DEEP) * exp(-hp / POND_TAU);
+  let aPondEff = aPondOpen + (unpond - aPondOpen) * min(1.0, lid / POND_LIDFULL);
+  let snowPart = unpond + min(1.0, snow / FULLSNOW_ICE) * (select(ALB_ICESNOW, snowAlbedo, AGEING) - unpond);
+  return (1.0 - apEff) * snowPart + apEff * aPondEff;
+}
+fn evolvePond(i: i32, dm: f32, T: f32, hCur: f32, Aold: f32, Anew: f32, dt: f32) {
+  let r = POND_RMIN + POND_RSPAN * (1.0 - Aold);
+  var vp = PH[PH_PONDV + i] + (1.0 - r) * dm;
+  var lid = PH[PH_PONDL + i];
+  if (T < MELTING - 0.5) {
+    if (T < MELTING - 2.0) { vp *= exp(-dt / POND_REFREEZE); }
+    let ap0 = min(POND_MAXF, sqrt(max(0.0, vp) / POND_ASPECT));
+    let hp0 = min(0.9 * hCur, POND_ASPECT * ap0);
+    lid = select(0.0, min(hp0, lid + COND * (MELTING - T) / (LATENT_ICE * max(lid, 0.01)) * dt), vp > 0.0);
+  } else {
+    lid = max(0.0, lid - dm);
+    let hClamp = clamp(hCur, 0.2, 1.5);
+    vp *= exp(-dt / (POND_DRAIN * hClamp));
+  }
+  let ap = min(POND_MAXF, sqrt(max(0.0, vp) / POND_ASPECT));
+  let hp = min(0.9 * hCur, POND_ASPECT * ap);
+  vp = min(vp, ap * hp);
+  lid = min(lid, hp);
+  if (Anew > Aold && Anew > 0.0) { let sc = Aold / Anew; vp *= sc; lid *= sc; }
+  PH[PH_PONDV + i] = vp;
+  PH[PH_PONDL + i] = lid;
+}`;
+  }
+  if ((o.categories ?? 1) > 1) {
+    text += `
+fn itdBracket(h: f32) -> u32 {
+  for (var n: u32 = 0u; n < 4u; n++) { if (h < ITD_BOUNDS[n + 1u]) { return n; } }
+  return 4u;
+}
+fn cat0MeltOut(hOld: f32, delta: f32) -> f32 {
+  if (!(delta > 0.0 && hOld > 0.0)) { return 0.0; }
+  let H1 = ITD_BOUNDS[1u];
+  let hm = min(hOld, H1);
+  if (hm <= H1 / 3.0) {
+    let L = 3.0 * hm; let x = min(delta, L) / L;
+    return 2.0 * x - x * x;
+  }
+  if (hm >= 2.0 * H1 / 3.0) {
+    let xL = 3.0 * hm - 2.0 * H1;
+    if (delta <= xL) { return 0.0; }
+    let L = H1 - xL; let x = select(1.0, min(delta - xL, L) / L, L > 0.0);
+    return x * x;
+  }
+  let x = min(delta, H1) / H1; let r = hm / H1;
+  return x * (4.0 - 6.0 * r + (6.0 * r - 3.0) * x);
+}
+fn linearPdfTransfer(aD: f32, vD: f32, sD: f32, eD: f32, xL: f32, xR: f32, u1: f32, u2: f32) -> vec4<f32> {
+  let W = xR - xL;
+  if (!(aD > 0.0 && W > 0.0)) { return vec4<f32>(0.0); }
+  let etaM = vD / aD - xL;
+  if (!(etaM > 0.0 && etaM < W)) { return vec4<f32>(0.0); }
+  var etaL = 0.0; var etaR = W; var g0 = 0.0; var g1 = 0.0;
+  if (etaM <= W / 3.0) {
+    etaR = 3.0 * etaM; g0 = 2.0 / etaR; g1 = -2.0 / (etaR * etaR);
+  } else if (etaM >= 2.0 * W / 3.0) {
+    etaL = 3.0 * etaM - 2.0 * W; let L = W - etaL; g0 = -2.0 * etaL / (L * L); g1 = 2.0 / (L * L);
+  } else {
+    g0 = (4.0 * W - 6.0 * etaM) / (W * W); g1 = (12.0 * etaM - 6.0 * W) / (W * W * W);
+  }
+  let p1 = max(u1, etaL); let p2 = min(u2, etaR);
+  if (!(p2 > p1)) { return vec4<f32>(0.0); }
+  let dp = p2 - p1; let dp2 = p2 * p2 - p1 * p1; let dp3 = p2 * p2 * p2 - p1 * p1 * p1;
+  let da = min(aD, max(0.0, aD * (g0 * dp + 0.5 * g1 * dp2)));
+  let dv = min(vD, max(0.0, xL * da + aD * (0.5 * g0 * dp2 + (1.0 / 3.0) * g1 * dp3)));
+  let f = da / aD;
+  return vec4<f32>(da, dv, f * sD, f * eD);
+}
+fn itdRemap(a: ptr<function, array<f32, 5>>, v: ptr<function, array<f32, 5>>, s: ptr<function, array<f32, 5>>, e: ptr<function, array<f32, 5>>, hOld: array<f32, 5>) {
+  var dh: array<f32, 5>;
+  for (var n: u32 = 0u; n < 5u; n++) { dh[n] = select(0.0, (*v)[n] / (*a)[n] - hOld[n], (*a)[n] > 0.0 && hOld[n] > 0.0); }
+  var Hnew: array<f32, 5>;
+  Hnew[0u] = 0.0;
+  var mono = true;
+  for (var k: u32 = 1u; k < 5u; k++) {
+    let leftOn = (*a)[k - 1u] > 0.0 && hOld[k - 1u] > 0.0;
+    let rightOn = (*a)[k] > 0.0 && hOld[k] > 0.0;
+    var dH = 0.0;
+    if (leftOn && rightOn) {
+      let span = hOld[k] - hOld[k - 1u];
+      let raw = select(0.5 * (dh[k - 1u] + dh[k]), dh[k - 1u] + (ITD_BOUNDS[k] - hOld[k - 1u]) / span * (dh[k] - dh[k - 1u]), span > 1.0e-12);
+      dH = clamp(raw, min(dh[k - 1u], dh[k]), max(dh[k - 1u], dh[k]));
+    } else if (leftOn) { dH = dh[k - 1u]; }
+    else if (rightOn) { dH = dh[k]; }
+    Hnew[k] = ITD_BOUNDS[k] + dH;
+    let upperBound = select(1.0e30, ITD_BOUNDS[min(k + 1u, 4u)], k < 4u);
+    if (!(Hnew[k] > Hnew[k - 1u] && Hnew[k] > ITD_BOUNDS[k - 1u] && Hnew[k] < upperBound)) { mono = false; }
+  }
+  if (mono) {
+    var da: array<f32, 5>; var dv: array<f32, 5>; var ds: array<f32, 5>; var de: array<f32, 5>;
+    for (var n: u32 = 0u; n < 5u; n++) { da[n] = 0.0; dv[n] = 0.0; ds[n] = 0.0; de[n] = 0.0; }
+    for (var k: u32 = 1u; k < 5u; k++) {
+      if (Hnew[k] > ITD_BOUNDS[k]) {
+        let d = k - 1u; let r = k; let xL = Hnew[k - 1u]; let xR = Hnew[k];
+        let t = linearPdfTransfer((*a)[d], (*v)[d], (*s)[d], (*e)[d], xL, xR, max(0.0, ITD_BOUNDS[k] - xL), xR - xL);
+        da[d] -= t.x; dv[d] -= t.y; ds[d] -= t.z; de[d] -= t.w;
+        da[r] += t.x; dv[r] += t.y; ds[r] += t.z; de[r] += t.w;
+      } else if (Hnew[k] < ITD_BOUNDS[k]) {
+        let d = k; let r = k - 1u; let xL = Hnew[k]; let hD = select(0.0, (*v)[d] / (*a)[d], (*a)[d] > 0.0);
+        let xR = select(Hnew[min(k + 1u, 4u)], 3.0 * hD - 2.0 * xL, d == 4u);
+        let t = linearPdfTransfer((*a)[d], (*v)[d], (*s)[d], (*e)[d], xL, xR, 0.0, min(xR - xL, ITD_BOUNDS[k] - xL));
+        da[d] -= t.x; dv[d] -= t.y; ds[d] -= t.z; de[d] -= t.w;
+        da[r] += t.x; dv[r] += t.y; ds[r] += t.z; de[r] += t.w;
+      }
+    }
+    for (var n: u32 = 0u; n < 5u; n++) {
+      (*a)[n] = max(0.0, (*a)[n] + da[n]); (*v)[n] = max(0.0, (*v)[n] + dv[n]);
+      (*s)[n] = max(0.0, (*s)[n] + ds[n]); (*e)[n] += de[n];
+    }
+  }
+  var na: array<f32, 5>; var nv: array<f32, 5>; var ns: array<f32, 5>; var ne: array<f32, 5>;
+  for (var n: u32 = 0u; n < 5u; n++) { na[n] = 0.0; nv[n] = 0.0; ns[n] = 0.0; ne[n] = 0.0; }
+  for (var n: u32 = 0u; n < 5u; n++) {
+    if ((*a)[n] > 0.0) {
+      let m = itdBracket((*v)[n] / (*a)[n]);
+      na[m] += (*a)[n]; nv[m] += (*v)[n]; ns[m] += (*s)[n]; ne[m] += (*e)[n];
+    } else if ((*v)[n] != 0.0 || (*s)[n] != 0.0 || (*e)[n] != 0.0) {
+      na[n] += (*a)[n]; nv[n] += (*v)[n]; ns[n] += (*s)[n]; ne[n] += (*e)[n];
+    }
+  }
+  for (var n: u32 = 0u; n < 5u; n++) { (*a)[n] = na[n]; (*v)[n] = nv[n]; (*s)[n] = ns[n]; (*e)[n] = ne[n]; }
+}
+fn iceCellAlbedo(i: i32, h: f32, water: f32, snow: f32, T: f32, snowAlbedo: f32) -> f32 {
+  if (h <= 0.0) { return water; }
+${o.meltPonds ? '  let vp = PH[PH_PONDV + i]; let lid = PH[PH_PONDL + i];\n' : ''}  var sumA = 0.0; var sumAlb = 0.0;
+  for (var n: u32 = 0u; n < 5u; n++) {
+    let idx = i32(n) * C + i;
+    let an = PH[PH_CATA + idx];
+    if (an > 0.0) {
+      sumA += an;
+      sumAlb += an * ${o.meltPonds ? 'pondCoverAlbedo(PH[PH_CATV + idx] / an, water, PH[PH_CATS + idx] / an, PH[PH_CATT + idx], snowAlbedo, vp, lid)' : 'surfaceAlbedo(PH[PH_CATV + idx] / an, water, PH[PH_CATS + idx] / an, PH[PH_CATT + idx], snowAlbedo)'};
+    }
+  }
+  if (sumA > 0.0) { return sumAlb / sumA; }
+  return ${o.meltPonds ? 'pondCoverAlbedo(h, water, snow, T, snowAlbedo, vp, lid)' : 'surfaceAlbedo(h, water, snow, T, snowAlbedo)'};
+}`;
+  } else if (o.meltPonds) {
+    text += `
+fn iceCellAlbedo(i: i32, h: f32, water: f32, snow: f32, T: f32, snowAlbedo: f32) -> f32 {
+  return pondCoverAlbedo(h, water, snow, T, snowAlbedo, PH[PH_PONDV + i], PH[PH_PONDL + i]);
+}`;
   }
   return text;
 };
@@ -1250,15 +1426,190 @@ export const seaSurfaceWgsl = (o) => {
   const leadLight = !!o.leadPenetration, traceMelt = turbulent && !!o.iceTransfer.traceMelt, leadsTake = leadLight ? '((1.0 - cover) * (waterFlux + ocean) - leadLight) * dt' : '(1.0 - cover) * (waterFlux + ocean) * dt';
   const lead = turbulent && o.iceTransfer.leadTemperature === 'water' ? 'select(FREEZING, FREEZING + PH[PH_WHEAT + i] / capacity, PH[PH_WET + i] > 0.5)' : 'FREEZING';
   const areaLoss = o.areaLossFactor === undefined || o.areaLossFactor === 1 ? '' : 'AREA_LOSS * ';
-  return `if (h <= 0.0) {
+  const ponds = !!o.meltPonds, multiCat = (o.categories ?? 1) > 1;
+  if (multiCat) {
+    return `if (h <= 0.0) {
     if (snow0 > 0.0) { T -= LFUS * snow0 / capacity; PH[PH_SNOW + i] = 0.0; }
-    var pen = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) { let idx = i32(n) * C + i; PH[PH_CATA + idx] = 0.0; PH[PH_CATV + idx] = 0.0; PH[PH_CATS + idx] = 0.0; PH[PH_CATT + idx] = FREEZING; }
+${ponds ? '    PH[PH_PONDV + i] = 0.0; PH[PH_PONDL + i] = 0.0;\n' : ''}    var pen = 0.0;
     if (PENETRATING) { pen = absorbed * PH[PH_TRANS + i]; PH[PH_PEN + i] += dt * pen; }
     T += dt * (net + ocean - pen) / capacity;
     var fresh = 0.0;
     if (T < FREEZING) {
       let volume = (FREEZING - T) * capacity / LATENT_ICE; let area = min(1.0, volume / LEADC);
-      if (area >= MIN_CONC && volume >= MIN_VOLUME) { h = volume / area; T = FREEZING; fresh = area;${brine ? ' PH[PH_BRINE + i] = 0.0;' : ''}${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''} }
+      if (area >= MIN_CONC && volume >= MIN_VOLUME) {
+        h = volume / area; T = FREEZING; fresh = area;${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''}
+        let b = i32(itdBracket(h)) * C + i;
+        PH[PH_CATA + b] = area; PH[PH_CATV + b] = volume; PH[PH_CATS + b] = 0.0; PH[PH_CATT + b] = FREEZING;
+      }
+    }
+    PH[PH_CONC + i] = fresh;
+    PH[PH_SNOWALB + i] = ALB_FRESH;
+  } else {
+    var ca: array<f32, 5>; var cv: array<f32, 5>; var cs: array<f32, 5>; var cT: array<f32, 5>; var hOld: array<f32, 5>;
+    var A0 = 0.0; var E0 = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) {
+      let idx = i32(n) * C + i;
+      ca[n] = PH[PH_CATA + idx]; cv[n] = PH[PH_CATV + idx]; cs[n] = PH[PH_CATS + idx]; cT[n] = PH[PH_CATT + idx]; hOld[n] = 0.0;
+      if (ca[n] > 0.0) { A0 += ca[n]; E0 += ca[n] * SKINC * (cT[n] - FREEZING); }
+    }
+    if (!(A0 > 0.0)) {
+      let b = itdBracket(h);
+      ca[b] = cover; cv[b] = cover * h; cs[b] = cover * snow0; cT[b] = T;
+      A0 = cover; E0 = cover * SKINC * (T - FREEZING);
+    }
+    let Tice = FREEZING + E0 / (A0 * SKINC);
+    let split = ${twoTile ? 'contrast + tileSplit' : `contrast - LEADX * (${lead} - Tice)`};
+    let iceFlux = net - (1.0 - A0) * split; let waterFlux = net + A0 * split;
+${leadLight ? '    var leadLight = 0.0;\n    if (PENETRATING) { leadLight = (1.0 - A0) * (absorbed + A0 * contrast) * PH[PH_TRANS + i]; PH[PH_PEN + i] += dt * leadLight; }\n' : ''}    let lambdaCat = min(4.0 * STEFAN * Tice * Tice * Tice + LEADX, 0.25 * SKINC / dt);
+    var anyMelt = false;${ponds ? ' var pondMeltSum = 0.0;' : ''}
+    for (var n: u32 = 0u; n < 5u; n++) {
+      if (!(ca[n] > 0.0)) { continue; }
+      let hn0 = cv[n] / ca[n]; var sn = cs[n] / ca[n]; var Tn = cT[n];
+      var Fn = iceFlux - lambdaCat * (Tn - Tice);
+      hOld[n] = hn0;
+${light ? `      let passed = max(0.0, absorbed - (1.0 - A0) * contrast) * (I0_CLEAR + (I0_CLOUDY - I0_CLEAR) * diffuse) * max(0.0, 1.0 - sn / FULLSNOW_ICE);
+      let through = passed * exp(-ICE_EXT * max(0.0, hn0 - ICE_TOP));
+      Fn -= through;
+` : ''}      let conduction = (FREEZING - Tn) / (max(hn0, HMIN) / COND + sn / (RHOSNOW * KSNOW));
+      Tn += dt * (Fn + conduction) / SKINC;
+      var hn = hn0 + dt * (conduction - ocean) / LATENT_ICE;
+${light ? `      var share = 0.0;
+      if (PENETRATING) { share = PH[PH_TRANS + i]; PH[PH_PEN + i] += dt * ca[n] * through * share; }
+      hn -= dt * through * (1.0 - share) / LATENT_ICE;
+` : ''}      if (Tn > MELTING) {
+        anyMelt = true;
+        var exc = (Tn - MELTING) * SKINC; Tn = MELTING;
+        let fromSnow = min(sn, exc / LFUS);
+        sn -= fromSnow; exc -= fromSnow * LFUS;
+        let topMelt = exc / LATENT_ICE;
+        hn -= topMelt;
+${ponds ? '        pondMeltSum += ca[n] * (fromSnow / 1000.0 + (RHOICE / 1000.0) * topMelt);\n' : ''}      }
+      cv[n] = hn; cs[n] = sn; cT[n] = Tn;
+    }
+${turbulent ? `    let wWet = PH[PH_WET + i] > 0.5;
+    let wStored = select(0.0, PH[PH_WHEAT + i], wWet) + ${leadLight ? '((1.0 - A0) * (waterFlux + ocean) - leadLight) * dt' : '(1.0 - A0) * (waterFlux + ocean) * dt'};
+    let leadHeat = select(wStored, min(0.0, wStored), wWet);
+    var wHeat = select(0.0, max(0.0, wStored), wWet);
+    let wRise = wHeat / capacity;
+    let wBasal = PH[PH_CONDUCT + i] * wRise * dt;
+    let wLateral = min(1.0, XFER_RATE * pow(max(wRise, 1.0e-30), XFER_EXP) * dt);
+    let wSideWant = ${traceMelt ? 'select(select(0.0, wLateral, wRise > 0.0 && wLateral >= COVER_GRAIN), 1.0, wRise > 0.0 && A0 < MIN_CONC)' : 'select(0.0, wLateral, wRise > 0.0 && wLateral >= COVER_GRAIN)'};
+    var vPos = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) { if (ca[n] > 0.0) { vPos += ca[n] * max(0.0, cv[n]); } }
+    let wWanted = A0 * wBasal + LATENT_ICE * wSideWant * vPos;
+    let wShare = select(1.0, wHeat / wWanted, wWanted > wHeat);
+    let wSide = wShare * wSideWant;
+    let basalDh = wShare * wBasal / LATENT_ICE;
+    var wLost = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) { if (ca[n] > 0.0) { cv[n] -= basalDh; wLost += wSide * ca[n] * max(0.0, cv[n]); } }
+    wHeat = max(0.0, wHeat - A0 * wShare * wBasal - LATENT_ICE * wLost);
+` : `    let leadHeat = ${leadLight ? '((1.0 - A0) * (waterFlux + ocean) - leadLight) * dt' : '(1.0 - A0) * (waterFlux + ocean) * dt'};
+    let wSide = 0.0;
+`}    let leadMelt = max(0.0, leadHeat / LATENT_ICE); let leadIce = max(0.0, -leadHeat / LATENT_ICE);
+    if (leadMelt > 0.0) {
+      let dhLead = leadMelt / A0;
+      for (var n: u32 = 0u; n < 5u; n++) { if (ca[n] > 0.0) { cv[n] -= dhLead; } }
+    }
+    var ce: array<f32, 5>;
+    var surplus = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) {
+      if (!(ca[n] > 0.0)) { ca[n] = 0.0; cv[n] = 0.0; cs[n] = 0.0; ce[n] = 0.0; continue; }
+      let an = ca[n]; let sn = cs[n]; let Tn = cT[n]; let hn = cv[n];
+      let dAside = wSide * an; let aKeep = an - dAside;
+      let latLost = wSide * an * max(0.0, hn);
+      var vn = an * hn - latLost + dAside * (sn / RHOICE - SKINC * (Tn - FREEZING) / LATENT_ICE);
+      var sKeep = aKeep * sn;
+      var aNext = aKeep;
+      if (n == 0u && aNext > 0.0 && hn > 0.0 && hn < hOld[0u]) {
+        let dA0 = aNext * cat0MeltOut(hOld[0u], hOld[0u] - hn);
+        if (dA0 > 0.0) {
+          aNext -= dA0;
+          vn += dA0 * (sn / RHOICE - SKINC * (Tn - FREEZING) / LATENT_ICE);
+          sKeep = aNext * sn;
+        }
+      }
+      if (aNext <= 0.0 || vn <= 0.0) {
+        surplus += aNext * SKINC * (Tn - FREEZING) - LATENT_ICE * vn - LFUS * sKeep;
+        ca[n] = 0.0; cv[n] = 0.0; cs[n] = 0.0; ce[n] = 0.0;
+      } else {
+        ca[n] = aNext; cv[n] = vn; cs[n] = sKeep; ce[n] = aNext * SKINC * (Tn - FREEZING);
+      }
+    }
+    var Acur = 0.0; var Vsurv = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) { Acur += ca[n]; Vsurv += cv[n]; }
+    if (surplus != 0.0 && Acur > 0.0) {
+      if (surplus > 0.0) {
+        let meltNeed = surplus / LATENT_ICE;
+        if (Vsurv > meltNeed) {
+          let keep = 1.0 - meltNeed / Vsurv;
+          for (var n: u32 = 0u; n < 5u; n++) { cv[n] *= keep; }
+          surplus = 0.0;
+        } else {
+          for (var n: u32 = 0u; n < 5u; n++) {
+            if (ca[n] > 0.0) { surplus += ce[n] - LATENT_ICE * cv[n] - LFUS * cs[n]; }
+            ca[n] = 0.0; cv[n] = 0.0; cs[n] = 0.0; ce[n] = 0.0;
+          }
+          Acur = 0.0; Vsurv = 0.0;
+        }
+      } else {
+        let addVol = -surplus / LATENT_ICE;
+        for (var n: u32 = 0u; n < 5u; n++) { if (ca[n] > 0.0) { cv[n] += (ca[n] / Acur) * addVol; } }
+        surplus = 0.0;
+      }
+    }
+    if (leadIce > 0.0) {
+      let dAlead = min(max(0.0, 1.0 - Acur), ${hibler ? '' : '(1.0 - A0) * '}leadIce / LEADC);
+      ca[0u] += dAlead; cv[0u] += leadIce; Acur += dAlead;
+    }
+    var Atot = 0.0; var Vtot = 0.0; var Stot = 0.0; var Etot = 0.0;
+    for (var n: u32 = 0u; n < 5u; n++) { Atot += ca[n]; Vtot += cv[n]; Stot += cs[n]; Etot += ce[n]; }
+    let remaining = Etot - LATENT_ICE * Vtot - LFUS * Stot + surplus;
+    if (Atot < GONE_CONC || Vtot < GONE_VOLUME) {
+      T = FREEZING + ${turbulent ? '(wHeat + remaining)' : 'remaining'} / capacity;
+      h = 0.0; PH[PH_SNOW + i] = 0.0; PH[PH_CONC + i] = 0.0; PH[PH_SNOWALB + i] = ALB_FRESH;${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''}${ponds ? ' PH[PH_PONDV + i] = 0.0; PH[PH_PONDL + i] = 0.0;' : ''}
+      for (var n: u32 = 0u; n < 5u; n++) { let idx = i32(n) * C + i; PH[PH_CATA + idx] = 0.0; PH[PH_CATV + idx] = 0.0; PH[PH_CATS + idx] = 0.0; PH[PH_CATT + idx] = FREEZING; }
+    } else {
+      for (var n: u32 = 0u; n < 5u; n++) {
+        if (!(ca[n] > 0.0)) { continue; }
+        let hn = cv[n] / ca[n]; let sn = cs[n] / ca[n];
+        var Tn = FREEZING + ce[n] / (ca[n] * SKINC);
+${poreFlood ? `        let floodedH = max(0.0, sn - (RHOWATER - RHOICE) * hn) / (RHOWATER - RHOICE + RHOSNOW);
+        let snowUsed = RHOSNOW * floodedH;
+        let poreHeat = LFUS * (RHOICE - RHOSNOW) * floodedH;
+        let skinRoom = max(0.0, (FREEZING - Tn) * SKINC);
+        let toSkin = min(poreHeat, skinRoom);
+        Tn += toSkin / SKINC;
+        let remHeat = poreHeat - toSkin;
+        var iceGain = floodedH;
+        if (remHeat > 0.0) {
+${turbulent ? '          if (wWet) { wHeat += ca[n] * remHeat; } else { iceGain -= remHeat / LATENT_ICE; }\n' : '          iceGain -= remHeat / LATENT_ICE;\n'}        }
+        cs[n] -= ca[n] * snowUsed; cv[n] += ca[n] * iceGain; ce[n] = ca[n] * SKINC * (Tn - FREEZING);` : `        let snowUsed = max(0.0, sn - (RHOWATER - RHOICE) * hn) * RHOICE / RHOWATER;
+        cs[n] -= ca[n] * snowUsed; cv[n] += ca[n] * (snowUsed / RHOICE);`}
+      }
+      itdRemap(&ca, &cv, &cs, &ce, hOld);
+      var Anew = 0.0; var Vnew = 0.0; var Snew = 0.0; var Enew = 0.0;
+      for (var n: u32 = 0u; n < 5u; n++) {
+        let idx = i32(n) * C + i;
+        PH[PH_CATA + idx] = ca[n]; PH[PH_CATV + idx] = cv[n]; PH[PH_CATS + idx] = cs[n];
+        PH[PH_CATT + idx] = select(FREEZING, FREEZING + ce[n] / (ca[n] * SKINC), ca[n] > 0.0);
+        Anew += ca[n]; Vnew += cv[n]; Snew += cs[n]; Enew += ce[n];
+      }
+      T = FREEZING + Enew / (Anew * SKINC); h = Vnew / Anew; let snow = Snew / Anew;
+      PH[PH_CONC + i] = Anew; PH[PH_SNOW + i] = snow;${turbulent ? ' PH[PH_WHEAT + i] = wHeat;' : ''}
+      PH[PH_SNOWALB + i] = select(ALB_FRESH, ${phases ? 'phasedSnow(PH[PH_SNOWALB + i], T, dt, anyMelt)' : 'agedSnow(PH[PH_SNOWALB + i], T, dt, ICE_SNOWFLOOR)'}, snow > 0.0);
+${ponds ? '      evolvePond(i, pondMeltSum / A0, T, h, A0, Anew, dt);\n' : ''}    }
+  }`;
+  }
+  return `if (h <= 0.0) {
+    if (snow0 > 0.0) { T -= LFUS * snow0 / capacity; PH[PH_SNOW + i] = 0.0; }
+${ponds ? '    PH[PH_PONDV + i] = 0.0; PH[PH_PONDL + i] = 0.0;\n' : ''}    var pen = 0.0;
+    if (PENETRATING) { pen = absorbed * PH[PH_TRANS + i]; PH[PH_PEN + i] += dt * pen; }
+    T += dt * (net + ocean - pen) / capacity;
+    var fresh = 0.0;
+    if (T < FREEZING) {
+      let volume = (FREEZING - T) * capacity / LATENT_ICE; let area = min(1.0, volume / LEADC);
+      if (area >= MIN_CONC && volume >= MIN_VOLUME) { h = volume / area; T = FREEZING; fresh = area;${brine ? ' PH[PH_BRINE + i] = 0.0;' : ''}${ponds ? ' PH[PH_PONDV + i] = 0.0; PH[PH_PONDL + i] = 0.0;' : ''}${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''} }
     }
     PH[PH_CONC + i] = fresh;
     PH[PH_SNOWALB + i] = ALB_FRESH;
@@ -1286,12 +1637,12 @@ ${brine ? '    let filling = T >= MELTING || PH[PH_BRINE + i] > 0.0;\n' : ''}   
 `}${light ? `    var share = 0.0;
     if (PENETRATING) { share = PH[PH_TRANS + i]; PH[PH_PEN + i] += dt * cover * through * share; }
     thickness -= dt * through * (1.0 - share) / LATENT_ICE;
-` : ''}${phases ? `    let meltedNow = T > MELTING;
+` : ''}${ponds ? '    var pondDm = 0.0;\n' : ''}${phases ? `    let meltedNow = T > MELTING;
     if (meltedNow) {` : '    if (T > MELTING) {'}
       var excess = (T - MELTING) * SKINC; T = MELTING;
       let fromSnow = min(snow, excess / LFUS);
       snow -= fromSnow; excess -= fromSnow * LFUS;
-      thickness -= excess / LATENT_ICE;
+      ${ponds ? 'let topMelt = excess / LATENT_ICE; thickness -= topMelt; pondDm = fromSnow / 1000.0 + (RHOICE / 1000.0) * topMelt;' : 'thickness -= excess / LATENT_ICE;'}
     }
 ${turbulent ? `    let wWet = PH[PH_WET + i] > 0.5;
     let wStored = select(0.0, PH[PH_WHEAT + i], wWet) + ${leadsTake};
@@ -1320,7 +1671,7 @@ ${turbulent ? `    let wWet = PH[PH_WET + i] > 0.5;
     if (area < cover) { volume += (cover - area) * (snow / RHOICE - ${brine ? '(SKINC * (T - FREEZING) + reservoir)' : 'SKINC * (T - FREEZING)'} / LATENT_ICE); }
     else if (area > cover) { T = FREEZING + cover * (T - FREEZING) / area; snow = cover * snow / area;${brine ? ' reservoir = cover * reservoir / area;' : ''} }
 ${brine ? `    if (area > 0.0) { let over = min(reservoir, max(0.0, reservoir - BRINE_SHARE * LATENT_ICE * max(0.0, volume) / area) / (1.0 - BRINE_SHARE)); reservoir -= over; volume -= area * over / LATENT_ICE; }
-` : ''}    if (area < GONE_CONC || volume < GONE_VOLUME) { T = FREEZING + ${turbulent ? '(wHeat + remaining)' : 'remaining'} / capacity; h = 0.0; snow = 0.0; PH[PH_CONC + i] = 0.0;${brine ? ' reservoir = 0.0;' : ''}${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''} } else {
+` : ''}    if (area < GONE_CONC || volume < GONE_VOLUME) { T = FREEZING + ${turbulent ? '(wHeat + remaining)' : 'remaining'} / capacity; h = 0.0; snow = 0.0; PH[PH_CONC + i] = 0.0;${brine ? ' reservoir = 0.0;' : ''}${ponds ? ' PH[PH_PONDV + i] = 0.0; PH[PH_PONDL + i] = 0.0;' : ''}${turbulent ? ' PH[PH_WHEAT + i] = 0.0;' : ''} } else {
       let spread = volume / area;
 ${poreFlood ? `      let floodedH = max(0.0, snow - (RHOWATER - RHOICE) * spread) / (RHOWATER - RHOICE + RHOSNOW);
       let snowUsed = RHOSNOW * floodedH;
@@ -1333,7 +1684,7 @@ ${poreFlood ? `      let floodedH = max(0.0, snow - (RHOWATER - RHOICE) * spread
       if (remHeat > 0.0) {
 ${turbulent ? '        if (wWet) { wHeat += area * remHeat; } else { iceGain -= remHeat / LATENT_ICE; }\n' : '        iceGain -= remHeat / LATENT_ICE;\n'}      }
       snow -= snowUsed; h = spread + iceGain; PH[PH_CONC + i] = area;${turbulent ? ' PH[PH_WHEAT + i] = wHeat;' : ''}` : `      let flooded = max(0.0, snow - (RHOWATER - RHOICE) * spread) * RHOICE / RHOWATER;
-      snow -= flooded; h = spread + flooded / RHOICE; PH[PH_CONC + i] = area;${turbulent ? ' PH[PH_WHEAT + i] = wHeat;' : ''}`}
+      snow -= flooded; h = spread + flooded / RHOICE; PH[PH_CONC + i] = area;${turbulent ? ' PH[PH_WHEAT + i] = wHeat;' : ''}`}${ponds ? '\n      evolvePond(i, pondDm, T, h, cover, area, dt);' : ''}
     }
     PH[PH_SNOW + i] = snow;
 ${brine ? '    PH[PH_BRINE + i] = reservoir;\n' : ''}    PH[PH_SNOWALB + i] = select(ALB_FRESH, ${phases ? 'phasedSnow(PH[PH_SNOWALB + i], T, dt, meltedNow)' : 'agedSnow(PH[PH_SNOWALB + i], T, dt, ICE_SNOWFLOOR)'}, snow > 0.0);
@@ -1347,12 +1698,31 @@ const turbulentConstants = (t) => ` const XFER_RATE: f32 = ${lit(t.lateralRate)}
 /*
  * Snow of `amount` kg/m² falling on sea cell i, on its ice or into its water.
  */
-export const snowOnSea = (amount) => `if (IN[S_ICE + i] > 0.0) {
+export const snowOnSea = (amount, categories = 1) => `if (IN[S_ICE + i] > 0.0) {
       let conc = PH[PH_CONC + i]; let cover = select(conc, 1.0, conc <= 0.0);
-      PH[PH_SNOW + i] += ${amount};
+${categories > 1 ? `      let leadVol = (1.0 - cover) * (${amount}) / RHOICE;
+      var sumA = 0.0; var sumV = 0.0;
+      for (var n: u32 = 0u; n < 5u; n++) { let idx = i32(n) * C + i; sumA += PH[PH_CATA + idx]; sumV += PH[PH_CATV + idx]; }
+      if (!(sumA > 0.0)) {
+        let b = i32(itdBracket(IN[S_ICE + i])) * C + i;
+        PH[PH_CATA + b] = cover; PH[PH_CATV + b] = cover * IN[S_ICE + i]; PH[PH_CATS + b] = cover * PH[PH_SNOW + i]; PH[PH_CATT + b] = IN[S_TS + i];
+        sumA = cover; sumV = cover * IN[S_ICE + i];
+      }
+      for (var n: u32 = 0u; n < 5u; n++) {
+        let idx = i32(n) * C + i; let an = PH[PH_CATA + idx];
+        if (an > 0.0) {
+          PH[PH_CATS + idx] += an * (${amount});
+          PH[PH_CATV + idx] += select(leadVol * (an / sumA), leadVol * (PH[PH_CATV + idx] / sumV), sumV > 0.0);
+        }
+      }
+` : ''}      PH[PH_SNOW + i] += ${amount};
       PH[PH_SNOWALB + i] = refreshedSnow(PH[PH_SNOWALB + i], ${amount});
       IN[S_ICE + i] += (1.0 - cover) * (${amount}) / (RHOICE * cover);
     } else { IN[S_TS + i] -= LFUS * (${amount}) / PH[PH_CAP + i]; }`;
+
+export function multiCatRain(body, categories) {
+  return patchOnce(body, [snowOnSea('rained + convected'), snowOnSea('rained + convected', categories)], 'multiCatRain');
+}
 
 /*
  * The column physics runs as four kernels: physics (the surface's state,
@@ -1589,7 +1959,7 @@ export function deepStoreRain(body) {
     return text.slice(0, at) + to + text.slice(at + from.length);
   }, body);
 }
-export const physicsKernel = (seaSkin = false, aerosol = false, deep = false, leadWater = false, twoTile = false) => `${aerosol ? aerosolLight(MIXED_LAYER_WGSL, false) : MIXED_LAYER_WGSL}${EXCHANGE_WGSL}${twoTile ? EXCHANGE_TWO_TILE_WGSL : ''}${seaSkin ? SKIN_WGSL : ''}${deep ? DEEP_STORE_WGSL : ''}${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
+export const physicsKernel = (seaSkin = false, aerosol = false, deep = false, leadWater = false, twoTile = false, iceCellAlb = false) => `${aerosol ? aerosolLight(MIXED_LAYER_WGSL, false) : MIXED_LAYER_WGSL}${EXCHANGE_WGSL}${twoTile ? EXCHANGE_TWO_TILE_WGSL : ''}${seaSkin ? SKIN_WGSL : ''}${deep ? DEEP_STORE_WGSL : ''}${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
   if (!CU_CLOUD || k < CU_K0) { return vec2<f32>(0.0, 0.0); }
   let slot = (k - CU_K0) * C + i;
   return vec2<f32>(PH[PH_CUCOVER + slot], PH[PH_CUCOVER + slot] * PH[PH_CUWATER + slot]);
@@ -1617,7 +1987,7 @@ export const physicsKernel = (seaSkin = false, aerosol = false, deep = false, le
   let conc0 = PH[PH_CONC + i];
   let cover = select(0.0, select(conc0, 1.0, conc0 <= 0.0), ice > 0.0);
   let waterDir = openWaterAlbedo(mu);
-  let iceDif = surfaceAlbedo(ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i]); let iceDir = surfaceAlbedo(ice, waterDir, snow0, skin, PH[PH_SNOWALB + i]);
+  let iceDif = ${iceCellAlb ? 'iceCellAlbedo(i, ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i])' : 'surfaceAlbedo(ice, ALB_DIF_WATER, snow0, skin, PH[PH_SNOWALB + i])'}; let iceDir = ${iceCellAlb ? 'iceCellAlbedo(i, ice, waterDir, snow0, skin, PH[PH_SNOWALB + i])' : 'surfaceAlbedo(ice, waterDir, snow0, skin, PH[PH_SNOWALB + i])'};
   let adif = select(cover * iceDif + (1.0 - cover) * ALB_DIF_WATER, landAlbedo, onLand);
   let adir = select(cover * iceDir + (1.0 - cover) * waterDir, landAlbedo, onLand);
 ${twoTile ? `  let leadT = ${leadWater ? 'select(FREEZING, FREEZING + PH[PH_WHEAT + i] / PH[PH_CAP + i], PH[PH_WET + i] > 0.5)' : 'FREEZING'};
@@ -1756,7 +2126,7 @@ ${aerosol ? `      var deckLight = vec4<f32>(0.0, 0.0, 0.0, 0.0);
 }`;
 const TRACE_CHAIN_WGSL = `    if (LW_CHAIN && TRACE_CHAIN && chainF[k] > 0.0 && totalW < fUnion * TRACE_PATH) { chainF[k] *= max(totalW / (fUnion * TRACE_PATH), min(1.0, TRACE_FLOOR / chainF[k])); }
 `;
-export const radiationKernel = (held, layered = false, aerosol = false, trace = false, twoTile = false) => `${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
+export const radiationKernel = (held, layered = false, aerosol = false, trace = false, twoTile = false, iceCellAlb = false) => `${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
   if (!CU_CLOUD || k < CU_K0) { return vec2<f32>(0.0, 0.0); }
   let slot = (k - CU_K0) * C + i;
   return vec2<f32>(PH[PH_CUCOVER + slot], PH[PH_CUCOVER + slot] * PH[PH_CUWATER + slot]);
@@ -1780,7 +2150,7 @@ ${held ? '' : `  let mu = stashed(2, i); let beam = stashed(3, i); let adir = st
   var cuFraction = 0.0; var cuPath = 0.0; var cuDepth = 0.0;
   var columnIn = vec4<f32>(0.0, 0.0, 0.0, 0.0); var columnOut = vec4<f32>(1.0, 0.0, 0.0, 0.0); var columnCov = vec2<f32>(0.0, 0.0);
   var aboveCover = 0.0; var aboveIn = vec4<f32>(0.0, 0.0, 0.0, 0.0); var aboveOut = vec4<f32>(1.0, 0.0, 0.0, 0.0); var abovePath = 0.0; var aboveSolar = 0.0;
-${held ? HELD_OPEN : SOLAR_OPEN}  for (var k = 0; k < K; k++) {
+${held ? (iceCellAlb ? HELD_OPEN.replace('surfaceAlbedo(ice, waterDir, snow0, skin, PH[PH_SNOWALB + i])', 'iceCellAlbedo(i, ice, waterDir, snow0, skin, PH[PH_SNOWALB + i])') : HELD_OPEN) : SOLAR_OPEN}  for (var k = 0; k < K; k++) {
     if (DECK_ABOVE && k == replaced) { aboveCover = layered.x; aboveIn = columnIn; aboveOut = columnOut; abovePath = cloudPath; aboveSolar = cloudDepth; }
     let idx = k * C + i;
     let mass = pi * LV[L_DS + k] / GRAV;
@@ -3265,6 +3635,21 @@ export function cloudIceRain(body, phys = {}) {
   const rained = CLOUD_ICE_RAIN.reduce((text, pair) => patchOnce(text, pair, 'adjustRain'), body);
   return DEPOSITION_WGSL(DEPOSITION, phys) + (rained.includes('var iceAbove = false;') ? patchOnce(rained, CLOUD_ICE_ABOVE, 'adjustRain') : rained);
 }
+const CIRRUS_FALL_WGSL = `fn cirrusFallScale(T: f32) -> f32 {
+  if (T >= ICE_T) { return 1.0; }
+  let c = clamp(T - 273.15, -60.0, -20.0);
+  let cRef = clamp(ICE_T - 273.15, -60.0, -20.0);
+  let de = 326.3 + c * (12.42 + c * (0.197 + c * 0.0012));
+  let deRef = 326.3 + cRef * (12.42 + cRef * (0.197 + cRef * 0.0012));
+  return max(${CIRRUS_FALL_FLOOR}, de / deRef);
+}
+`;
+export function cirrusFallRain(body) {
+  return CIRRUS_FALL_WGSL + patchOnce(body, [
+    '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP);',
+    '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP) * cirrusFallScale(temperature);',
+  ], 'adjustRain');
+}
 export function cloudIceMix(body) { return CLOUD_ICE_MIX_FN + patchOnce(body, CLOUD_ICE_MIX, 'adjustMix'); }
 export function cloudIcePlume(body, ramp = true) {
   const head = 'fn saturateColumn(i: i32, pi: f32) {\n', update = '    IN[S_Q + idx] -= change; IN[S_QC + idx] += change;';
@@ -4199,5 +4584,216 @@ export function cloudPhaseKernels({ physics, radiation, layered }) {
     radiation: MEMORY_SHARE_WGSL + MEMORY_COLUMN.reduce((text, pair) => patchOnce(text, pair, 'radiation'), radiation),
   };
   if (layered) out.layered = MEMORY_SHARE_WGSL + patchOnce(layered, MEMORY_LAYERED, 'layered');
+  return out;
+}
+
+const DOWNDRAFT_LFS_FROM = `  var start = -1; var share = 0.0; var lowest = 0.0;
+  if (DD_SHARE > 0.0 && rainAbove > 0.0) {
+    for (var k = top + 1; k < base; k++) {
+      let env = plumeEnv(i, k); let h = env.x + LHEAT * env.y;
+      if (start < 0 || h < lowest) { start = k; lowest = h; }
+    }
+  }
+  if (start >= 0) {
+    let env = plumeEnv(i, start);
+    var hd = env.x + LHEAT * env.y; var fd = 1.0; var subcloud = 0.0;
+    for (var k = base + 1; k <= bottom; k++) { subcloud += layerDp(pi, k); }
+    let td = saturatedTemperature(hd - GRAV * upperInterface(i, start + 1), pi * LV[L_SL + start], plumeT(i, start));
+    let qd = qsat(td, pi * LV[L_SL + start]);
+    dflux[start + 1] = -1.0; dS[start + 1] = hd - LHEAT * qd; dQ[start + 1] = qd;
+    devap[start] = qd - env.y;
+    var wd = qd; var left = subcloud; var atBase = 1.0;
+    for (var k = start + 1; k < bottom; k++) {
+      var mixedQ = wd;
+      if (k <= base) {
+        let env = plumeEnv(i, k);
+        let keep = exp(-DD_EPS * (upperInterface(i, k) - upperInterface(i, k + 1))); let ambient = env.x + LHEAT * env.y;
+        fd /= keep;
+        hd = ambient + (hd - ambient) * keep;
+        mixedQ = env.y + (wd - env.y) * keep;
+        atBase = fd;
+      } else {
+        left -= layerDp(pi, k);
+        fd = atBase * left / subcloud;
+      }
+      let pk = pi * LV[L_SL + k];
+      let tk = saturatedTemperature(hd - GRAV * upperInterface(i, k + 1), pk, plumeT(i, k));
+      let qk = qsat(tk, pk);
+      dflux[k + 1] = -fd; dS[k + 1] = hd - LHEAT * qk; dQ[k + 1] = qk;
+      devap[k] = (qk - mixedQ) * fd;
+      wd = qk;
+    }
+    share = DD_SHARE;
+  }`;
+
+const DOWNDRAFT_LFS_TO = `  var start = -1; var share = 0.0; var lowest = 0.0; var startEnergy = 0.0; var startQ = 0.0;
+  if (DD_SHARE > 0.0 && rainAbove > 0.0) {
+    var kMin = -1;
+    for (var k = top + 1; k < base; k++) {
+      let env = plumeEnv(i, k); let h = env.x + LHEAT * env.y;
+      if (kMin < 0 || h < lowest) { kMin = k; lowest = h; }
+    }
+    if (kMin >= 0) {
+      for (var k = kMin; k < base; k++) {
+        let env = plumeEnv(i, k);
+        let hMix = 0.5 * ((plumeS[k] + LHEAT * plumeQ[k]) + (env.x + LHEAT * env.y));
+        let qMix = 0.5 * (plumeQ[k] + env.y);
+        let zk = plumeZ(i, k); let pk = layerP(pi, k); let Tk = plumeT(i, k);
+        let tdLfs = saturatedTemperature(hMix - GRAV * zk, pk, Tk);
+        let qdLfs = qsat(tdLfs, pk);
+        let tvDraft = (hMix - LHEAT * qdLfs - GRAV * zk) / CP * (1.0 + PARCEL_VIRT * qdLfs);
+        let idxK = k * C + i;
+        let tvEnv = Tk * (1.0 + PARCEL_VIRT * max(0.0, IN[S_Q + idxK]) - CU_LOADING * max(0.0, IN[S_QC + idxK]));
+        if (tvDraft < tvEnv) { start = k; startEnergy = hMix; startQ = qMix; break; }
+      }
+    }
+  }
+  if (start >= 0) {
+    var hd = startEnergy; var fd = 1.0; var subcloud = 0.0;
+    for (var k = base + 1; k <= bottom; k++) { subcloud += layerDp(pi, k); }
+    let td = saturatedTemperature(hd - GRAV * upperInterface(i, start + 1), pi * LV[L_SL + start], plumeT(i, start));
+    let qd = qsat(td, pi * LV[L_SL + start]);
+    dflux[start + 1] = -1.0; dS[start + 1] = hd - LHEAT * qd; dQ[start + 1] = qd;
+    devap[start] = max(0.0, qd - startQ);
+    var wd = qd; var left = subcloud; var atBase = 1.0;
+    for (var k = start + 1; k < bottom; k++) {
+      var mixedQ = wd;
+      if (k <= base) {
+        let env = plumeEnv(i, k);
+        let keep = exp(-DD_EPS * (upperInterface(i, k) - upperInterface(i, k + 1))); let ambient = env.x + LHEAT * env.y;
+        fd /= keep;
+        hd = ambient + (hd - ambient) * keep;
+        mixedQ = env.y + (wd - env.y) * keep;
+        atBase = fd;
+      } else {
+        left -= layerDp(pi, k);
+        fd = atBase * left / subcloud;
+      }
+      let pk = pi * LV[L_SL + k];
+      let zInt = upperInterface(i, k + 1);
+      let tk = saturatedTemperature(hd - GRAV * zInt, pk, plumeT(i, k));
+      let qk = qsat(tk, pk);
+      if (k <= base) {
+        let idxK = k * C + i; let idxNext = (k + 1) * C + i;
+        let tvK = plumeT(i, k) * (1.0 + PARCEL_VIRT * max(0.0, IN[S_Q + idxK]) - CU_LOADING * max(0.0, IN[S_QC + idxK]));
+        let tvNext = plumeT(i, k + 1) * (1.0 + PARCEL_VIRT * max(0.0, IN[S_Q + idxNext]) - CU_LOADING * max(0.0, IN[S_QC + idxNext]));
+        let tvDraft = (hd - LHEAT * qk - GRAV * zInt) / CP * (1.0 + PARCEL_VIRT * qk);
+        if (tvDraft >= 0.5 * (tvK + tvNext)) { dflux[k + 1] = 0.0; devap[k] = 0.0; break; }
+      }
+      dflux[k + 1] = -fd; dS[k + 1] = hd - LHEAT * qk; dQ[k + 1] = qk;
+      devap[k] = max(0.0, (qk - mixedQ) * fd);
+      wd = qk;
+    }
+    share = DD_SHARE;
+  }`;
+
+export const downdraftLfsPlume = (body) => replaceOnce([[DOWNDRAFT_LFS_FROM, DOWNDRAFT_LFS_TO]], body, 'downdraftLfs');
+
+const CONVECTIVE_KESSLER_FROM = `        let airborne = convective * relaxedFraction(PL_EVAP * max(0.0, 1.0 - IN[S_Q + idx] / qs) * RGAS * temperature * LV[L_DS + k] / (LV[L_SM + k] * GRAV));
+        let evaporated = min(spare, min(airborne, RAIN_EVAP * max(0.0, (qs - IN[S_Q + idx]) / (1.0 + effLatent * slope / CP)) * mass));`;
+
+const CONVECTIVE_KESSLER_TO = `        let rhCr = select(${wgslFloat(CONVECTIVE_KESSLER.seaRh)}, ${wgslFloat(CONVECTIVE_KESSLER.landRh)}, PH[PH_LAND + i] > 0.5);
+        let cc = ${wgslFloat(CONVECTIVE_KESSLER.cover)};
+        let dq = max(0.0, rhCr * qs - IN[S_Q + idx]);
+        let gamma = effLatent * slope / CP;
+        var evaporated = 0.0;
+        if (dq > 0.0 && convective > 0.0) {
+          let r = KE_RATE * pow(sqrt(LV[L_SM + k]) * (convective / dt) / (cc * KE_FLUX), KE_EXP);
+          let eK = (cc * r * dq * dt * mass) / (1.0 + cc * r * dt * (1.0 + rhCr * gamma));
+          evaporated = min(spare, min(eK, RAIN_EVAP * (dq / (1.0 + rhCr * gamma)) * mass));
+        }`;
+
+export const convectiveKesslerRain = (body) => replaceOnce([[CONVECTIVE_KESSLER_FROM, CONVECTIVE_KESSLER_TO]], body, 'convectiveKessler');
+
+function landWetnessFn(phys) {
+  const deepOn = phys.deepCapacity > 0;
+  const canopyOn = !!phys.canopyInterception;
+  const rTree = phys.forestResistance !== null ? wgslFloat(phys.forestResistance) : 'RSTOM';
+  const skinC = phys.soilColumn ? 'select(SOIL_C1, FIRN_C1, onIceSheet)' : 'LANDC';
+  return `fn landWetness(i: i32, pi: f32, ts: f32, aero: f32, roots: f32, bareWet: f32, veg0: f32, trees0: f32, snow0: f32, warmth: f32, onIceSheet: bool, airT: f32, qAir: f32, dt: f32) -> vec4<f32> {
+  if (snow0 > ${TRACE_SNOW}) { return vec4<f32>(1.0, 0.0, 0.0, 0.0); }
+  if (!VEGETATED) { return vec4<f32>(roots, 0.0, 0.0, 0.0); }
+  let cT = min(veg0, trees0);
+  let cG = max(0.0, veg0 - cT);
+  let deepF = ${deepOn ? 'deepFactor(i)' : '0.0'};
+  let dT = ${deepOn ? 'max(roots, deepF)' : 'roots'};
+  let fT = max(0.05, warmth);
+  let wTree = cT * dT / (1.0 + ${rTree} * aero / fT);
+  let wGrass = cG * roots / (1.0 + RSTOM * aero / fT);${canopyOn ? `
+  let wLmax = select(${wgslFloat(CANOPY_INTERCEPTION.forestCapacity)} * cT + ${wgslFloat(CANOPY_INTERCEPTION.grassCapacity)} * cG, 0.0, onIceSheet);
+  let fWet = select(0.0, min(1.0, PH[PH_CANOPYW + i] / wLmax), wLmax > 0.0);
+  let cWet = veg0 * fWet;
+  var wCanopy = cWet;
+  if (cWet > 0.0 && dt > 0.0) {
+    let airRho = pi * LV[L_SM + K - 1] / (RGAS * airT${phys.virtualDensity ? ' * (1.0 + VIRT * qAir)' : ''});
+    let exch = min(airRho * aero, pi * LV[L_DS + K - 1] / (GRAV * max(dt, 1e-6)));
+    let qs = qsat(ts, pi);
+    let ePot = exch * max(0.0, qs - qAir);
+    let slope = qs * LHEAT / (RVAP * ts * ts);
+    wCanopy = cWet / (1.0 + (veg0 * ePot * dt) / max(wLmax, 1e-6) + (LHEAT * cWet * exch * slope * dt) / ${skinC});
+  }
+  let wTransp = (1.0 - fWet) * (wTree + wGrass);
+  let wTotal = bareWet + wCanopy + wTransp;
+  let bShare = select(0.0, bareWet / wTotal, wTotal > 0.0);
+  let cShare = select(0.0, wCanopy / wTotal, wTotal > 0.0);
+  let dShare = ${deepOn ? 'select(0.0, (1.0 - fWet) * wTree / wTotal, deepF > roots && cT > 0.0 && wTotal > 0.0)' : '0.0'};
+  return vec4<f32>(wTotal, bShare, cShare, dShare);` : `
+  let wTransp = wTree + wGrass;
+  let wTotal = bareWet + wTransp;
+  let bShare = select(0.0, bareWet / wTotal, wTotal > 0.0);
+  let dShare = ${deepOn ? 'select(0.0, wTree / wTotal, deepF > roots && cT > 0.0 && wTotal > 0.0)' : '0.0'};
+  return vec4<f32>(wTotal, bShare, 0.0, dShare);`}
+}
+`;
+}
+
+export function landCanopyKernels({ physics, physicsSurface, adjustRain }, phys) {
+  const deepOn = phys.deepCapacity > 0;
+  const canopyOn = !!phys.canopyInterception;
+  const helper = landWetnessFn(phys);
+  const rootArg = deepOn ? 'drawing' : 'roots';
+  const physicsOut = replaceOnce([
+    ['@compute @workgroup_size(64) fn main(', `${helper}@compute @workgroup_size(64) fn main(`],
+    [
+      `xWetness(PH[PH_HEATX + i] * xWind(i, ws), ${rootArg}, bareWet, veg0, snow0, warmth)`,
+      'landWetness(i, pi, ts, PH[PH_HEATX + i] * xWind(i, ws), roots, bareWet, veg0, trees0, snow0, warmth, onIceSheet, IN[S_TH + bottom] * D[D_EXM + bottom], IN[S_Q + bottom], P[0]).x',
+    ],
+    [
+      `  let canopyWet = veg0 * ${rootArg} / (1.0 + RSTOM * aero / max(0.05, warmth));\n  let landWet = select(roots, bareWet + canopyWet, VEGETATED);\n  let wetness = select(1.0, select(landWet, 1.0, snow0 > ${TRACE_SNOW}), onLand);\n  let bareShare = select(0.0, bareWet / max(1e-12, bareWet + canopyWet), VEGETATED && snow0 <= ${TRACE_SNOW});`,
+      '  let landW = select(vec4<f32>(1.0, 0.0, 0.0, 0.0), landWetness(i, pi, ts, aero, roots, bareWet, veg0, trees0, snow0, warmth, onIceSheet, IN[S_TH + bottom] * D[D_EXM + bottom], IN[S_Q + bottom], P[0]), onLand);\n  let wetness = landW.x;\n  let bareShare = landW.y;',
+    ],
+  ], physics, 'landCanopy physics');
+  const out = { physics: physicsOut };
+  if (canopyOn) {
+    const surfacePairs = [
+      ['@compute @workgroup_size(64) fn main(', `${helper}@compute @workgroup_size(64) fn main(`],
+      ['  let airT = IN[S_TH + bottom] * D[D_EXM + bottom];', '  let airT = IN[S_TH + bottom] * D[D_EXM + bottom]; let qAir0 = IN[S_Q + bottom];'],
+      ['    var soil = soil0; var snow = snow0; var surf = surf0;', '    var soil = soil0; var snow = snow0; var surf = surf0; var canopyW = PH[PH_CANOPYW + i];'],
+      [
+        `    if (VEGETATED) {\n${deepOn ? '      let drawn = left;\n' : ''}      let fromSurface = min(surf, left * bareShare);\n      surf -= fromSurface; left -= fromSurface;\n${deepOn ? DEEP_DRAW : ''}      let seep = surf * (1.0 - exp(-dt / PERCT));`,
+        `    if (VEGETATED) {\n      let drawn = left;\n      let landW = landWetness(i, pi, ts, PH[PH_HEATX + i] * xWind(i, ws), min(1.0, soil0 / (WETT * bucket)), (1.0 - veg0) * min(1.0, surf0 / SURFCAP), veg0, PH[PH_CANOPY + i], snow0, warmth, onIceSheet, airT, qAir0, dt);\n      let fromCanopy = min(canopyW, drawn * landW.z);\n      canopyW -= fromCanopy; left -= fromCanopy;\n      let fromSurface = min(surf, min(drawn * landW.y, left));\n      surf -= fromSurface; left -= fromSurface;\n${deepOn ? '      let fromDeep = min(PH[PH_DEEP + i], min(drawn * landW.w, left));\n      PH[PH_DEEP + i] -= fromDeep; left -= fromDeep;\n' : ''}      let seep = surf * (1.0 - exp(-dt / PERCT));`,
+      ],
+      [
+        '      PH[PH_CANOPY + i] = select(trees, 0.0, onIceSheet);',
+        `      let finalTrees = select(trees, 0.0, onIceSheet);\n      PH[PH_CANOPY + i] = finalTrees;\n      let cTree = min(veg, finalTrees);\n      let cCap = select(${wgslFloat(CANOPY_INTERCEPTION.forestCapacity)} * cTree + ${wgslFloat(CANOPY_INTERCEPTION.grassCapacity)} * max(0.0, veg - cTree), 0.0, onIceSheet);\n      if (canopyW > cCap) {\n        let drip = canopyW - cCap;\n        canopyW = cCap;\n        let toSurf = min(drip, max(0.0, SURFCAP - surf));\n        surf += toSurf;\n        soil += drip - toSurf;\n      }\n      PH[PH_CANOPYW + i] = canopyW;`,
+      ],
+    ];
+    out.physicsSurface = replaceOnce(surfacePairs, physicsSurface, 'landCanopy physicsSurface');
+    out.adjustRain = replaceOnce([
+      [
+        '        var surf = PH[PH_SURF + i] + rained + convected;',
+        `        var throughfall = rained + convected;\n        if (!(PH[PH_SNOW + i] > ${TRACE_SNOW}) && !(PH[PH_LAND + i] > 1.5)) {\n          let cVeg = PH[PH_VEG + i]; let cTree = min(cVeg, PH[PH_CANOPY + i]); let cGrass = max(0.0, cVeg - cTree);\n          let wLmax = ${wgslFloat(CANOPY_INTERCEPTION.forestCapacity)} * cTree + ${wgslFloat(CANOPY_INTERCEPTION.grassCapacity)} * cGrass;\n          let cW = PH[PH_CANOPYW + i];\n          let dWl = min(max(0.0, wLmax - cW), ${wgslFloat(CANOPY_INTERCEPTION.efficiency)} * cVeg * throughfall);\n          PH[PH_CANOPYW + i] = cW + dWl;\n          throughfall -= dWl;\n        }\n        var surf = PH[PH_SURF + i] + throughfall;`,
+      ],
+    ], adjustRain, 'landCanopy adjustRain');
+  } else if (deepOn) {
+    out.physicsSurface = replaceOnce([
+      ['@compute @workgroup_size(64) fn main(', `${helper}@compute @workgroup_size(64) fn main(`],
+      ['  let airT = IN[S_TH + bottom] * D[D_EXM + bottom];', '  let airT = IN[S_TH + bottom] * D[D_EXM + bottom]; let qAir0 = IN[S_Q + bottom];'],
+      [
+        DEEP_DRAW,
+        '      let landW = landWetness(i, pi, ts, PH[PH_HEATX + i] * xWind(i, ws), min(1.0, soil0 / (WETT * bucket)), (1.0 - veg0) * min(1.0, surf0 / SURFCAP), veg0, PH[PH_CANOPY + i], snow0, warmth, onIceSheet, airT, qAir0, dt);\n      let fromDeep = min(PH[PH_DEEP + i], drawn * landW.w);\n      PH[PH_DEEP + i] -= fromDeep; left -= fromDeep;\n',
+      ],
+    ], physicsSurface, 'landCanopy physicsSurface');
+  }
   return out;
 }
