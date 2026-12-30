@@ -96,7 +96,7 @@ const OVERLAYS = {
   olr: { label: 'Outgoing longwave radiation', short: 'OLR', unit: 'W/m²', kind: 'sequential', palette: 'inferno', field: 'longwave', scale: 1, range: () => [100, 320] },
   ice: { label: 'Sea ice thickness', short: 'ICE', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'ice', fields: ['ice', 'concentration'], scale: 1, decimals: 2, range: () => [0, 3] },
   icecover: { label: 'Sea ice cover', short: 'ICEC', unit: '%', kind: 'sequential', palette: 'moisture', field: 'concentration', scale: 100, decimals: 0, range: () => [0, 100] },
-  meltponds: { label: 'Melt ponds', short: 'POND', unit: '%', kind: 'sequential', palette: 'moisture', field: 'meltPond', scale: 100, decimals: 0, range: () => [0, 50] },
+  meltponds: { label: 'Melt ponds', short: 'POND', unit: '%', kind: 'sequential', palette: 'moisture', field: 'meltPond', fields: ['meltPond', 'concentration'], scale: 100, decimals: 0, range: () => [0, 50] },
   mslp: { label: 'Sea-level pressure', short: 'MSLP', unit: 'hPa', kind: 'diverging', palette: 'blue-gray-red', field: 'mslp', scale: 0.01, range: () => [960, 1060] },
   ps: { label: 'Surface pressure', short: 'PS', unit: 'hPa', kind: 'sequential', palette: 'viridis', field: 'ps', scale: 0.01, range: () => [500, 1050] },
   soil: { label: 'Soil water', short: 'SOIL', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'soil', scale: 1, range: () => [0, 600] },
@@ -657,7 +657,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * uploads the field only when a new one arrives. Until the frame
    * carries the chosen field, the globe and legend keep the last one.
    */
-  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, sea: null, values: null }, iceCoverCache = { cover: null, sea: null, values: null }, pondCache = { pond: null, sea: null, values: null };
+  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, sea: null, values: null }, iceCoverCache = { cover: null, sea: null, values: null }, pondCache = { pond: null, cover: null, sea: null, values: null };
   function overlayValues(overlay) {
     if (overlay.field === 'ice' && latest.ice && latest.concentration) {
       if (iceCache.ice !== latest.ice || iceCache.cover !== latest.concentration || iceCache.sea !== seaCells) {
@@ -675,11 +675,11 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       }
       return iceCoverCache.values;
     }
-    if (overlay.field === 'meltPond' && latest.meltPond) {
-      if (pondCache.pond !== latest.meltPond || pondCache.sea !== seaCells) {
-        const pond = latest.meltPond, out = new Float32Array(pond.length);
-        for (let i = 0; i < pond.length; i++) out[i] = seaCells && !seaCells[i] ? NaN : pond[i];
-        pondCache = { pond, sea: seaCells, values: out };
+    if (overlay.field === 'meltPond' && latest.meltPond && latest.concentration) {
+      if (pondCache.pond !== latest.meltPond || pondCache.cover !== latest.concentration || pondCache.sea !== seaCells) {
+        const pond = latest.meltPond, cover = latest.concentration, out = new Float32Array(pond.length);
+        for (let i = 0; i < pond.length; i++) out[i] = seaCells && !seaCells[i] ? NaN : pond[i] * cover[i];
+        pondCache = { pond, cover, sea: seaCells, values: out };
       }
       return pondCache.values;
     }
@@ -974,6 +974,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (overlay.field === 'ice' && latest.ice && latest.concentration) {
       return latest.ice.length > i && latest.concentration.length > i ? latest.ice[i] * latest.concentration[i] * overlay.scale : NaN;
     }
+    if (overlay.field === 'meltPond' && latest.meltPond && latest.concentration) {
+      return latest.meltPond.length > i && latest.concentration.length > i ? latest.meltPond[i] * latest.concentration[i] * overlay.scale : NaN;
+    }
     const field = latest[overlay.field];
     return field && field.length > i ? field[i] * overlay.scale + (overlay.offset || 0) : NaN;
   }
@@ -1001,6 +1004,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     }
     if (overlay && overlay.field === 'ice' && value !== null && !Number.isNaN(value) && latest.concentration && latest.concentration.length > selected) {
       text = `${overlay.label}: ${value.toFixed(2)} m (cover ${(100 * latest.concentration[selected]).toFixed(0)}%)`;
+    }
+    if (overlay && overlay.field === 'meltPond' && value !== null && !Number.isNaN(value) && latest.concentration && latest.concentration.length > selected) {
+      text = `${overlay.label}: ${value.toFixed(0)}% (ice ${(100 * latest.concentration[selected]).toFixed(0)}%)`;
     }
     return `<div class="value">${text}</div><div>${positionText(selected)}</div>`;
   }
