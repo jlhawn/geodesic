@@ -2270,7 +2270,7 @@ export function createOcean(mesh, {
     layerDensitiesAll();
     for (let i = 0; i < C; i++) { thermoclineDepth[i] = cellOcean[i] ? thermocline(i) : NaN; const n = wettedLayer(h, L, C, i, 0); surfaceSalinity[i] = h[n] > 0 ? W[n] / h[n] : NaN; }
     const layerT = (k, i) => (k === 0 ? T0[i] : Q[at(k, i)] / h[at(k, i)]);
-    return { h1: mixedDepths, T1: T0, S1: S0, surfaceSalinity, u1: u.subarray(0, E), eta, thermoclineDepth, ...depthFields(mesh, L, { h, u, temperature: layerT, cellOcean }, depth, { thin: 0, upwellingDepth: null }), upwelling: upwellingAt(depth, upwellingDepth) };
+    return { h1: mixedDepths, T1: T0, S1: S0, surfaceSalinity, u1: u.subarray(0, E), eta, thermoclineDepth, ...(biology ? { chlorophyll, nutrients } : {}), ...depthFields(mesh, L, { h, u, temperature: layerT, cellOcean }, depth, { thin: 0, upwellingDepth: null }), upwelling: upwellingAt(depth, upwellingDepth) };
   }
 
   function diagnostics() {

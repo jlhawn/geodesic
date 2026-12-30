@@ -61,14 +61,19 @@ export const FIELDS = {
   dust: 'column mineral dust optical depth at 550 nm',
   seaSalt: 'column sea-salt optical depth at 550 nm',
   smoke: 'column wildfire smoke optical depth at 550 nm',
+  dms: 'column marine DMS sulfate optical depth at 550 nm',
   aerosol: 'column total aerosol optical depth at 550 nm (fine plus coarse)',
   inp: 'ice-nucleating particle freezing factor (0 to 1)',
   ccn: 'cloud condensation nuclei optical depth proxy (sea salt plus half fine mode)',
   dropletRadius: 'diagnosed liquid cloud droplet effective radius, um',
+  meltPond: 'open sea-ice melt pond areal fraction over ice, 0 to 0.5',
+  canopyWater: 'rainwater intercepted on vegetation canopy, kg/m²',
+  chlorophyll: 'surface ocean phytoplankton chlorophyll concentration, mg/m³',
+  nutrients: 'surface ocean normalized nutrient concentration, 0 to 1',
 };
 
 export const LEVEL_FIELDS = new Set(['temperature', 'height', 'humidity', 'speed', 'wind', 'dewPoint', 'wetBulb', 'misery', 'vertical']);
-export const OCEAN_FIELDS = new Set(['sst', 'sss', 'layerDepth', 'thermocline', 'ssh', 'current', 'currents', 'upwelling']);
+export const OCEAN_FIELDS = new Set(['sst', 'sss', 'layerDepth', 'thermocline', 'ssh', 'current', 'currents', 'upwelling', 'chlorophyll', 'nutrients']);
 export const DEPTH_FIELDS = new Set(['sst', 'current', 'currents', 'upwelling']);
 
 // A layer's group goes by the pressure at its middle, Pa.

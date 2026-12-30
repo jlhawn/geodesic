@@ -9,7 +9,7 @@ import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.m
 import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
 import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
-import { SNOW_AGEING, ALBEDO_PHASES, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
+import { SNOW_AGEING, ALBEDO_PHASES, MELT_PONDS, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
 import { DEEP_CAPACITY, FOREST_ARIDITY, SOIL_CARBON } from '../physics/land.module.js';
 import { orographyConstants, OROGRAPHY_KERNELS } from './orography.gpu.js';
 import { spongeGeometry, spongeRates as layerRates, spongeSigmaFor, SPONGE, lidFrictionRates, lidFrictionFor } from '../dynamics/sponge.module.js';
@@ -1511,14 +1511,15 @@ export async function createGpuCore(mesh, {
     mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
     albedo: ['PH', 'ADIF', 1], shortwave: ['PH', 'SWDN', 1], longwave: ['PH', 'OLR', 1], soil: ['PH', 'SOIL', 1], snow: ['PH', 'SNOW', 1], vegetation: ['PH', 'VEG', 1],
     concentration: ['PH', 'CONC', 1], surfaceT: ['S', 'TS', 1], precipitation: ['PH', 'STEPRAIN', 1], latentHeat: ['PH', 'EVAP', 1], sensibleHeat: ['PH', 'SH', 1], t2m: ['PH', 'T2M', 1],
-    dust: ['PH', 'AER', 1], seaSalt: ['PH', 'AER', 1], smoke: ['PH', 'AER', 1], aerosol: ['PH', 'AER', 1], inp: ['PH', 'AER', 1], ccn: ['PH', 'AER', 1], dropletRadius: ['PH', 'AER', 1],
+    dust: ['PH', 'AER', 1], seaSalt: ['PH', 'AER', 1], smoke: ['PH', 'AER', 1], dms: ['PH', 'AER', 1], aerosol: ['PH', 'AER', 1], inp: ['PH', 'AER', 1], ccn: ['PH', 'AER', 1], dropletRadius: ['PH', 'AER', 1],
+    meltPond: ['PH', 'PONDV', 1], canopyWater: ['PH', 'CANOPYW', 1],
     ...(phys.surfaceExchange === 'roughness' && phys.implicitDrag ? { zonalStress: ['FR', 'TAU', 3], meridionalStress: ['FR', 'TAU', 3] } : {}),
   };
-  const STRESS = ['zonalStress', 'meridionalStress'], AEROSOL_OUT = ['dust', 'seaSalt', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius'], MEMORIES = ['rain', 'vertical'];
+  const STRESS = ['zonalStress', 'meridionalStress'], AEROSOL_OUT = ['dust', 'seaSalt', 'smoke', 'dms', 'aerosol', 'inp', 'ccn', 'dropletRadius'], CUSTOM_OUT = ['meltPond', 'canopyWater'], MEMORIES = ['rain', 'vertical'];
   const scaleOf = { precipitation: () => (lastStep > 0 ? 86400 / lastStep : 0), latentHeat: () => LATENT_HEAT };
   function rangesOf(wanted) {
     const ranges = [];
-    for (const name of wanted) { if (STRESS.includes(name) || AEROSOL_OUT.includes(name)) continue; const [buffer, part, n] = FIELDS[name]; ranges.push({ source: buffer, name, offset: L[buffer][part], length: n * C }); }
+    for (const name of wanted) { if (STRESS.includes(name) || AEROSOL_OUT.includes(name) || CUSTOM_OUT.includes(name)) continue; const [buffer, part, n] = FIELDS[name]; ranges.push({ source: buffer, name, offset: L[buffer][part], length: n * C }); }
     if (STRESS.some((name) => wanted.includes(name))) ranges.push({ source: 'FR', name: 'stress', offset: L.FR.TAU, length: 3 * C });
     if (macOn && AEROSOL_OUT.some((name) => wanted.includes(name))) {
       ranges.push(
@@ -1530,14 +1531,28 @@ export async function createGpuCore(mesh, {
       if (L.PH.DMSTAU !== undefined) ranges.push({ source: 'PH', name: 'aerDms', offset: L.PH.DMSTAU, length: C });
       if (wanted.includes('dropletRadius')) ranges.push({ source: 'PH', name: 'aerLand', offset: L.PH.LAND, length: C });
     }
+    if (wanted.includes('meltPond') && L.PH.PONDV !== undefined) {
+      ranges.push(
+        { source: 'PH', name: 'pondV', offset: L.PH.PONDV, length: C },
+        { source: 'PH', name: 'pondL', offset: L.PH.PONDL, length: C },
+        { source: 'S', name: 'pondIce', offset: L.S.ICE, length: C },
+        { source: 'PH', name: 'pondLand', offset: L.PH.LAND, length: C },
+      );
+    }
+    if (wanted.includes('canopyWater') && L.PH.CANOPYW !== undefined) ranges.push({ source: 'PH', name: 'canopyOut', offset: L.PH.CANOPYW, length: C });
     if (wanted.includes('soil')) for (const [name, part] of [['surface', 'SURF'], ['deepWater', 'DEEP'], ['canopyWater', 'CANOPYW']]) if (L.PH[part] !== undefined) ranges.push({ source: 'PH', name, offset: L.PH[part], length: C });
     return ranges;
   }
   function fieldsOf(named, wanted, out) {
-    const stores = [], aer = {};
-    let stress = null;
+    const stores = [], aer = {}, pond = {};
+    let stress = null, canopyOut = null;
     for (const [name, view] of named) {
       if (name === 'surface' || name === 'deepWater' || name === 'canopyWater') stores.push(view);
+      else if (name === 'canopyOut') canopyOut = view;
+      else if (name === 'pondV') pond.v = view;
+      else if (name === 'pondL') pond.l = view;
+      else if (name === 'pondIce') pond.ice = view;
+      else if (name === 'pondLand') pond.land = view;
       else if (name === 'stress') stress = view;
       else if (name === 'aerFine') aer.fine = view;
       else if (name === 'aerCoarse') aer.coarse = view;
@@ -1549,6 +1564,19 @@ export async function createGpuCore(mesh, {
       else out[name] = view;
     }
     for (const store of stores) for (let i = 0; i < C; i++) out.soil[i] += store[i];
+    if (wanted.includes('meltPond')) {
+      const pOut = new Float32Array(C);
+      if (pond.v && pond.ice) {
+        for (let i = 0; i < C; i++) {
+          if ((pond.land && pond.land[i] > 0.5) || !(pond.ice[i] > 0)) continue;
+          const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, pond.v[i]) / MELT_PONDS.aspect));
+          const lid = pond.l ? Math.max(0, pond.l[i]) : 0;
+          pOut[i] = ap * Math.max(0, 1 - lid / MELT_PONDS.lidFull);
+        }
+      }
+      out.meltPond = pOut;
+    }
+    if (wanted.includes('canopyWater')) out.canopyWater = canopyOut ? Float32Array.from(canopyOut) : new Float32Array(C);
     if (AEROSOL_OUT.some((name) => wanted.includes(name))) {
       const parts = aer.fine && aer.coarse && aer.coarseAbs ? aerosolComponents(aer.fine, aer.coarse, aer.coarseAbs, C, aer.fineAbs, { phaseScale: prognosticAerosolOn ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land: aer.land ?? null, seaBase: phys.seaDropletRadius, dms: aer.dms ?? null }) : null;
       for (const name of AEROSOL_OUT) if (wanted.includes(name)) out[name] = parts ? parts[name] : (name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C));

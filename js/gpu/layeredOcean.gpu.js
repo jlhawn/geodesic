@@ -2700,25 +2700,31 @@ ${core.fieldConstants}
    * velocity folds once without a time.
    */
   const FIELDS = { sst: ['SST', 1], sss: ['SSS', 1], layerDepth: ['H1', 1], thermocline: ['THD', 1], ssh: ['ETA', 1], currents: ['CUR', 3], current: ['CSPD', 1], upwelling: ['UPW', 1] };
+  const BIO_FIELDS = { chlorophyll: 'CHL', nutrients: 'NUTR' };
   function frame({ fields = [], diagnostics: summarize = false, depth = 0, upwellingDepth = depth, time = null } = {}) {
     const wanted = fields.filter((name) => name in FIELDS);
+    const bioWanted = fields.filter((name) => name in BIO_FIELDS);
     if (time !== null && time < upwellingTime) upwellingFolds = 0;
     const folding = upwellingFolds === 0 ? time !== null || wanted.includes('upwelling') : time !== null && upwellingSteps !== upwellingSeen;
-    if (!wanted.length && !summarize && !folding) return Promise.resolve({ fields: {}, diagnostics: null });
-    const g = group(ob.S, ob.OF);
-    const interval = upwellingFolds > 0 && time !== null && Number.isFinite(upwellingTime) ? time - upwellingTime : 0;
-    setParams([0, 0, 0, 0, depth, upwellingDepth, interval, upwellingFolds]);
-    const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
-    if (folding) dispatch(pass, 'oFoldUpwelling', g, nC);
-    if (wanted.length) dispatch(pass, 'oFrame', g, nC);
-    if (summarize) dispatch(pass, 'oReduce', g, nC);
-    pass.end();
-    device.queue.submit([encoder.finish()]);
-    if (folding) { upwellingFolds++; upwellingSeen = upwellingSteps; if (time !== null) upwellingTime = time; }
-    if (!wanted.length && !summarize) return Promise.resolve({ fields: {}, diagnostics: null });
+    if (!wanted.length && !bioWanted.length && !summarize && !folding) return Promise.resolve({ fields: {}, diagnostics: null });
+    if (folding || wanted.length || summarize) {
+      const g = group(ob.S, ob.OF);
+      const interval = upwellingFolds > 0 && time !== null && Number.isFinite(upwellingTime) ? time - upwellingTime : 0;
+      setParams([0, 0, 0, 0, depth, upwellingDepth, interval, upwellingFolds]);
+      const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
+      if (folding) dispatch(pass, 'oFoldUpwelling', g, nC);
+      if (wanted.length) dispatch(pass, 'oFrame', g, nC);
+      if (summarize) dispatch(pass, 'oReduce', g, nC);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      if (folding) { upwellingFolds++; upwellingSeen = upwellingSteps; if (time !== null) upwellingTime = time; }
+    }
+    if (!wanted.length && !bioWanted.length && !summarize) return Promise.resolve({ fields: {}, diagnostics: null });
     const ranges = wanted.map((name) => ({ name, offset: OF[FIELDS[name][0]], length: FIELDS[name][1] * nC }));
     if (summarize) ranges.push({ name: null, offset: OF.PART, length: reduced.length * reductionGroups(nC) });
-    return readRanges(device, ob.OF, ranges).then((views) => {
+    const ofRead = ranges.length ? readRanges(device, ob.OF, ranges) : Promise.resolve([]);
+    const bioRead = bioWanted.length && o.biology ? readSections(bioWanted.map((name) => BIO_FIELDS[name])) : Promise.resolve(null);
+    return Promise.all([ofRead, bioRead]).then(([views, bioViews]) => {
       const out = { fields: {}, diagnostics: null };
       views.forEach((view, n) => {
         const name = ranges[n].name;
@@ -2728,6 +2734,14 @@ ${core.fieldConstants}
           const i = pk.cells[s];
           if (!cellOcean[i] || (width === 1 && view[s] <= -1e30)) continue;
           for (let c = 0; c < width; c++) field[width * i + c] = view[width * s + c];
+        }
+        out.fields[name] = field;
+      });
+      bioWanted.forEach((name, idx) => {
+        const field = new Float32Array(C).fill(NaN);
+        if (bioViews) {
+          const src = bioViews[idx];
+          for (let i = 0; i < C; i++) if (cellOcean[i]) field[i] = src[i];
         }
         out.fields[name] = field;
       });

@@ -7,6 +7,8 @@ import { initializeState } from '../js/physics/init.module.js';
 import { syntheticTopography } from '../js/geography.module.js';
 import { sigmaInterfaces } from '../js/dynamics/sigmaCore.module.js';
 import { AEROSOL_FIELD } from '../js/aerosol.module.js';
+import { cpuFrameFields } from '../js/cpuFrame.module.js';
+import { frameIsFinite } from '../js/frames.module.js';
 import { encodeState, decodeState } from '../js/stateFile.module.js';
 
 let gpuAvailable = true;
@@ -220,5 +222,90 @@ test('GPU save/reload round-trip preserves ocean.nutrients, ocean.chlorophyll, a
   } finally {
     a.destroy();
     b.destroy();
+  }
+});
+
+test('CPU and WebGPU frame readback expose dms, meltPond, canopyWater, chlorophyll, and nutrients cleanly', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const levels = sigmaInterfaces('bl48');
+  const opts = {
+    topography,
+    levels,
+    ocean: { everySteps: 1, iceDrift: false, biology: true },
+    radiation: { aerosol: 'prognostic', marineDms: true, aerosolDroplet: true },
+    ice: { meltPonds: true },
+    land: { canopyInterception: true },
+  };
+  const cpu = createModel(new Grid(N), opts);
+  const gpu = await createGpuModel(new Grid(N), opts);
+  const plainGpu = await createGpuModel(new Grid(N), { topography, levels, ocean: { everySteps: 1, iceDrift: false } });
+  try {
+    const C = cpu.mesh.nCells;
+    const init = initializeState(cpu, {});
+    for (let a = 0; a < init.length; a++) { cpu.state[a].set(init[a]); gpu.state[a].set(init[a]); plainGpu.state[a].set(init[a]); }
+    for (let i = 0; i < C; i++) {
+      if (cpu.geography.land[i]) {
+        cpu.state[6][i] = 0; gpu.state[6][i] = 0; plainGpu.state[6][i] = 0;
+        cpu.land.vegetation[i] = 0.8;
+        cpu.land.canopy[i] = 0.8;
+        cpu.land.seasonLength[i] = 300;
+        cpu.land.canopyWater[i] = 0.12;
+      } else if (Math.abs(cpu.mesh.latCell[i]) > 1.1) {
+        cpu.state[3][i] = 272.5; gpu.state[3][i] = 272.5;
+        cpu.state[6][i] = 1.2; gpu.state[6][i] = 1.2;
+        cpu.seaIce.concentration[i] = 0.9; gpu.seaIce.concentration[i] = 0.9;
+        cpu.seaIce.pondVol[i] = 0.08; cpu.seaIce.pondLid[i] = 0.01;
+        gpu.seaIce.pondVol[i] = 0.08; gpu.seaIce.pondLid[i] = 0.01;
+      }
+    }
+    cpu.ocean.initialize(cpu.state[3], cpu.state[6]);
+    const savedLand = cpu.land.serialize();
+    cpu.land.load(savedLand, cpu.state[6], 0, cpu.state[3]);
+    gpu.load({ ocean: false });
+    gpu.ocean.load(cpu.ocean.serialize({ restart: true }), gpu.state[3], gpu.state[6]);
+    gpu.land.load(savedLand, gpu.state[6], 0, gpu.state[3]);
+    plainGpu.load({ ocean: false });
+    plainGpu.ocean.load(cpu.ocean.serialize({ restart: true }), plainGpu.state[3], plainGpu.state[6]);
+
+    for (let s = 0; s < 2; s++) { cpu.step(DT); await gpu.step(DT); }
+    const fields = ['dms', 'meltPond', 'canopyWater', 'chlorophyll', 'nutrients', 'soil'];
+    const cFrame = cpuFrameFields(cpu, { fields });
+    const gFrame = (await gpu.beginFrame({ fields })).fields;
+    const gSample = (await gpu.sampleFrame({ fields })).fields;
+    assert.ok(frameIsFinite(cFrame));
+    assert.ok(frameIsFinite(gFrame));
+
+    const wet = cpu.ocean.cellOcean;
+    const land = cpu.geography.land;
+    assert.ok(stats(cFrame.dms, gFrame.dms).rmsRel < 5e-3);
+    assert.ok(stats(cFrame.chlorophyll, gFrame.chlorophyll, wet).rmsRel < 1e-4);
+    assert.ok(stats(cFrame.nutrients, gFrame.nutrients, wet).rmsRel < 1e-4);
+    assert.ok(stats(cFrame.canopyWater, gFrame.canopyWater, land).rmsRel < 2e-2);
+    assert.ok(stats(cFrame.meltPond, gFrame.meltPond, wet).maxDiff < 5e-3);
+    assert.ok(stats(gFrame.dms, gSample.dms).maxDiff < 1e-7);
+    assert.ok(stats(gFrame.chlorophyll, gSample.chlorophyll, wet).maxDiff < 1e-6);
+    assert.ok(stats(gFrame.meltPond, gSample.meltPond, wet).maxDiff < 1e-6);
+    assert.ok(stats(gFrame.canopyWater, gSample.canopyWater, land).maxDiff < 1e-6);
+
+    let maxDms = 0, maxPond = 0, maxCan = 0, maxChl = 0;
+    for (let i = 0; i < C; i++) {
+      maxDms = Math.max(maxDms, gFrame.dms[i]);
+      maxPond = Math.max(maxPond, gFrame.meltPond[i]);
+      maxCan = Math.max(maxCan, gFrame.canopyWater[i]);
+      if (wet[i]) maxChl = Math.max(maxChl, gFrame.chlorophyll[i]);
+      if (!wet[i]) assert.ok(Number.isNaN(gFrame.chlorophyll[i]) && Number.isNaN(gFrame.nutrients[i]));
+    }
+    assert.ok(maxDms > 0 && maxPond > 0 && maxCan > 0 && maxChl > 0, `maxes: dms=${maxDms} pond=${maxPond} can=${maxCan} chl=${maxChl}`);
+
+    const offFrame = (await plainGpu.beginFrame({ fields })).fields;
+    assert.ok(frameIsFinite(offFrame));
+    for (let i = 0; i < C; i++) {
+      assert.equal(offFrame.dms[i], 0);
+      assert.equal(offFrame.meltPond[i], 0);
+      assert.equal(offFrame.canopyWater[i], 0);
+      assert.ok(Number.isNaN(offFrame.chlorophyll[i]) && Number.isNaN(offFrame.nutrients[i]));
+    }
+  } finally {
+    gpu.destroy();
+    plainGpu.destroy();
   }
 });
