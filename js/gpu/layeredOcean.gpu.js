@@ -940,11 +940,10 @@ fn settle(x: f32, change: f32) -> f32 {
 fn transmitted(z: f32) -> f32 { let d = min(z, PENDEPTH); return JER_R1 * exp(-d / JER_Z1) + JER_R2 * exp(-d / JER_Z2) - JER_FLOOR; }${o.biology ? `
 fn bioTransmitted(z: f32, chl: f32) -> f32 {
   let c = clamp(chl, 0.03, 5.0);
-  let kb = 0.0232 + 0.074 * pow(c, 0.674);
-  let kr = 0.225 + 0.037 * pow(c, 0.629);
+  let kVis = 0.032 + 0.060 * pow(c, 0.67);
   let d = min(z, PENDEPTH);
-  let atD = 0.58 * exp(-d / 0.35) + 0.21 * exp(-kb * d) + 0.21 * exp(-kr * d);
-  let atFloor = 0.58 * exp(-PENDEPTH / 0.35) + 0.21 * exp(-kb * PENDEPTH) + 0.21 * exp(-kr * PENDEPTH);
+  let atD = 0.67 * exp(-d) + 0.33 * exp(-kVis * d);
+  let atFloor = 0.67 * exp(-PENDEPTH) + 0.33 * exp(-kVis * PENDEPTH);
   return atD - atFloor;
 }` : ''}
 ${hybridHead(o)}${o.drift ? iceDriftHead(o.drift) : ''}${o.iceTransfer && o.iceTransfer.turbulent ? iceExchangeHead(o) : ''}`;

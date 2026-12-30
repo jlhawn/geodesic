@@ -120,6 +120,13 @@ const MODE_OVERLAYS = {
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh'], ['chlorophyll', 'nutrients'], ['ice', 'icecover', 'meltponds']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
+const OVERLAY_GUARDS = {
+  chlorophyll: (o) => !!o?.ocean?.biology,
+  nutrients: (o) => !!o?.ocean?.biology,
+  dms: (o) => !!o?.radiation?.marineDms,
+  meltponds: (o) => !!o?.ice?.meltPonds,
+  canopywater: (o) => !!o?.land?.canopyInterception,
+};
 
 const OVERLAY_NAMES = Object.fromEntries(Object.entries(OVERLAYS).map(([key, overlay]) => [key, overlay.label]));
 
@@ -782,7 +789,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     return settings.isobars === 'off' ? 'off' : String(settings[isolines.setting]);
   }
 
+  const overlayAvailable = (key) => { const guard = OVERLAY_GUARDS[key]; return !guard || !ready ? true : guard(ready.options); };
+
   function render() {
+    const mode = settings.view === 'ocean' ? 'ocean' : 'atmosphere', overlayBox = document.getElementById('overlayOptions');
+    if (settings.view !== 'space' && !overlayAvailable(settings.overlay)) {
+      settings.overlay = MODE_DEFAULT_OVERLAY[mode];
+      saveSettings(settings);
+    }
     subscribe();
     const isolines = isolinesFor(activeLevel());
     if (!isolines.steps.includes(settings[isolines.setting])) {
@@ -790,10 +804,11 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       saveSettings(settings);
     }
     fillSegments(document.getElementById('isolineSegments'), ['off', ...isolines.steps.map(String)], ['Off', ...isolines.steps.map(String)]);
-    const mode = settings.view === 'ocean' ? 'ocean' : 'atmosphere', overlayBox = document.getElementById('overlayOptions');
-    if (overlayBox.dataset.mode !== mode) {
-      overlayBox.dataset.mode = mode;
-      overlayBox.replaceChildren(...MODE_OVERLAYS[mode].map((row) => {
+    const rows = MODE_OVERLAYS[mode].map((row) => row.filter(overlayAvailable)).filter((row) => row.length);
+    const overlaySig = `${mode}:${rows.map((r) => r.join(',')).join('|')}`;
+    if (overlayBox.dataset.sig !== overlaySig) {
+      overlayBox.dataset.sig = overlaySig;
+      overlayBox.replaceChildren(...rows.map((row) => {
         const segment = document.createElement('div');
         segment.className = 'segmented';
         for (const key of row) {
@@ -1086,6 +1101,11 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       viewer.updateTerrain(hasLand ? message.elevation : null);
       if (hasLand) coast.set(message.coast, message.coastCells);
       slopesUploaded = false;
+      if (settings.view !== 'space' && !overlayAvailable(settings.overlay)) {
+        settings.overlay = MODE_DEFAULT_OVERLAY[settings.view];
+        saveSettings(settings);
+        subscribe();
+      }
       document.getElementById('date').textContent = `model ready: ${message.cells} cells × ${message.layers} layers, dt ${message.dt} s, ${message.workers > 1 ? `${message.workers} workers` : 'one thread'}`;
     }
     if (message.type === 'halted') { running = false; haltedAt = message.day; haltedReason = message.reason ?? null; clock.length = 0; scheduleUrl(); render(); }

@@ -40,6 +40,7 @@ export const PROGNOSTIC_AEROSOL = {
   smokeAbs: 0.120,
   smokeAsy: 0.62,
   dmsEmission: 8.0e-14,
+  dmsChlRef: 0.4,
   dmsSettle: 1.0e-4,
   dmsDryDep: 2.0e-4,
   dmsScavenge: 0.35,
@@ -301,12 +302,12 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
         const eSalt = o.saltEmission * open * Math.pow(w, o.saltWindPower);
         colSalt[K - 1] += eSalt * dt / mBot;
         if (marineDms) {
-          const chl = chlArr ? chlArr[i] : Math.min(1, Math.max(0.12, (293.15 - surfaceT[i]) / 18));
+          const chl = chlArr ? Math.max(0.03, chlArr[i]) / o.dmsChlRef : Math.min(1, Math.max(0.12, (293.15 - surfaceT[i]) / 18));
           const swdn = surfaceShortwave ? Math.max(0, surfaceShortwave[i]) : 0;
           const fSun = Math.min(1.5, Math.max(0.05, swdn / 120));
           const fCold = 1 + 0.8 * Math.min(1, Math.max(0, (285.15 - surfaceT[i]) / 12));
           const wCap = Math.min(w, 18);
-          const eDms = o.dmsEmission * open * Math.pow(Math.max(0.03, chl), 0.7) * fCold * fSun * wCap * wCap;
+          const eDms = o.dmsEmission * open * Math.pow(chl, 0.7) * fCold * fSun * wCap * wCap;
           colDms[K - 1] += eDms * dt / mBot;
         }
       }

@@ -159,9 +159,8 @@ export const JERLOV = { I: [0.58, 0.35, 23], IA: [0.62, 0.6, 20], IB: [0.67, 1.0
 export const PENETRATION_DEPTH = 300;
 export const MARINE_BIOLOGY = {
   chlMin: 0.03, chlMax: 5.0,
-  irShare: 0.58, irDepth: 0.35, blueShare: 0.21, redShare: 0.21,
-  kb0: 0.0232, kbScale: 0.074, kbExp: 0.674,
-  kr0: 0.225, krScale: 0.037, krExp: 0.629,
+  irShare: 0.67, irDepth: 1.0, visShare: 0.33,
+  kVis0: 0.032, kVisScale: 0.060, kVisExp: 0.67,
   initRefT: 291.15, initSpanT: 20.0, initNMin: 0.08, initNMax: 0.90, initChlBase: 0.06, initChlSlope: 0.35,
   subDepth: 100.0, subRefT: 291.15, subSpanT: 14.0,
   mldRef: 20.0, mldSpan: 80.0, mldMax: 1.5,
@@ -179,9 +178,8 @@ export function transmitted(z, type = 'IB') {
 }
 export function bioTransmitted(z, chl) {
   const c = Math.max(0.03, Math.min(5.0, chl));
-  const kb = 0.0232 + 0.074 * Math.pow(c, 0.674);
-  const kr = 0.225 + 0.037 * Math.pow(c, 0.629);
-  const share = (d) => 0.58 * Math.exp(-d / 0.35) + 0.21 * Math.exp(-kb * d) + 0.21 * Math.exp(-kr * d);
+  const kVis = 0.032 + 0.060 * Math.pow(c, 0.67);
+  const share = (d) => 0.67 * Math.exp(-d / 1.0) + 0.33 * Math.exp(-kVis * d);
   return share(Math.min(z, PENETRATION_DEPTH)) - share(PENETRATION_DEPTH);
 }
 export function deposited(z, depth, type = 'IB') {

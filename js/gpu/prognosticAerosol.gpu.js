@@ -169,12 +169,12 @@ export function prognosticAerosolKernels(o) {
     let open = max(0.0, 1.0 - PH[PH_CONC + i]);
     let eSalt = ${x(p.saltEmission)} * open * pow(w, ${x(p.saltWindPower)});
     colSalt[K - 1] += eSalt * dt / mBot;${dmsOn ? `
-    let chl = ${o.oceanBiology ? 'PH[PH_CHL + i]' : 'clamp((293.15 - IN[S_TS + i]) / 18.0, 0.12, 1.0)'};
+    let chl = ${o.oceanBiology ? `max(0.03, PH[PH_CHL + i]) / ${x(p.dmsChlRef)}` : 'clamp((293.15 - IN[S_TS + i]) / 18.0, 0.12, 1.0)'};
     let swdn = max(0.0, PH[PH_SWDN + i]);
     let fSun = clamp(swdn / 120.0, 0.05, 1.5);
     let fCold = 1.0 + 0.8 * clamp((285.15 - IN[S_TS + i]) / 12.0, 0.0, 1.0);
     let wCap = min(w, 18.0);
-    let eDms = ${x(p.dmsEmission)} * open * pow(max(0.03, chl), 0.7) * fCold * fSun * wCap * wCap;
+    let eDms = ${x(p.dmsEmission)} * open * pow(chl, 0.7) * fCold * fSun * wCap * wCap;
     colDms[K - 1] += eDms * dt / mBot;` : ''}
   }
   let nMix = K - KTOP;
