@@ -73,7 +73,7 @@ export const startOptions = (saved, given) => {
 
 const FRONTIER_OCEAN = ['brinePlume', 'thermobaric', 'thermobaricStability', 'biology'];
 const FRONTIER_ICE = ['categories', 'meltPonds'];
-const FRONTIER_LAND = ['forestResistance', 'canopyInterception'];
+const FRONTIER_LAND = ['forestResistance', 'grassResistance', 'canopyInterception'];
 const pickKeys = (obj, keys) => (obj && typeof obj === 'object' ? Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]])) : {});
 export const withIceRecords = (options, saved = null) => {
   const gOcean = pickKeys(saved?.given?.ocean, FRONTIER_OCEAN);

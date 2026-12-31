@@ -7,6 +7,10 @@ export function prognosticAerosolKernels(o) {
   const p = { ...PROGNOSTIC_AEROSOL, ...(o.prognosticAerosol || {}) };
   const soilCap = o.vegetation !== false ? (o.rootZoneCapacity ?? 300) : (o.bucketCapacity ?? 150);
   const dmsOn = !!o.marineDms;
+  const aridFix = !!o.aridAerosolFix;
+  const dustThreshold = aridFix ? 4.5 : p.dustWindThreshold;
+  const dustDryShare = aridFix ? 0.35 : p.soilDryShare;
+  const dustEmis = aridFix ? p.dustEmission * 2.2 : p.dustEmission;
   const aerosolAdvect = `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = i32(id.x); if (i >= C) { return; }
@@ -131,11 +135,11 @@ export function prognosticAerosolKernels(o) {
     let fDrySkin = max(0.0, 1.0 - surf / ${x(p.surfDryCap)});
     let soilFill = clamp(soil / ${x(soilCap)}, 0.0, 1.0);
     let wCap = min(w, 15.0);
-    if (w > ${x(p.dustWindThreshold)} && fSnow > 0.0) {
-      let wTerm = w * w * (w - ${x(p.dustWindThreshold)});
-      let fBare = max(0.0, 1.0 - veg);
-      let fDry = fDrySkin * max(0.0, 1.0 - soil / ${x(p.soilDryShare * soilCap)});
-      let eDust = ${x(p.dustEmission)} * fBare * fDry * fSnow * wTerm;
+    if (w > ${x(dustThreshold)} && fSnow > 0.0) {
+      let wTerm = w * w * (w - ${x(dustThreshold)});
+      ${aridFix ? 'let fBare0 = max(0.0, 1.0 - veg);\n      let fBare = fBare0 * fBare0;' : 'let fBare = max(0.0, 1.0 - veg);'}
+      let fDry = fDrySkin * max(0.0, 1.0 - soil / ${x(dustDryShare * soilCap)});
+      let eDust = ${x(dustEmis)} * fBare * fDry * fSnow * wTerm;
       colDust[K - 1] += eDust * dt / mBot;
       if (soilC > 0.0 && fDrySkin > 0.0) {
         let fHumus = min(1.0, soilC / ${x(p.humusScale)});
@@ -156,10 +160,10 @@ export function prognosticAerosolKernels(o) {
       let eGrass = ${x(p.bioEmission)} * understory * fSnow * fTempGrass * fMoistGrass;
       colBio[K - 1] += eGrass * dt / mBot;
     }
-    let fuel = canopy + 0.5 * understory;
+    ${aridFix ? 'let fuel = canopy + 0.15 * understory;' : 'let fuel = canopy + 0.5 * understory;'}
     if (fuel > 0.0 && fSnow > 0.0 && fDrySkin > 0.0) {
       let fWarm = clamp((IN[S_TS + i] - 285.15) / 15.0, 0.0, 1.5);
-      let fDryRoot = clamp((${x(p.smokeSoilThreshold)} - soilFill) / ${x(p.smokeSoilThreshold)}, 0.0, 1.0);
+      ${aridFix ? 'let fDryRoot = clamp((0.35 - soilFill) / 0.35, 0.0, 1.0) * min(1.0, soilFill / 0.10);' : `let fDryRoot = clamp((${x(p.smokeSoilThreshold)} - soilFill) / ${x(p.smokeSoilThreshold)}, 0.0, 1.0);`}
       if (fWarm > 0.0 && fDryRoot > 0.0) {
         let eSmoke = ${x(p.smokeEmission)} * fuel * fSnow * fWarm * fDryRoot * fDryRoot * fDrySkin * (0.4 + 0.12 * wCap);
         colSmoke[K - 1] += eSmoke * dt / mBot;

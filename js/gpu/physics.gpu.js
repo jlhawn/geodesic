@@ -247,6 +247,9 @@ export function physicsConstants(o) {
   const marineDms = o.marineDms ?? false;
   if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
   if (marineDms && o.aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
+  const aridAerosolFix = o.aridAerosolFix ?? false;
+  if (typeof aridAerosolFix !== 'boolean') throw new Error(`aridAerosolFix is true or false, not ${aridAerosolFix}`);
+  if (aridAerosolFix && o.aerosol !== 'prognostic') throw new Error("aridAerosolFix needs aerosol 'prognostic'");
   for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
@@ -262,6 +265,7 @@ export function physicsConstants(o) {
   if (typeof o.downdraftLfs !== 'boolean') throw new Error(`downdraftLfs must be true or false, not ${o.downdraftLfs}`);
   if (o.plumeEvaporationLaw !== 'exponential' && o.plumeEvaporationLaw !== 'kessler') throw new Error(`plumeEvaporationLaw must be 'exponential' or 'kessler', not ${o.plumeEvaporationLaw}`);
   if (o.forestResistance !== null && !(typeof o.forestResistance === 'number' && Number.isFinite(o.forestResistance) && o.forestResistance > 0)) throw new Error(`forestResistance must be null or a resistance above 0 s/m, not ${o.forestResistance}`);
+  if (o.grassResistance !== null && !(typeof o.grassResistance === 'number' && Number.isFinite(o.grassResistance) && o.grassResistance > 0)) throw new Error(`grassResistance must be null or a resistance above 0 s/m, not ${o.grassResistance}`);
   if (typeof o.canopyInterception !== 'boolean') throw new Error(`canopyInterception must be true or false, not ${o.canopyInterception}`);
   if (o.canopyInterception && !o.vegetation) throw new Error('canopyInterception needs vegetation');
   if (o.stratusIndex !== 'eis' && o.stratusIndex !== 'ectei') throw new Error(`stratusIndex must be 'eis' or 'ectei', not ${o.stratusIndex}`);
@@ -308,6 +312,8 @@ export function physicsConstants(o) {
   if (!(o.pcapeMinimum >= 0 && o.pcapeMinimum <= 1)) throw new Error(`pcapeMinimum must be a fraction from 0 to 1, not ${o.pcapeMinimum}`);
   if (o.pcapeMinimumOver !== 'all' && o.pcapeMinimumOver !== 'land') throw new Error(`pcapeMinimumOver must be 'all' or 'land', not ${o.pcapeMinimumOver}`);
   if (o.pcapeTimescale !== 'surface' && o.pcapeTimescale !== 'sea') throw new Error(`pcapeTimescale must be 'surface' or 'sea', not ${o.pcapeTimescale}`);
+  if (typeof o.pcapeConvergence !== 'boolean') throw new Error(`pcapeConvergence must be true or false, not ${o.pcapeConvergence}`);
+  if (o.testParcelSubcloud !== 'mixed' && o.testParcelSubcloud !== 'unmixed') throw new Error(`testParcelSubcloud must be 'mixed' or 'unmixed', not ${o.testParcelSubcloud}`);
   if (o.plumeDeparture !== 'surface' && o.plumeDeparture !== 'elevated' && o.plumeDeparture !== 'elevatedStable') throw new Error(`plumeDeparture must be 'surface', 'elevated' or 'elevatedStable', not ${o.plumeDeparture}`);
   if (o.plumeDeparture !== 'surface' && !(o.convectionType === 'testParcel' && o.capeClosure === 'bechtold')) throw new Error(`plumeDeparture '${o.plumeDeparture}' needs convectionType 'testParcel' and capeClosure 'bechtold'`);
   if (o.condensation !== 'uniform' && o.condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${o.condensation}`);
@@ -4689,6 +4695,39 @@ const DOWNDRAFT_LFS_TO = `  var start = -1; var share = 0.0; var lowest = 0.0; v
 
 export const downdraftLfsPlume = (body) => replaceOnce([[DOWNDRAFT_LFS_FROM, DOWNDRAFT_LFS_TO]], body, 'downdraftLfs');
 
+const UNMIXED_TEST_PARCEL_FROM = `    let ratio = cloudSat(Tk, pk).x / reference;
+    let epsilon = TP_EPS * IFS_EPS * ratio * ratio * ratio;`;
+
+const UNMIXED_TEST_PARCEL_TO = `    var epsilon = 0.0;
+    if (tbase > 0.0) {
+      let ratio = cloudSat(Tk, pk).x / reference;
+      epsilon = TP_EPS * IFS_EPS * ratio * ratio * ratio;
+    }`;
+
+export const unmixedTestParcelPlume = (body) => replaceOnce([[UNMIXED_TEST_PARCEL_FROM, UNMIXED_TEST_PARCEL_TO]], body, 'unmixedTestParcel');
+
+const PCAPE_CONVERGENCE_FROM = `      let boundaryTime = select((baseHeight - ground) / max(BT_WIND, wind / layerMass), turnover, PH[PH_LAND + i] > 0.5 && !BT_SEA);
+      pcapeBoundary = boundaryTime / BT_TSTAR * select(forcing, max(0.0, forcing), BT_POSITIVE);
+    }`;
+
+const PCAPE_CONVERGENCE_TO = `      let landTime = select(0.0, cloudDepth / (2.0 + min(15.0, avgSpeed)), avgSpeed > 0.0);
+      let boundaryTime = select((baseHeight - ground) / max(BT_WIND, wind / layerMass), landTime, PH[PH_LAND + i] > 0.5 && !BT_SEA);
+      pcapeBoundary = boundaryTime / BT_TSTAR * select(forcing, max(0.0, forcing), BT_POSITIVE);
+      if (pcapeBoundary > 0.0) {
+        var qConv = 0.0;
+        for (var k = top; k < base; k++) {
+          let psdMid = 0.5 * (D[D_PSD + k * C + i] + D[D_PSD + (k + 1) * C + i]);
+          let dq = max(0.0, IN[S_Q + min(K - 1, k + 1) * C + i] - IN[S_Q + max(0, k - 1) * C + i]);
+          let rh = clamp(IN[S_Q + k * C + i] / max(1e-9, cloudSat(plumeT(i, k), layerP(pi, k)).x), 0.0, 1.0);
+          qConv += max(0.0, -psdMid * dq) * rh;
+        }
+        let pcapeQadv = 0.8 * (LHEAT / (GRAV * max(100.0, cloudDepth))) * (tau / max(1.25, 1.0 + BT_SCALE * sqrt(MF[F_AREA + i]))) * qConv;
+        pcapeBoundary = max(0.0, pcapeBoundary - pcapeQadv);
+      }
+    }`;
+
+export const pcapeConvergencePlume = (body) => replaceOnce([[PCAPE_CONVERGENCE_FROM, PCAPE_CONVERGENCE_TO]], body, 'pcapeConvergence');
+
 const CONVECTIVE_KESSLER_FROM = `        let airborne = convective * relaxedFraction(PL_EVAP * max(0.0, 1.0 - IN[S_Q + idx] / qs) * RGAS * temperature * LV[L_DS + k] / (LV[L_SM + k] * GRAV));
         let evaporated = min(spare, min(airborne, RAIN_EVAP * max(0.0, (qs - IN[S_Q + idx]) / (1.0 + effLatent * slope / CP)) * mass));`;
 
@@ -4709,6 +4748,7 @@ function landWetnessFn(phys) {
   const deepOn = phys.deepCapacity > 0;
   const canopyOn = !!phys.canopyInterception;
   const rTree = phys.forestResistance !== null ? wgslFloat(phys.forestResistance) : 'RSTOM';
+  const rGrass = phys.grassResistance !== null ? wgslFloat(phys.grassResistance) : 'RSTOM';
   const skinC = phys.soilColumn ? 'select(SOIL_C1, FIRN_C1, onIceSheet)' : 'LANDC';
   return `fn landWetness(i: i32, pi: f32, ts: f32, aero: f32, roots: f32, bareWet: f32, veg0: f32, trees0: f32, snow0: f32, warmth: f32, onIceSheet: bool, airT: f32, qAir: f32, dt: f32) -> vec4<f32> {
   if (snow0 > ${TRACE_SNOW}) { return vec4<f32>(1.0, 0.0, 0.0, 0.0); }
@@ -4719,7 +4759,7 @@ function landWetnessFn(phys) {
   let dT = ${deepOn ? 'max(roots, deepF)' : 'roots'};
   let fT = max(0.05, warmth);
   let wTree = cT * dT / (1.0 + ${rTree} * aero / fT);
-  let wGrass = cG * roots / (1.0 + RSTOM * aero / fT);${canopyOn ? `
+  let wGrass = cG * roots / (1.0 + ${rGrass} * aero / fT);${canopyOn ? `
   let wLmax = select(${wgslFloat(CANOPY_INTERCEPTION.forestCapacity)} * cT + ${wgslFloat(CANOPY_INTERCEPTION.grassCapacity)} * cG, 0.0, onIceSheet);
   let fWet = select(0.0, min(1.0, PH[PH_CANOPYW + i] / wLmax), wLmax > 0.0);
   let cWet = veg0 * fWet;
