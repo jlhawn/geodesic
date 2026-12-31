@@ -1,4 +1,4 @@
-import { MINIMUM_CONCENTRATION, MINIMUM_VOLUME, MELTING_POINT, COVER_GRAIN, seaIceRemoval, ICE_LIGHT, pondedIceAlbedo, iceExchangeOptions, MELT_PONDS, ICE_ITD_BOUNDS } from '../physics/ice.module.js';
+import { MINIMUM_CONCENTRATION, MINIMUM_VOLUME, MELTING_POINT, COVER_GRAIN, seaIceRemoval, ICE_LIGHT, pondedIceAlbedo, iceExchangeOptions, MELT_PONDS, MELT_PONDS_V2, ICE_ITD_BOUNDS } from '../physics/ice.module.js';
 import { MID_MONTH_DAY_OF_YEAR, DAY_OF_YEAR_AT_ZERO, YEAR as CALENDAR_YEAR } from '../monthCalendar.module.js';
 import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, CANOPY_INTERCEPTION, startPlaceholders } from '../physics/land.module.js';
 import { MIXED_LAYER_DEFAULTS, DYCOMS_LONGWAVE } from '../physics/mixedLayer.module.js';
@@ -247,7 +247,7 @@ export function physicsConstants(o) {
   const marineDms = o.marineDms ?? false;
   if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
   if (marineDms && o.aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
-  for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
+  for (const name of ['overcastFix', 'overcastIceGate', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall', 'pondV2', 'thinAlbedoCurve']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
   if (o.cloudPhase === 'memory' && (o.cloudScattering != null || o.cloudAbsorption != null)) throw new Error("cloudPhase 'memory' needs the optics of cloudOptics, not a gray cloudScattering or cloudAbsorption");
@@ -351,6 +351,7 @@ export function physicsConstants(o) {
   if (shortwaveScheme !== 'sequential' && shortwaveScheme !== 'layered') throw new Error(`shortwave must be 'sequential' or 'layered', not ${shortwaveScheme}`);
   const layering = shortwaveScheme === 'layered';
   if (layering && !(o.solarGases === 'clirad' && o.nearInfrared === 'bands' && scatters && !shielding && o.cloudScattering == null && o.vaporAbsorption === 1)) throw new Error(`shortwave 'layered' needs solarGases 'clirad', nearInfrared 'bands', Rayleigh scattering or aerosol, vaporShielding 'none', no gray cloudScattering and vaporAbsorption 1`);
+  const mp = o.pondV2 ? MELT_PONDS_V2 : MELT_PONDS;
   return `
 ${solarGasFunctions(nir, shielding, mac)}fn visibleStreams(cloudDepth: f32, keep: f32, mu: f32, adir: f32, adif: f32, light: ${mac ? 'vec4<f32>' : 'vec3<f32>'}) -> vec4<f32> { return ${visibleSum((depth) => `stream(cloudDepth + ${depth}, keep, mu, adir, adif)`)}; }
 fn visibleEscape(cloudDepth: f32, keep: f32, mu: f32, adir: f32, adif: f32, light: ${mac ? 'vec4<f32>' : 'vec3<f32>'}) -> f32 { return ${visibleSum((depth) => `streamEscape(cloudDepth + ${depth}, keep, mu, adir, adif)`)}; }
@@ -416,7 +417,7 @@ const ALB_ICESNOW: f32 = ${o.iceSnowAlbedo}; const FULLSNOW_ICE: f32 = ${o.iceFu
 const FREEZING: f32 = 271.35; const MELTING: f32 = 273.15; const SKINC: f32 = ${o.skinHeatCapacity}; const COND: f32 = ${o.conductivity}; const HMIN: f32 = ${o.minimumThickness}; const LATENT_ICE: f32 = ${o.iceDensity * o.latentHeatFusion};
 const LEADC: f32 = ${o.leadClosing}; const LEADX: f32 = ${o.leadExchange};${(o.iceTransfer && o.iceTransfer.turbulent) || (o.areaLossFactor !== undefined && o.areaLossFactor !== 1) ? ` const AREA_LOSS: f32 = ${o.areaLossFactor ?? 1};` : ''} const MIN_CONC: f32 = ${MINIMUM_CONCENTRATION}; const MIN_VOLUME: f32 = ${MINIMUM_VOLUME}; const GONE_CONC: f32 = ${seaIceRemoval(!!o.keepSmallIce).concentration}; const GONE_VOLUME: f32 = ${seaIceRemoval(!!o.keepSmallIce).volume}; const PENETRATING: bool = ${!!o.penetration};${iceExchangeOptions(o.iceExchange).turbulent ? turbulentConstants(iceExchangeOptions(o.iceExchange)) : ''}${o.iceLight ? `
 const I0_CLEAR: f32 = ${ICE_LIGHT.clear}; const I0_CLOUDY: f32 = ${ICE_LIGHT.cloudy}; const ICE_EXT: f32 = ${ICE_LIGHT.extinction}; const ICE_TOP: f32 = ${ICE_LIGHT.surfaceLayer};${o.brineReservoir ? ` const BRINE_SHARE: f32 = ${ICE_LIGHT.reservoirShare};` : ''}` : ''}${o.meltPonds ? `
-const POND_ASPECT: f32 = ${MELT_PONDS.aspect}; const POND_MAXF: f32 = ${MELT_PONDS.maxFraction}; const POND_RMIN: f32 = ${MELT_PONDS.runoffMin}; const POND_RSPAN: f32 = ${MELT_PONDS.runoffMax - MELT_PONDS.runoffMin}; const POND_DRAIN: f32 = ${MELT_PONDS.drainDays * 86400}; const POND_REFREEZE: f32 = ${MELT_PONDS.refreezeDays * 86400}; const POND_TAU: f32 = ${MELT_PONDS.opticalDepth}; const POND_LIDFULL: f32 = ${MELT_PONDS.lidFull}; const POND_SNOWMASK: f32 = ${MELT_PONDS.snowMask}; const POND_DEEP: f32 = ${MELT_PONDS.deepAlbedo}; const POND_WHITE: f32 = ${MELT_PONDS.whiteAlbedo};` : ''}${(o.categories ?? 1) > 1 ? `
+const POND_ASPECT: f32 = ${mp.aspect}; const POND_MAXF: f32 = ${mp.maxFraction}; const POND_RMIN: f32 = ${mp.runoffMin}; const POND_RSPAN: f32 = ${mp.runoffMax - mp.runoffMin}; const POND_DRAIN: f32 = ${mp.drainDays * 86400}; const POND_REFREEZE: f32 = ${mp.refreezeDays * 86400}; const POND_TAU: f32 = ${mp.opticalDepth}; const POND_LIDFULL: f32 = ${mp.lidFull}; const POND_SNOWMASK: f32 = ${mp.snowMask}; const POND_DEEP: f32 = ${mp.deepAlbedo}; const POND_WHITE: f32 = ${mp.whiteAlbedo};` : ''}${(o.categories ?? 1) > 1 ? `
 const ITD_BOUNDS: array<f32, 5> = array<f32, 5>(${ICE_ITD_BOUNDS.slice(0, 5).map(wgslFloat).join(', ')});` : ''}
 ${o.warmLayer || o.coolSkin ? skinConstants(o) : ''}const AUTO_T: f32 = ${o.autoconversionThreshold}; const AUTO_R: f32 = ${o.autoconversionRate}; const CLOUD_LIFE: f32 = ${o.cloudLifetime}; const UPPER_LIFE: f32 = ${o.upperCloudLifetime ?? o.cloudLifetime}; const UPPER_SPLIT: bool = ${o.upperCloudLifetime != null}; const STRAT_LIFE: f32 = ${o.stratiformLifetime ?? o.cloudLifetime}; const STRAT_SPLIT: bool = ${o.stratiformLifetime != null};
 const RAIN_EVAP: f32 = ${o.rainEvaporation}; const RAIN_KESSLER: bool = ${o.rainEvaporationLaw === 'kessler'}; const RAIN_CLOUDSC: bool = ${o.rainEvaporationLaw === 'cloudsc'}; const RAIN_OVERLAP: bool = ${o.rainCover === 'overlap' && (o.rainEvaporationLaw !== 'deficit' || o.rainEvaporationCeiling != null)}; const RAIN_FLOOR: f32 = ${RAIN_COVER_FLOOR}; const RAIN_COVER: f32 = ${o.rainCover === 'overlap' ? 0 : o.rainCover}; const RAIN_CEILING: bool = ${o.rainCover === 'overlap' ? o.rainEvaporationCeiling != null : rainCeilingHumidity(o.rainEvaporationCeiling, o.rainCover) < 1}; const RAIN_RH: f32 = ${o.rainCover === 'overlap' ? o.rainEvaporationCeiling ?? 1 : rainCeilingHumidity(o.rainEvaporationCeiling, o.rainCover)}; const KE_RATE: f32 = ${KESSLER_EVAPORATION.rate}; const KE_FLUX: f32 = ${KESSLER_EVAPORATION.flux}; const KE_EXP: f32 = ${KESSLER_EVAPORATION.exponent}; const KE_SHAFT: f32 = ${KESSLER_EVAPORATION.cloudsc};
@@ -512,12 +513,16 @@ ${o.marineDms ? `  let dmsTau = max(0.0, PH[PH_DMSTAU + i]);
 fn setAerosolDroplet(i: i32) { DROP_CELL = aerosolDroplet(i, PH[PH_LAND + i] > 0.5 && !(PH[PH_LAND + i] > 1.5)); }
 ` + patchOnce(text, ['let droplet = select(DROP_SEA, DROP_LAND, continental);', 'let droplet = DROP_CELL;'], 'aerosolDroplet');
   }
+  if (o.thinAlbedoCurve) text = patchOnce(text, [
+    '  let bare = water + (bareIce - water) * min(1.0, h / FULLALB);',
+    '  let bare = water + (bareIce - water) * min(1.0, atan(4.0 * h) / atan(4.0 * FULLALB));',
+  ], 'physics functions');
   if (o.meltPonds) {
     text += `
 fn pondCoverAlbedo(h: f32, water: f32, snow: f32, T: f32, snowAlbedo: f32, vp: f32, lid: f32) -> f32 {
   if (h <= 0.0) { return water; }
   let bareT = ALB_ICE + (POND_WHITE - ALB_ICE) * clamp((T - MELTING + ICE_MELTRANGE) / ICE_MELTRANGE, 0.0, 1.0);
-  let unpond = water + (bareT - water) * min(1.0, h / FULLALB);
+  let unpond = water + (bareT - water) * ${o.thinAlbedoCurve ? 'min(1.0, atan(4.0 * h) / atan(4.0 * FULLALB))' : 'min(1.0, h / FULLALB)'};
   let ap = min(POND_MAXF, sqrt(max(0.0, vp) / POND_ASPECT));
   let hp = min(0.9 * h, POND_ASPECT * ap);
   let apEff = ap * max(0.0, 1.0 - snow / POND_SNOWMASK);
@@ -1959,7 +1964,7 @@ export function deepStoreRain(body) {
     return text.slice(0, at) + to + text.slice(at + from.length);
   }, body);
 }
-export const physicsKernel = (seaSkin = false, aerosol = false, deep = false, leadWater = false, twoTile = false, iceCellAlb = false) => `${aerosol ? aerosolLight(MIXED_LAYER_WGSL, false) : MIXED_LAYER_WGSL}${EXCHANGE_WGSL}${twoTile ? EXCHANGE_TWO_TILE_WGSL : ''}${seaSkin ? SKIN_WGSL : ''}${deep ? DEEP_STORE_WGSL : ''}${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
+export const physicsKernel = (seaSkin = false, aerosol = false, deep = false, leadWater = false, twoTile = false, iceCellAlb = false, overcastIceGate = false) => `${aerosol ? aerosolLight(MIXED_LAYER_WGSL, false) : MIXED_LAYER_WGSL}${EXCHANGE_WGSL}${twoTile ? EXCHANGE_TWO_TILE_WGSL : ''}${seaSkin ? SKIN_WGSL : ''}${deep ? DEEP_STORE_WGSL : ''}${longwaveStash(twoTile)}fn cumulusCloud(k: i32, i: i32) -> vec2<f32> {
   if (!CU_CLOUD || k < CU_K0) { return vec2<f32>(0.0, 0.0); }
   let slot = (k - CU_K0) * C + i;
   return vec2<f32>(PH[PH_CUCOVER + slot], PH[PH_CUCOVER + slot] * PH[PH_CUWATER + slot]);
@@ -2029,7 +2034,7 @@ ${twoTile ? `  var iceAero = 0.0; var leadAero = 0.0;
   let mixTop = PH[PH_MIXTOP + i] - (D[D_GEO + bottom] + LV[L_GABS + K - 1]) / GRAV;
   let inversionShare = stratiformShare(i, bottom, pi);
   PH[PH_STRAT + i] = select(0.0, inversionShare, !onLand && 1.0 - cover > 0.0);
-  let stratiform = select(0.0, inversionShare, PDF_COVER && BOUND_WIDTH);
+  let stratiform = select(0.0, ${overcastIceGate ? 'PH[PH_STRAT + i]' : 'inversionShare'}, PDF_COVER && BOUND_WIDTH);
   if (STRATUS && MLM_DECK && !onLand && 1.0 - cover > 0.0 && mixedDepth > 0.0) {
     let airT = IN[S_TH + bottom] * D[D_EXM + bottom];
     let rho = pi * LV[L_SM + K - 1] / (RGAS * airT);
