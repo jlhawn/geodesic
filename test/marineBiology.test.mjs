@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Grid } from '../js/grid.module.js';
 import { buildMesh } from '../js/mesh.module.js';
 import { createModel } from '../js/model.module.js';
-import { createOcean, bioTransmitted, transmitted, MARINE_BIOLOGY, PENETRATION_DEPTH } from '../js/ocean/layered.module.js';
+import { createOcean, bioTransmitted, transmitted, MARINE_BIOLOGY, PENETRATION_DEPTH, runoffOutlets } from '../js/ocean/layered.module.js';
 import { sigmaInterfaces, R_DRY } from '../js/dynamics/sigmaCore.module.js';
 import { initializeState } from '../js/physics/init.module.js';
 import { syntheticTopography, createGeography } from '../js/geography.module.js';
@@ -329,6 +329,7 @@ test('save/load binary round-trip preserves ocean.nutrients, ocean.chlorophyll, 
   const oceanSaved = model.ocean.serialize({ restart: true });
   assert.ok(oceanSaved.nutrients && oceanSaved.nutrients.length === C);
   assert.ok(oceanSaved.chlorophyll && oceanSaved.chlorophyll.length === C);
+  assert.equal('river' in oceanSaved, false);
   const bytes = encodeState({
     N: 8,
     K: model.core.K,
@@ -398,11 +399,14 @@ test('default-off paths keep CPU bit-identity, PH layout, and WGSL shaders byte-
   assert.deepEqual(explicitOff.ocean.transmission, base.ocean.transmission);
   assert.equal(explicitOff.ocean.nutrients, null);
   assert.equal(explicitOff.ocean.chlorophyll, null);
+  assert.equal(explicitOff.ocean.river, null);
   assert.equal(explicitOff.aerosol.dms, undefined);
   assert.equal(explicitOff.aerosol.dmsDepth, undefined);
   assert.equal('nutrients' in explicitOff.ocean.serialize(), false);
   assert.equal('chlorophyll' in explicitOff.ocean.serialize(), false);
+  assert.equal('river' in explicitOff.ocean.serialize(), false);
   assert.equal('nutrients' in explicitOff.ocean.restartArrays(), false);
+  assert.equal('river' in explicitOff.ocean.restartArrays(), false);
 
   const K = 8;
   const plain = layoutFor(mesh, K);
@@ -494,4 +498,158 @@ test('Ekman pumping recharges surface nutrients under equatorial easterly trade 
   assert.ok(trades.eqC > 1.5 * calm.eqC, `equatorial trades should boost chl: ${trades.eqC} vs ${calm.eqC}`);
   assert.ok(trades.eqN > 1.5 * calm.eqN, `equatorial trades should recharge nutrients: ${trades.eqN} vs ${calm.eqN}`);
   assert.ok(trades.eqC > 1.8 * trades.gyreC, `equatorial upwelling (${trades.eqC}) >> subtropical downwelling gyre (${trades.gyreC})`);
+});
+
+test('continental-shelf nutrient recycling decays monotonically with depth and cuts off sharply at 350 m', () => {
+  assert.equal(MARINE_BIOLOGY.shelfMinDepth, 50.0);
+  assert.equal(MARINE_BIOLOGY.shelfMaxDepth, 350.0);
+  assert.equal(MARINE_BIOLOGY.shelfSupplyDays, 20.0);
+  assert.equal(MARINE_BIOLOGY.riverHalfMmPerDay, 30.0);
+  assert.equal(MARINE_BIOLOGY.riverSupplyDays, 6.0);
+  assert.equal(MARINE_BIOLOGY.riverPlumeWeight, 0.25);
+
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells;
+  const bathymetry = new Float64Array(C).fill(4000);
+  bathymetry[0] = 80;
+  bathymetry[1] = 200;
+  bathymetry[2] = 360;
+  bathymetry[3] = 4000;
+  const ocean = createOcean(mesh, {
+    bathymetry,
+    everySteps: 1,
+    biology: true,
+    shelfMelt: false,
+    iceDrift: false,
+    backgroundLatitude: 'uniform',
+    backgroundDiffusivity: 0,
+    lmd94Viscosity: 0,
+  });
+  const surfaceT = new Float64Array(C).fill(295.15);
+  const ice = new Float64Array(C);
+  ocean.useShortwave(new Float64Array(C).fill(240));
+  ocean.initialize(surfaceT, ice);
+  for (let i = 0; i < C; i++) {
+    for (let k = 0; k < ocean.layers; k++) {
+      const n = k * C + i, hk = ocean.h[n];
+      ocean.Q[n] = hk * 295.15;
+      ocean.W[n] = hk * (k < 5 ? 34.0 : 36.0);
+    }
+    ocean.nutrients[i] = 0.02;
+    ocean.chlorophyll[i] = 0.06;
+  }
+  ocean.readSurface(surfaceT, ice);
+  ocean.setStress(new Float64Array(mesh.nEdges), ice);
+  for (let s = 0; s < 80; s++) ocean.columnPhysics(21600);
+
+  assert.ok(ocean.nutrients[0] > ocean.nutrients[1], `80 m N (${ocean.nutrients[0]}) > 200 m N (${ocean.nutrients[1]})`);
+  assert.ok(ocean.nutrients[1] > ocean.nutrients[2], `200 m N (${ocean.nutrients[1]}) > 360 m N (${ocean.nutrients[2]})`);
+  assert.ok(ocean.chlorophyll[0] > ocean.chlorophyll[1], `80 m chl (${ocean.chlorophyll[0]}) > 200 m chl (${ocean.chlorophyll[1]})`);
+  assert.ok(ocean.chlorophyll[1] > ocean.chlorophyll[2], `200 m chl (${ocean.chlorophyll[1]}) > 360 m chl (${ocean.chlorophyll[2]})`);
+  assert.ok(ocean.chlorophyll[0] > 2.0 * ocean.chlorophyll[3], `80 m shelf chl (${ocean.chlorophyll[0]}) >> 4000 m open ocean (${ocean.chlorophyll[3]})`);
+  assert.equal(ocean.nutrients[2], ocean.nutrients[3]);
+  assert.equal(ocean.chlorophyll[2], ocean.chlorophyll[3]);
+});
+
+test('river discharge boosts coastal mouth and 1-ring plume while excluding ice calving and oceanic P-E rain', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells;
+  const geo = createGeography(mesh, topography);
+  const outlet = runoffOutlets(mesh, geo);
+  let landJ = -1, mouth = -1, plumeCell = -1, farCell = -1;
+  for (let j = 0; j < C; j++) {
+    if (!geo.land[j] || outlet[j] < 0 || geo.land[outlet[j]]) continue;
+    const mCell = outlet[j];
+    let pCell = -1;
+    const nbrs = new Set([mCell]);
+    for (let m = 0; m < mesh.nEdgesOnCell[mCell]; m++) {
+      const nb = mesh.cellsOnCell[mesh.maxEdges * mCell + m];
+      nbrs.add(nb);
+      if (!geo.land[nb] && pCell < 0) pCell = nb;
+    }
+    if (pCell >= 0) {
+      for (let i = 0; i < C; i++) {
+        if (!geo.land[i] && !nbrs.has(i)) { farCell = i; break; }
+      }
+      if (farCell >= 0) { landJ = j; mouth = mCell; plumeCell = pCell; break; }
+    }
+  }
+  assert.ok(landJ >= 0 && mouth >= 0 && plumeCell >= 0 && farCell >= 0);
+
+  const runScenario = ({ landRunoff = 0, landDischarge = 0, oceanRain = 0 }) => {
+    const ocean = createOcean(mesh, {
+      geography: geo,
+      everySteps: 1,
+      biology: true,
+      shelfMelt: false,
+      iceDrift: false,
+      backgroundLatitude: 'uniform',
+      backgroundDiffusivity: 0,
+    });
+    const surfaceT = new Float64Array(C).fill(295.15);
+    const ice = new Float64Array(C);
+    const flux = new Float64Array(C);
+    ocean.useShortwave(new Float64Array(C).fill(240));
+    ocean.initialize(surfaceT, ice);
+    for (let i = 0; i < C; i++) {
+      if (!ocean.cellOcean[i]) continue;
+      for (let k = 0; k < ocean.layers; k++) {
+        const n = k * C + i, hk = ocean.h[n];
+        ocean.Q[n] = hk * 295.15;
+        ocean.W[n] = hk * (k < 5 ? 34.0 : 36.0);
+      }
+      ocean.nutrients[i] = 0.02;
+      ocean.chlorophyll[i] = 0.06;
+    }
+    const evap = new Float64Array(C);
+    const rain = new Float64Array(C).fill(oceanRain);
+    const runoff = new Float64Array(C);
+    const discharge = new Float64Array(C);
+    runoff[landJ] = landRunoff;
+    discharge[landJ] = landDischarge;
+    ocean.readSurface(surfaceT, ice);
+    ocean.setStress(new Float64Array(mesh.nEdges), ice);
+    let riverBeforeClear = 0, riverAfterClear = 0;
+    for (let s = 0; s < 60; s++) {
+      ocean.accumulate(evap, rain, 21600, runoff, discharge);
+      if (s === 0) riverBeforeClear = ocean.river[mouth];
+      ocean.columnPhysics(21600);
+      ocean.writeSurface(surfaceT, flux, 21600);
+      if (s === 0) riverAfterClear = ocean.river[mouth];
+    }
+    return {
+      mouthN: ocean.nutrients[mouth],
+      mouthC: ocean.chlorophyll[mouth],
+      plumeN: ocean.nutrients[plumeCell],
+      plumeC: ocean.chlorophyll[plumeCell],
+      farN: ocean.nutrients[farCell],
+      farC: ocean.chlorophyll[farCell],
+      riverBeforeClear,
+      riverAfterClear,
+    };
+  };
+
+  const base = runScenario({});
+  const river = runScenario({ landRunoff: 20 });
+  const calving = runScenario({ landRunoff: 20, landDischarge: 20 });
+  const rainOnly = runScenario({ oceanRain: 50 });
+
+  assert.ok(river.riverBeforeClear > 0);
+  assert.equal(river.riverAfterClear, 0);
+  assert.ok(river.mouthN > river.plumeN && river.plumeN > river.farN, `river N decay: mouth=${river.mouthN} plume=${river.plumeN} far=${river.farN}`);
+  assert.ok(river.mouthC > river.plumeC && river.plumeC > river.farC, `river chl decay: mouth=${river.mouthC} plume=${river.plumeC} far=${river.farC}`);
+  assert.ok(river.mouthC > 2.5 * base.mouthC, `mouth chl ${river.mouthC} vs base ${base.mouthC}`);
+  assert.ok(river.plumeC > 1.3 * base.plumeC, `1-ring plume chl ${river.plumeC} vs base ${base.plumeC}`);
+  assert.equal(river.farN, base.farN);
+  assert.equal(river.farC, base.farC);
+  assert.equal(calving.riverBeforeClear, 0);
+  assert.equal(calving.mouthN, base.mouthN);
+  assert.equal(calving.mouthC, base.mouthC);
+  assert.equal(calving.plumeN, base.plumeN);
+  assert.equal(calving.plumeC, base.plumeC);
+  assert.equal(rainOnly.riverBeforeClear, 0);
+  assert.equal(rainOnly.mouthN, base.mouthN);
+  assert.equal(rainOnly.mouthC, base.mouthC);
+  assert.equal(rainOnly.farN, base.farN);
+  assert.equal(rainOnly.farC, base.farC);
 });

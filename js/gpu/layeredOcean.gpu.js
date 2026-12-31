@@ -1,7 +1,7 @@
 import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, finishReduction, reductionGroups, writeInPieces } from './device.module.js';
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
-import { LAKE_DRAIN_WGSL } from './lake.gpu.js';
+import { LAKE_DRAIN_WGSL, LAKE_DRAIN_BIO_WGSL } from './lake.gpu.js';
 import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, brinePlumeOptions, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
 import { SEAWATER, SEAWATER_WGSL, THERMOBARIC, THERMOBARIC_EXPANSION, THERMOBARIC_CONTRACTION, seawaterDensity, labelTemperature, thermobaricSlope, inSituDensity } from '../ocean/seawater.module.js';
 import { HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, bioTransmitted as bioTransmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
@@ -717,11 +717,12 @@ ${blWork}      if (phase == 0 || phase == 5) { if (excess <= 0.0) { break; } fb 
     let nutr = OD[O_NUTR + i];
     let fColdSub = clamp((291.15 - t100) / 14.0, 0.0, 1.0);
     let fMld = clamp((mld - 20.0) / 80.0, 0.0, 1.5);
-    var ekDiv = 0.0;
+    var ekDiv = 0.0; var riverNear = 0.0;
     let nEc = MI[NEC + i];
     for (var m = 0; m < nEc; m++) {
       let e = MI[EOC + MAXE * i + m];
       if (OD[O_EMASK + e] > 0.5) {
+        riverNear += OD[O_RIVER + MI[COC + MAXE * i + m]];
         var tauT = 0.0;
         for (var s = 0; s < MAXEE; s++) {
           let slot = MAXEE * e + s;
@@ -735,7 +736,11 @@ ${blWork}      if (phase == 0 || phase == 5) { if (excess <= 0.0) { break; } fb 
     let wEk = max(0.0, ekDiv / MF[F_AREA + i]);
     let nSub = clamp((299.15 - t100) / 14.0, 0.15, 1.0);
     let rUpw = min(1.0 / (15.0 * 86400.0), wEk * nSub / 80.0);
-    let rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20.0 * 86400.0) + rUpw + 0.08 / (180.0 * 86400.0);
+    let fShelf = clamp((350.0 - OD[O_BATH + i]) / 300.0, 0.0, 1.0);
+    let rShelf = fShelf * fShelf / (20.0 * 86400.0);
+    let qRiver = max(0.0, OD[O_RIVER + i] + 0.25 * riverNear) * (86400.0 / dt);
+    let rRiver = (qRiver / (qRiver + 30.0)) / (6.0 * 86400.0);
+    let rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20.0 * 86400.0) + rUpw + rShelf + rRiver + 0.08 / (180.0 * 86400.0);
     let iPar = 0.43 * swdn * max(0.0, 1.0 - conc);
     let kPar = 0.04 + 0.054 * pow(max(0.03, chl), 0.67);
     let xMl = max(0.01, kPar * max(10.0, mld));
@@ -1554,9 +1559,34 @@ ${o.penetration ? `  PH[PH_TRANS + gi] = ${o.biology ? 'bioTransmitted(IN[hOff(0
     S[S_TS + gi] = OD[O_T0 + i];
     PH[PH_OFLUX + gi] = 0.0;
   }
-  OD[O_PREVT0 + i] = OD[O_T0 + i];
+  OD[O_PREVT0 + i] = OD[O_T0 + i];${o.biology ? '\n  OD[O_RIVER + i] = 0.0;' : ''}
 }`,
-    oAccumulateFresh: `${K}  let i = ${idx}; if (i >= C) { return; }
+    oAccumulateFresh: o.biology ? `${K}  let i = ${idx}; if (i >= C) { return; }
+  let gi = gcell(i);
+  let rain = PH[PH_RAIN + gi]; let seen = OD[O_RAINSEEN + i];
+  let delta = select(rain, rain - seen, rain >= seen);
+  if (OD[O_CMASK + i] > 0.5 && OD[O_SHELF + i] < 0.5) {
+    var fresh = PH[PH_EVAP + gi] * P[6] - delta;
+    var calved = 0.0;
+    var river = 0.0;
+    for (var p = i32(OD[O_DRAINSTART + i]); p < i32(OD[O_DRAINSTART + i + 1]); p++) {
+      let j = i32(OD[O_DRAINCELL + p]);
+      let runoff = PH[PH_RUNOFF + j]; let ran = OD[O_RUNOFFSEEN + p];
+      let dRun = select(runoff, runoff - ran, runoff >= ran);
+      fresh -= dRun * OD[O_DRAINW + p];
+      OD[O_RUNOFFSEEN + p] = runoff;
+      let shed = PH[PH_DISCHARGE + j]; let taken = OD[O_DISCHARGESEEN + p];
+      let dShed = select(shed, shed - taken, shed >= taken);
+      calved += dShed * OD[O_DRAINW + p];
+      OD[O_DISCHARGESEEN + p] = shed;
+      river += max(0.0, dRun - max(0.0, dShed)) * OD[O_DRAINW + p];
+${o.lakes ? LAKE_DRAIN_BIO_WGSL : ''}    }
+    OD[O_FRESH + i] += fresh;
+    OD[O_CALVED + i] += calved;
+    OD[O_RIVER + i] += river;
+  }
+  OD[O_RAINSEEN + i] = rain;
+}` : `${K}  let i = ${idx}; if (i >= C) { return; }
   let gi = gcell(i);
   let rain = PH[PH_RAIN + gi]; let seen = OD[O_RAINSEEN + i];
   let delta = select(rain, rain - seen, rain >= seen);
@@ -1768,7 +1798,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
     ...(iso ? [sec('ISOK', 'cell', isoCount)] : []),
     ...(o.recordEddyFluxes ? [sec('EDDYVREC', 'edge', L), sec('EDDYQREC', 'edge', L)] : []),
     ...(o.thermobaric ? [sec('TB', 'cell', L)] : []),
-    ...(o.biology ? [sec('NUTR', 'cell'), sec('CHL', 'cell')] : []),
+    ...(o.biology ? [sec('NUTR', 'cell'), sec('CHL', 'cell'), sec('RIVER', 'cell')] : []),
     ...(turbulent ? [] : [sec('HELD', 'cell')]),
   ]);
   // The barotropic RK4's fixed-offset blocks index into the same OD storage

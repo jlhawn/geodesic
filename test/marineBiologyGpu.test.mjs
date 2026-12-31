@@ -10,6 +10,7 @@ import { AEROSOL_FIELD } from '../js/aerosol.module.js';
 import { cpuFrameFields } from '../js/cpuFrame.module.js';
 import { frameIsFinite } from '../js/frames.module.js';
 import { encodeState, decodeState } from '../js/stateFile.module.js';
+import { runoffOutlets } from '../js/ocean/layered.module.js';
 
 let gpuAvailable = true;
 try { await import('webgpu'); } catch { gpuAvailable = false; }
@@ -54,6 +55,7 @@ test('default GPU model keeps exact WGSL digest 6e266ae50dd0fd31 and zero extra 
   assert.equal(digest, '6e266ae50dd0fd31');
   assert.equal(plainOD.NUTR, undefined);
   assert.equal(plainOD.CHL, undefined);
+  assert.equal(plainOD.RIVER, undefined);
   assert.equal(plainPH.CHL, undefined);
   assert.equal(plainPH.DMS, undefined);
   assert.equal(plainPH.DMSTAU, undefined);
@@ -307,5 +309,85 @@ test('CPU and WebGPU frame readback expose dms, meltPond, canopyWater, chlorophy
   } finally {
     gpu.destroy();
     plainGpu.destroy();
+  }
+});
+
+test('CPU vs WebGPU coupled parity for continental-shelf and river-runoff nutrient supply', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
+  const shelfRiverTopography = syntheticTopography(90, 180, (lat, lon) => {
+    if (Math.cos(lon) > 0.35 && Math.abs(lat) < 1.0) return 300;
+    if (Math.cos(lon) > -0.5 && Math.abs(lat) < 1.15) return -120;
+    return -4000;
+  });
+  const levels = sigmaInterfaces('bl48');
+  const oceanOpts = { everySteps: 1, iceDrift: false, biology: true };
+  const cpu = createModel(new Grid(N), { topography: shelfRiverTopography, levels, ocean: oceanOpts });
+  const gpu = await createGpuModel(new Grid(N), { topography: shelfRiverTopography, levels, ocean: oceanOpts });
+  try {
+    const C = cpu.mesh.nCells;
+    const init = initializeState(cpu, {});
+    for (let a = 0; a < init.length; a++) { cpu.state[a].set(init[a]); gpu.state[a].set(init[a]); }
+    for (let i = 0; i < C; i++) {
+      if (cpu.geography.land[i]) {
+        cpu.state[6][i] = 0;
+        gpu.state[6][i] = 0;
+        cpu.land.soil[i] = cpu.land.capacity(i) + 20;
+        if (cpu.land.deepWater) cpu.land.deepWater[i] = cpu.land.deepCapacity;
+      }
+    }
+    cpu.ocean.initialize(cpu.state[3], cpu.state[6]);
+    const savedLand = cpu.land.serialize();
+    cpu.land.load(savedLand, cpu.state[6], 0, cpu.state[3]);
+    gpu.load({ ocean: false });
+    gpu.ocean.load(cpu.ocean.serialize({ restart: true }), gpu.state[3], gpu.state[6]);
+    gpu.land.load(savedLand, gpu.state[6], 0, gpu.state[3]);
+
+    assert.ok(gpu.oceanEngine.layout.OD.RIVER !== undefined);
+    const wet = cpu.ocean.cellOcean;
+    const outlet = runoffOutlets(cpu.mesh, cpu.geography);
+    const shelfMask = new Uint8Array(C);
+    const mouthMask = new Uint8Array(C);
+    let shelfCount = 0, deepCount = 0, mouthCount = 0;
+    for (let i = 0; i < C; i++) {
+      if (wet[i]) {
+        if (cpu.ocean.D[i] < 300) { shelfMask[i] = 1; shelfCount++; }
+        if (cpu.ocean.D[i] > 350) deepCount++;
+      } else if (outlet[i] >= 0 && wet[outlet[i]]) {
+        if (!mouthMask[outlet[i]]) mouthCount++;
+        mouthMask[outlet[i]] = 1;
+      }
+    }
+    assert.ok(shelfCount > 0 && deepCount > 0 && mouthCount > 0, `shelf=${shelfCount} deep=${deepCount} mouth=${mouthCount}`);
+
+    for (let s = 0; s < 4; s++) {
+      cpu.step(DT);
+      await gpu.step(DT);
+    }
+    await gpu.sync();
+
+    let maxRunoff = 0;
+    for (let i = 0; i < C; i++) if (cpu.geography.land[i]) maxRunoff = Math.max(maxRunoff, cpu.land.runoff[i]);
+    assert.ok(maxRunoff > 0, `expected positive land runoff, got ${maxRunoff}`);
+
+    const oceanDown = await gpu.oceanEngine.download();
+    const riverAfter = await gpu.oceanEngine.readSection('RIVER');
+    for (let i = 0; i < C; i++) {
+      assert.equal(riverAfter[i], 0, `OD.RIVER not cleared at cell ${i}`);
+      assert.equal(cpu.ocean.river[i], 0, `CPU river not cleared at cell ${i}`);
+    }
+
+    const rNutrAll = stats(cpu.ocean.nutrients, oceanDown.nutrients, wet);
+    const rChlAll = stats(cpu.ocean.chlorophyll, oceanDown.chlorophyll, wet);
+    const rNutrShelf = stats(cpu.ocean.nutrients, oceanDown.nutrients, shelfMask);
+    const rChlShelf = stats(cpu.ocean.chlorophyll, oceanDown.chlorophyll, shelfMask);
+    const rNutrMouth = stats(cpu.ocean.nutrients, oceanDown.nutrients, mouthMask);
+    const rChlMouth = stats(cpu.ocean.chlorophyll, oceanDown.chlorophyll, mouthMask);
+    assert.ok(rNutrAll.rmsRel < 2e-3, `all nutrients rmsRel ${rNutrAll.rmsRel} max ${rNutrAll.maxDiff}`);
+    assert.ok(rChlAll.rmsRel < 2e-3, `all chlorophyll rmsRel ${rChlAll.rmsRel} max ${rChlAll.maxDiff}`);
+    assert.ok(rNutrShelf.rmsRel < 2e-3, `shelf nutrients rmsRel ${rNutrShelf.rmsRel} max ${rNutrShelf.maxDiff}`);
+    assert.ok(rChlShelf.rmsRel < 2e-3, `shelf chlorophyll rmsRel ${rChlShelf.rmsRel} max ${rChlShelf.maxDiff}`);
+    assert.ok(rNutrMouth.rmsRel < 2e-3, `mouth nutrients rmsRel ${rNutrMouth.rmsRel} max ${rNutrMouth.maxDiff}`);
+    assert.ok(rChlMouth.rmsRel < 2e-3, `mouth chlorophyll rmsRel ${rChlMouth.rmsRel} max ${rChlMouth.maxDiff}`);
+  } finally {
+    gpu.destroy();
   }
 });
