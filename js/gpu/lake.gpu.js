@@ -217,6 +217,8 @@ export const LAKE_DRAIN_WGSL = `      if (PH[PH_LAND + j] < -0.5) { let lakeInde
 `;
 export const LAKE_DRAIN_BIO_WGSL = `      if (PH[PH_LAND + j] < -0.5) { let lakeIndex = PH_LAKE + ${slot('pending')} * GC + j; let lp = PH[lakeIndex]; fresh -= lp * OD[O_DRAINW + p]; river += max(0.0, lp) * OD[O_DRAINW + p]; PH[lakeIndex] = 0.0; }
 `;
+export const LAKE_RIVER_WGSL = `    if (PH[PH_LAND + i] < -0.5) { let lakeIndex = PH_LAKE + ${slot('pending')} * GC + i; let lp = PH[lakeIndex]; liquid += max(0.0, lp); PH[lakeIndex] = 0.0; }
+`;
 
 export function lakeUpload(lake, C) {
   const out = new Float32Array(LAKE_SLOTS.length * C);

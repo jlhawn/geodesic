@@ -115,6 +115,9 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
       for (const name of aerNames) if (want.has(name)) out[name] = name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C);
     }
   }
+  if (want.has('riverDischarge')) {
+    out.riverDischarge = model.ocean && model.ocean.riverDischarge ? Float32Array.from(model.ocean.riverDischarge) : new Float32Array(C);
+  }
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;
   if (ocean) {
     for (const [name, values] of Object.entries({ sst: ocean.temperature, sss: ocean.surfaceSalinity, layerDepth: ocean.h1, thermocline: ocean.thermoclineDepth, ssh: ocean.eta, current: ocean.speed, upwelling: ocean.upwelling })) if (want.has(name) && (name !== 'upwelling' || memories)) out[name] = sea(values);

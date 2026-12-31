@@ -1,5 +1,6 @@
 import { divergence, gradient, curl, kineticEnergy, laplacianVelocity, cellVector } from '../dynamics/operators.module.js';
 import { createIceDrift, coverOf } from './iceDrift.module.js';
+import { buildRiverNetwork, RIVER_DEFAULTS } from './river.module.js';
 import { FREEZING_POINT, iceExchangeOptions, DEFAULT_ICE_EXCHANGE } from '../physics/ice.module.js';
 import { SEAWATER, seawaterDensity, thermalExpansion as expansionOf, halineContraction as contractionOf, labelTemperature, salinityForDensity, thermobaricSlope, inSituDensity } from './seawater.module.js';
 import { profileAt } from './climatology.module.js';
@@ -685,7 +686,7 @@ export function createOcean(mesh, {
   tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = true, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
   edgeTransport = 'kept', edgeThickness = 'upwind', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
   iceDrift = false, mixedLayerRestratification = true, eddyTracers = 'donor', iceExchange = DEFAULT_ICE_EXCHANGE,
-  brinePlume = false, thermobaric = false, thermobaricStability = false, biology = false, icebergMelt = false,
+  brinePlume = false, thermobaric = false, thermobaricStability = false, biology = false, icebergMelt = false, riverRouting = false,
 } = {}) {
   const {
     nCells: C, nEdges: E, nVertices: V, maxEdgesOnEdge, nEdgesOnEdge, edgesOnEdge, weightsOnEdge,
@@ -696,6 +697,7 @@ export function createOcean(mesh, {
   if (penetration !== null && !JERLOV[penetration]) throw new Error(`penetration is one of ${Object.keys(JERLOV).join(', ')} or null, not ${penetration}`);
   if (typeof biology !== 'boolean') throw new Error(`biology is true or false, not ${biology}`);
   if (typeof icebergMelt !== 'boolean') throw new Error(`icebergMelt is true or false, not ${icebergMelt}`);
+  if (typeof riverRouting !== 'boolean') throw new Error(`riverRouting is true or false, not ${riverRouting}`);
   if (vertical !== 'hybrid') throw new Error(`the ocean's vertical coordinate is 'hybrid'; a saved slab ocean is converted on load, not run (vertical ${vertical})`);
   if (langmuir !== 0 && !(langmuir >= 1)) throw new Error(`langmuir caps a factor of at least 1, so it is 0 or at least 1, not ${langmuir}`);
   if (!ROTATION_LIMITS.includes(rotationLimit)) throw new Error(`rotationLimit is one of ${ROTATION_LIMITS.join(', ')}, not ${rotationLimit}`);
@@ -749,6 +751,7 @@ export function createOcean(mesh, {
   const { water, cellOcean, shelf, cellOpen, draft } = oceanCells(C, geography);
   const edgeOcean = water ? water.edgeOcean : new Uint8Array(E).fill(1);
   const outlet = runoffOutlets(mesh, geography);
+  const riverNet = riverRouting ? buildRiverNetwork(mesh, geography) : null;
   const bed = bathymetry ? Float64Array.from(bathymetry, (d, i) => (cellOcean[i] ? d : 0)) : bathymetryFrom(mesh, water, { minimumDepth, flatDepth });
   const { D, sillEdge } = restingColumns(mesh, bed, draft, edgeOcean, edgeSill === undefined ? (water ? water.edgeSill ?? null : null) : edgeSill, sillFloor);
   const shelfEdge = Float64Array.from({ length: E }, (_, e) => 0.5 * (shelf[mesh.cellsOnEdge[2 * e]] + shelf[mesh.cellsOnEdge[2 * e + 1]])), hasShelves = shelf.some((s) => s);
@@ -768,6 +771,7 @@ export function createOcean(mesh, {
   let seaCover = null, seaShortwave = null;
   let seaWater = turbulent ? new Float64Array(C) : null, seaConductance = turbulent ? new Float64Array(C) : null, pendingHeld = null;
   const nutrients = biology ? shared('nutrients', C) : null, chlorophyll = biology ? shared('chlorophyll', C) : null, river = biology ? shared('river', C) : null;
+  const riverStorage = riverRouting ? shared('riverStorage', C) : null, riverDischarge = riverRouting ? shared('riverDischarge', C) : null, riverOut = riverRouting ? new Float64Array(C) : null;
   const drift = iceDrift ? createIceDrift(mesh, iceDrift, { cellOpen, edgeOcean, waterDensity: rho0, iceDensity, gravity: g, previousVolume, beyond, limited: limitedEdgeValue }) : null;
   const capacity = shared('capacity', C);
   if (!adopting) capacity.fill(rhoCp * table.depths[1]);
@@ -1733,6 +1737,41 @@ export function createOcean(mesh, {
    */
   function accumulate(evaporation, rain, dt, runoff = null, discharge = null) {
     for (let i = 0; i < C; i++) if (cellOpen[i]) fresh[i] += (evaporation ? evaporation[i] * dt : 0) - (rain ? rain[i] : 0);
+    if (riverRouting) {
+      if (discharge) for (let j = 0; j < C; j++) if (!cellOpen[j] && discharge[j] > 0 && outlet[j] >= 0) {
+        const calv = discharge[j] * areaCell[j] / areaCell[outlet[j]];
+        fresh[outlet[j]] -= calv;
+        calved[outlet[j]] += calv;
+      }
+      const { next: rNext, rate: rRate, upStart, upCells } = riverNet;
+      const invRho = 1 / RIVER_DEFAULTS.waterDensity;
+      for (let j = 0; j < C; j++) {
+        if (!cellOpen[j] && rNext[j] >= 0 && rNext[j] !== j) {
+          const out = riverStorage[j] * (1 - Math.exp(-rRate[j] * dt));
+          riverOut[j] = out;
+          if (dt > 0) riverDischarge[j] = out / dt;
+        } else {
+          riverOut[j] = 0;
+          riverDischarge[j] = 0;
+        }
+      }
+      for (let j = 0; j < C; j++) {
+        let inflow = 0;
+        for (let p = upStart[j]; p < upStart[j + 1]; p++) inflow += riverOut[upCells[p]];
+        if (!cellOpen[j] && rNext[j] >= 0 && rNext[j] !== j) {
+          const dRun = runoff ? runoff[j] : 0;
+          const dShed = discharge ? Math.max(0, discharge[j]) : 0;
+          const liquid = Math.max(0, dRun - dShed);
+          if (dRun < 0 && outlet[j] >= 0) fresh[outlet[j]] -= dRun * areaCell[j] / areaCell[outlet[j]];
+          riverStorage[j] = Math.max(0, riverStorage[j] - riverOut[j] + inflow + liquid * areaCell[j] * invRho);
+        } else if (cellOpen[j] && inflow > 0) {
+          const mouthKg = inflow * RIVER_DEFAULTS.waterDensity / areaCell[j];
+          fresh[j] -= mouthKg;
+          if (biology) river[j] += mouthKg;
+        }
+      }
+      return;
+    }
     if (runoff) for (let j = 0; j < C; j++) if (!cellOpen[j] && runoff[j] !== 0 && outlet[j] >= 0) fresh[outlet[j]] -= runoff[j] * areaCell[j] / areaCell[outlet[j]];
     if (discharge) for (let j = 0; j < C; j++) if (!cellOpen[j] && discharge[j] > 0 && outlet[j] >= 0) calved[outlet[j]] += discharge[j] * areaCell[j] / areaCell[outlet[j]];
     if (biology && runoff) for (let j = 0; j < C; j++) if (!cellOpen[j] && outlet[j] >= 0 && cellOpen[outlet[j]]) {
@@ -1980,6 +2019,7 @@ export function createOcean(mesh, {
     pendingHeld = null;
     u.fill(0); eta.fill(0); fresh.fill(0); calved.fill(0); buoyancyLoss.fill(0);
     if (biology) river.fill(0);
+    if (riverRouting) { riverStorage.fill(0); riverDischarge.fill(0); }
     if (restrat) mleDepths.fill(0);
     if (drift) drift.reset();
     measureIce(ice, concentration, previousVolume);
@@ -2216,6 +2256,7 @@ export function createOcean(mesh, {
     for (let i = 0; i < C; i++) { iced[i] = ice[i] > 0 ? 1 : 0; T0[i] = cellOcean[i] ? Q[i] / h[i] : surfaceTAt(i); S0[i] = cellOcean[i] ? W[i] / h[i] : referenceS; previousT0[i] = T0[i]; capacity[i] = rhoCp * Math.max(h[i], 1); }
     fresh.fill(0); calved.fill(0); buoyancyLoss.fill(0); penetrated.fill(0);
     if (biology) river.fill(0);
+    if (riverRouting) { riverStorage.fill(0); riverDischarge.fill(0); }
     if (drift) drift.reset();
     layerDensitiesAll();
     mixedDepthsAll();
@@ -2224,6 +2265,10 @@ export function createOcean(mesh, {
         nutrients.set(saved.nutrients);
         chlorophyll.set(saved.chlorophyll);
       } else initBiology();
+    }
+    if (riverRouting) {
+      if (saved.riverStorage && saved.riverStorage.length === C) riverStorage.set(saved.riverStorage); else riverStorage.fill(0);
+      if (saved.riverDischarge && saved.riverDischarge.length === C) riverDischarge.set(saved.riverDischarge); else riverDischarge.fill(0);
     }
     publishTransmission();
     if (restartable(saved)) {
@@ -2266,13 +2311,14 @@ export function createOcean(mesh, {
       flux: seaFlux ? copy(seaFlux) : new Float64Array(C),
       ...(turbulent ? { iceWater: copy(seaWater), iceConductance: copy(seaConductance) } : {}),
       ...(biology ? { nutrients: copy(nutrients), chlorophyll: copy(chlorophyll) } : {}),
+      ...(riverRouting ? { riverStorage: copy(riverStorage), riverDischarge: copy(riverDischarge) } : {}),
     };
   }
 
   function serialize({ restart = false } = {}) {
     const Tall = new Array(L * C), Sall = new Array(L * C);
     for (let n = 0; n < L * C; n++) { const hh = Math.max(EPS, h[n]); Tall[n] = Q[n] / hh; Sall[n] = W[n] / hh; }
-    const fields = { h: Array.from(h), u: Array.from(u), T: Tall, S: Sall, eta: Array.from(eta), densities: Array.from(labels), vertical, generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(thermobaric ? { shelfLoadThermobaric: true } : {}), shelfMelted: Array.from(shelfMelted), shelfDraw: Array.from(shelfDraw) } : {}), ...(biology ? { nutrients: Array.from(nutrients), chlorophyll: Array.from(chlorophyll) } : {}) };
+    const fields = { h: Array.from(h), u: Array.from(u), T: Tall, S: Sall, eta: Array.from(eta), densities: Array.from(labels), vertical, generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(thermobaric ? { shelfLoadThermobaric: true } : {}), shelfMelted: Array.from(shelfMelted), shelfDraw: Array.from(shelfDraw) } : {}), ...(biology ? { nutrients: Array.from(nutrients), chlorophyll: Array.from(chlorophyll) } : {}), ...(riverRouting ? { riverStorage: Array.from(riverStorage), riverDischarge: Array.from(riverDischarge) } : {}) };
     return restart ? { ...fields, ...restartArrays() } : { ...fields, ...(turbulent ? { iceWater: Float64Array.from(seaWater), iceConductance: Float64Array.from(seaConductance) } : {}) };
   }
 
@@ -2339,7 +2385,7 @@ export function createOcean(mesh, {
     layerDensitiesAll();
     for (let i = 0; i < C; i++) { thermoclineDepth[i] = cellOcean[i] ? thermocline(i) : NaN; const n = wettedLayer(h, L, C, i, 0); surfaceSalinity[i] = h[n] > 0 ? W[n] / h[n] : NaN; }
     const layerT = (k, i) => (k === 0 ? T0[i] : Q[at(k, i)] / h[at(k, i)]);
-    return { h1: mixedDepths, T1: T0, S1: S0, surfaceSalinity, u1: u.subarray(0, E), eta, thermoclineDepth, ...(biology ? { chlorophyll, nutrients } : {}), ...depthFields(mesh, L, { h, u, temperature: layerT, cellOcean }, depth, { thin: 0, upwellingDepth: null }), upwelling: upwellingAt(depth, upwellingDepth) };
+    return { h1: mixedDepths, T1: T0, S1: S0, surfaceSalinity, u1: u.subarray(0, E), eta, thermoclineDepth, ...(biology ? { chlorophyll, nutrients } : {}), ...(riverRouting ? { riverDischarge } : {}), ...depthFields(mesh, L, { h, u, temperature: layerT, cellOcean }, depth, { thin: 0, upwellingDepth: null }), upwelling: upwellingAt(depth, upwellingDepth) };
   }
 
   function diagnostics() {
@@ -2375,5 +2421,5 @@ export function createOcean(mesh, {
     if (seaIce && !!seaIce.turbulent !== turbulent) throw new Error(`the ocean's iceExchange is ${transfer.mode} and the sea ice's is ${seaIce.iceExchange.mode}`);
     if (turbulent && seaIce) { seaWater = seaIce.waterHeat; seaConductance = seaIce.conductance; }
     if (drift) drift.attach(seaIce);
-  }, useShortwave(sw) { seaShortwave = sw; }, biology, nutrients, chlorophyll, river, icebergMelt, bergWeight, shelfAndCalving, iceDrift: drift, advance, accumulate, meltCalved, melted, meltBase, shelfMelted, shelfDraw, shelfBudget, initialize, load, serialize, restartArrays, diagnostics, fields, foldUpwelling, setStress, readSurface, salt, writeSurface, phases, eddyTransport, rhoCp, edgeOcean, cellOcean, densities: rho, shared: sharedBuffers, vertical, generator, table, mixedDepths, boundaryDepths, isoKappa, viscosity, layerRho, regrid, columnPhysics, regridTargets, regridEdges, regridCells, columnCells, columnEdges, prepareCells, prepareEdges, rescaleCells, shiftEdges, eddyEdges, eddyCells, eddyApply, restratCells: restrat ? restratCells : undefined, restratification: restrat, restratScale, mleDepths, mleThickness, mleBuoyancy, mleUstar, baroPrep, baroCoriolis, baroEdges, baroCells, iceExchange: transfer, iceConductance, holdWater };
+  }, useShortwave(sw) { seaShortwave = sw; }, biology, nutrients, chlorophyll, river, riverRouting, riverNetwork: riverNet, riverStorage, riverDischarge, icebergMelt, bergWeight, shelfAndCalving, iceDrift: drift, advance, accumulate, meltCalved, melted, meltBase, shelfMelted, shelfDraw, shelfBudget, initialize, load, serialize, restartArrays, diagnostics, fields, foldUpwelling, setStress, readSurface, salt, writeSurface, phases, eddyTransport, rhoCp, edgeOcean, cellOcean, densities: rho, shared: sharedBuffers, vertical, generator, table, mixedDepths, boundaryDepths, isoKappa, viscosity, layerRho, regrid, columnPhysics, regridTargets, regridEdges, regridCells, columnCells, columnEdges, prepareCells, prepareEdges, rescaleCells, shiftEdges, eddyEdges, eddyCells, eddyApply, restratCells: restrat ? restratCells : undefined, restratification: restrat, restratScale, mleDepths, mleThickness, mleBuoyancy, mleUstar, baroPrep, baroCoriolis, baroEdges, baroCells, iceExchange: transfer, iceConductance, holdWater };
 }

@@ -1432,6 +1432,10 @@ ${shader.fragmentShader.replace('#include <map_fragment>', `#include <map_fragme
     } else flare.group.visible = false;
     renderer.render(scene, camera);
     if (flare.group.visible) renderer.render(flareScene, flareCamera);
+    for (const mat of projectedMaterials) {
+      const sh = mat.userData.shader;
+      if (sh && sh.uniforms.uRiverTime) sh.uniforms.uRiverTime.value = performance.now() * 0.001;
+    }
   }
   requestAnimationFrame(render);
 
@@ -1922,6 +1926,153 @@ uniform float uReferenceSpeed;
     };
   }
 
+  function addRiverLayer({ opacity = 0.92, minDischarge = 400 } = {}) {
+    const dischargeData = new Float32Array(width * height);
+    const dischargeTexture = cellTexture(dischargeData, THREE.RedFormat, THREE.FloatType);
+    const uniforms = {
+      uRiverDischarge: { value: dischargeTexture },
+      uRiverMin: { value: minDischarge },
+      uRiverWidth: { value: 0.005 },
+      uRiverTime: { value: 0 },
+    };
+    const riverMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+    projectMaterial(riverMaterial, 0.009, {
+      uniforms,
+      head: `
+uniform sampler2D uRiverDischarge;
+uniform float uRiverMin;
+uniform float uRiverWidth;
+attribute float riverCell;
+attribute vec3 riverSide;
+attribute vec2 riverUv;
+varying float vRiverAcross;
+varying float vRiverAlong;
+varying float vRiverStrength;
+varying float vRiverVis;
+`,
+      source: `
+  vec2 uvOwn = (vec2(mod(cellIndex, uTexSize.x), floor(cellIndex / uTexSize.x)) + 0.5) / uTexSize;
+  vec2 uvEnd = (vec2(mod(riverCell, uTexSize.x), floor(riverCell / uTexSize.x)) + 0.5) / uTexSize;
+  float qOwn = texture2D(uRiverDischarge, uvOwn).r;
+  float qEnd = texture2D(uRiverDischarge, uvEnd).r;
+  float qDraw = max(qOwn, qEnd);
+  float vis = smoothstep(uRiverMin, uRiverMin * 4.0, qOwn);
+  float w = vis * uRiverWidth * clamp(pow(max(qDraw, 1.0) / 15000.0, 0.34), 0.16, 2.2);
+  sourcePos = position + riverSide * w;
+  vRiverAcross = riverUv.x;
+  vRiverAlong = riverUv.y;
+  vRiverStrength = clamp(log(max(qDraw, 1.0) / max(uRiverMin, 1.0)) / log(150000.0 / max(uRiverMin, 1.0)), 0.0, 1.0);
+  vRiverVis = vis;
+`,
+    });
+    const project = riverMaterial.onBeforeCompile;
+    riverMaterial.onBeforeCompile = (shader) => {
+      project(shader);
+      shader.fragmentShader = `
+uniform float uRiverTime;
+varying float vRiverAcross;
+varying float vRiverAlong;
+varying float vRiverStrength;
+varying float vRiverVis;
+` + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+  if (vRiverVis < 0.01) discard;
+  float across = abs(vRiverAcross);
+  float edge = 1.0 - smoothstep(0.50, 1.0, across);
+  float core = 1.0 - smoothstep(0.0, 0.55, across);
+  float shimmer = 0.88 + 0.14 * sin(vRiverAlong * 18.849556 - uRiverTime * 3.0);
+  vec3 bankColor = vec3(0.08, 0.44, 0.88);
+  vec3 midColor = vec3(0.24, 0.78, 1.0);
+  vec3 coreColor = vec3(0.74, 0.96, 1.0);
+  vec3 col = mix(bankColor, midColor, 0.35 + 0.65 * vRiverStrength);
+  col = mix(col, coreColor, core * (0.25 + 0.55 * vRiverStrength));
+  diffuseColor.rgb = col * shimmer;
+  diffuseColor.a *= vRiverVis * edge * (0.65 + 0.35 * vRiverStrength);
+  if (diffuseColor.a < 0.01) discard;`);
+    };
+    const riverGeometry = new THREE.BufferGeometry();
+    riverGeometry.setDrawRange(0, 0);
+    const riverMesh = new THREE.Mesh(riverGeometry, riverMaterial);
+    riverMesh.frustumCulled = false;
+    riverMesh.visible = false;
+    riverMesh.renderOrder = 2;
+    scene.add(riverMesh);
+
+    function setNetwork(next) {
+      let count = 0;
+      for (let i = 0; i < cellCounter; i++) {
+        const j = next[i];
+        if (j >= 0 && j !== i) count++;
+      }
+      const verts = 6 * count;
+      const pos = new Float32Array(3 * verts);
+      const cellIdx = new Float32Array(verts);
+      const rivCell = new Float32Array(verts);
+      const side = new Float32Array(3 * verts);
+      const uv = new Float32Array(2 * verts);
+      const lift = 1.0032;
+      let v = 0;
+      let meanRadius = 0;
+      for (let i = 0; i < cellCounter; i++) meanRadius += cellRadius[i];
+      meanRadius /= Math.max(1, cellCounter);
+      uniforms.uRiverWidth.value = Math.max(0.002, Math.min(0.012, 0.42 * meanRadius));
+
+      for (let i = 0; i < cellCounter; i++) {
+        const j = next[i];
+        if (j < 0 || j === i) continue;
+        let ax = centerData[3 * i], ay = centerData[3 * i + 1], az = centerData[3 * i + 2];
+        const ar = Math.hypot(ax, ay, az) || 1;
+        ax /= ar; ay /= ar; az /= ar;
+        let bx = centerData[3 * j], by = centerData[3 * j + 1], bz = centerData[3 * j + 2];
+        const br = Math.hypot(bx, by, bz) || 1;
+        bx /= br; by /= br; bz /= br;
+        const dx = bx - ax, dy = by - ay, dz = bz - az;
+        let sx = ay * dz - az * dy, sy = az * dx - ax * dz, sz = ax * dy - ay * dx;
+        const sr = Math.hypot(sx, sy, sz);
+        if (sr < 1e-8) continue;
+        sx /= sr; sy /= sr; sz /= sr;
+        const endCell = next[j] === j ? i : j;
+        const pts = [
+          [ax * lift, ay * lift, az * lift, i, -sx, -sy, -sz, -1, 0],
+          [ax * lift, ay * lift, az * lift, i, sx, sy, sz, 1, 0],
+          [bx * lift, by * lift, bz * lift, endCell, sx, sy, sz, 1, 1],
+          [ax * lift, ay * lift, az * lift, i, -sx, -sy, -sz, -1, 0],
+          [bx * lift, by * lift, bz * lift, endCell, sx, sy, sz, 1, 1],
+          [bx * lift, by * lift, bz * lift, endCell, -sx, -sy, -sz, -1, 1],
+        ];
+        for (const p of pts) {
+          pos[3 * v] = p[0]; pos[3 * v + 1] = p[1]; pos[3 * v + 2] = p[2];
+          cellIdx[v] = i;
+          rivCell[v] = p[3];
+          side[3 * v] = p[4]; side[3 * v + 1] = p[5]; side[3 * v + 2] = p[6];
+          uv[2 * v] = p[7]; uv[2 * v + 1] = p[8];
+          v++;
+        }
+      }
+      riverGeometry.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, 3 * v), 3));
+      riverGeometry.setAttribute('cellIndex', new THREE.BufferAttribute(cellIdx.subarray(0, v), 1));
+      riverGeometry.setAttribute('riverCell', new THREE.BufferAttribute(rivCell.subarray(0, v), 1));
+      riverGeometry.setAttribute('riverSide', new THREE.BufferAttribute(side.subarray(0, 3 * v), 3));
+      riverGeometry.setAttribute('riverUv', new THREE.BufferAttribute(uv.subarray(0, 2 * v), 2));
+      riverGeometry.setDrawRange(0, v);
+      riverGeometry.computeBoundingSphere();
+    }
+
+    function update(discharge, { minDischarge: minQ = minDischarge } = {}) {
+      dischargeData.fill(0);
+      const n = Math.min(cellCounter, discharge.length);
+      for (let i = 0; i < n; i++) dischargeData[i] = discharge[i] > 0 ? discharge[i] : 0;
+      dischargeTexture.needsUpdate = true;
+      uniforms.uRiverMin.value = minQ;
+    }
+
+    return {
+      setNetwork,
+      update,
+      setVisible(visible) { riverMesh.visible = visible; },
+      dispose() { scene.remove(riverMesh); riverGeometry.dispose(); riverMaterial.dispose(); dischargeTexture.dispose(); },
+    };
+  }
+
   function canonicalQuaternion(lat, lon) {
     const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(lat));
     const spin = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -THREE.MathUtils.degToRad(lon));
@@ -1954,6 +2105,7 @@ uniform float uReferenceSpeed;
       }
     },
     addArrowLayer,
+    addRiverLayer,
     addContourLayer,
     addGraticuleLayer,
     addSegmentLayer,

@@ -12,6 +12,7 @@ import { Stats } from "./stats.module.js";
 import { pickDevice, isMobileBrowser, probeN, PROBE_VERSION, DESKTOP_MAX_N, MOBILE_MAX_N } from "./deviceChoice.module.js";
 import { defaultRunFor } from "./defaultRun.module.js";
 import { CLOUD_RANGES, CLOUD_OPACITY_PATH } from "./frames.module.js";
+import { buildRiverNetworkFromGrid, accumulateDiagnosticDischarge } from "./ocean/river.module.js";
 
 const WIND_MAX = { surface: 25, 1000: 30, 850: 40, 700: 40, 500: 50, 250: 70, 70: 100, 10: 150 };
 const VERTICAL_MAX = { surface: 10, 1000: 3, 850: 10, 700: 10, 500: 10, 250: 10, 70: 3, 10: 1 };
@@ -182,7 +183,7 @@ const PALETTES = {
  */
 const PHONE = matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
 
-const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
+const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, rivers: 'off', graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
 
 /*
  * The contour row draws isobars of surface pressure at the surface and
@@ -226,7 +227,7 @@ function applyOverrides(settings, overrides) {
     let value = overrides[key];
     if (typeof DEFAULTS[key] === 'number') { if (Number(value) >= 0 && (Number(value) > 0 || key === 'sun' || key === 'ambient' || key === 'frame')) settings[key] = Number(value); continue; }
     if (key === 'overlay') value = OVERLAY_ALIASES[value] ?? value;
-    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
+    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' || key === 'rivers' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
     if (known) settings[key] = value;
   }
   reconcile(settings);
@@ -437,7 +438,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   const shownDepth = () => latest?.depth ?? activeDepth();
   const depthLabel = (depth) => (depth === 'surface' ? 'Surface' : `${depth} m`);
   const recent = { level: 850, depth: 200 };
-  let latest = null, grid = null, viewer = null, particles = null, arrows = null, isobars = null, graticule = null, coast = null, highlight = null, rgb = null, running = !paused, animatedSource = null, seaCells = null;
+  let latest = null, grid = null, viewer = null, particles = null, arrows = null, isobars = null, graticule = null, coast = null, highlight = null, rivers = null, riverNet = null, riverFlow = null, riverCellArea = null, rgb = null, running = !paused, animatedSource = null, seaCells = null;
   let cells = null, centres = null, selected = -1, hoverTip = null, neighbours = null, surface = null;
   let geographyFields = {}, hasLand = false;
   const clock = [];
@@ -536,6 +537,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     isobars = viewer.addContourLayer({ opacity: 0.25 });
     graticule = viewer.addGraticuleLayer({ opacity: 0.25 });
     coast = viewer.addSegmentLayer({ opacity: 0.6 });
+    rivers = viewer.addRiverLayer({ opacity: 0.92 });
     highlight = viewer.addSegmentLayer({ color: 0xffe8a0, opacity: 1 });
     cells = [...grid];
     centres = new Float32Array(3 * cells.length);
@@ -551,7 +553,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   function teardown() {
     if (particles) particles.dispose();
     if (viewer) viewer.dispose();
-    particles = viewer = arrows = isobars = graticule = coast = highlight = null;
+    particles = viewer = arrows = isobars = graticule = coast = rivers = highlight = null;
+    riverNet = riverFlow = riverCellArea = null;
     cells = centres = null; selected = -1;
   }
 
@@ -780,6 +783,33 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (field) isobars.update(field, Number(settings[isolines.setting]));
   }
 
+  function paintRivers() {
+    if (!rivers) return;
+    const on = settings.rivers === 'on' && hasLand && !!riverNet;
+    rivers.setVisible(on);
+    if (!on || !latest) return;
+    const raw = latest.riverDischarge;
+    let hasPrognostic = false;
+    if (raw) {
+      for (let i = 0; i < raw.length; i++) if (raw[i] > 1) { hasPrognostic = true; break; }
+    }
+    if (hasPrognostic) {
+      riverFlow = raw;
+    } else if (latest.soil && riverCellArea) {
+      const C = riverCellArea.length;
+      const proxy = new Float32Array(C);
+      const rain = latest.rain, soil = latest.soil, land = latest.land;
+      for (let i = 0; i < C; i++) {
+        if (!land || !land[i]) continue;
+        const wet = Math.max(0, Math.min(1, (soil[i] - 120) / 420));
+        const r = rain ? Math.max(0, rain[i]) / 10800 : 0;
+        proxy[i] = wet * wet * 1.4e-5 + 0.35 * wet * r;
+      }
+      riverFlow = accumulateDiagnosticDischarge(riverNet, riverCellArea, proxy, riverFlow);
+    }
+    if (riverFlow) rivers.update(riverFlow);
+  }
+
   function fillSelect(select, items, value) {
     const entries = items.map((item) => (Array.isArray(item) ? item : [item, item]));
     const sig = entries.map(([v, label]) => `${v}=${label}`).join('\n');
@@ -868,6 +898,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('ambientSlider').value = String(Math.sqrt(settings.ambient / LIGHT_MAX.ambient));
     document.getElementById('frameSlider').value = String(settings.frame);
     for (const id of ['isolineLabel', 'isolineOptions']) document.getElementById(id).classList.toggle('hidden', settings.view !== 'atmosphere');
+    for (const id of ['riversLabel', 'riversOptions']) document.getElementById(id).classList.toggle('hidden', !hasLand);
     document.getElementById('animateLabel').textContent = settings.view === 'ocean' ? 'Current animation' : 'Wind animation';
     document.getElementById('isolineLabel').textContent = isolines.label;
     document.getElementById('isolineUnit').textContent = isolines.unit;
@@ -897,6 +928,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     paintOverlay();
     paintWind();
     paintIsobars();
+    paintRivers();
     paintGraticule();
     refreshTip();
     if (coast) coast.setVisible(hasLand && settings.view !== 'space');
@@ -967,6 +999,10 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       if (settings.isobars === 'on') fields.add(isolinesFor(activeLevel()).subscribe);
       if (settings.view === 'atmosphere' && HEIGHT_OVERLAYS.has(settings.overlay) && activeLevel() !== 'surface') fields.add('ps');
     }
+    if (settings.rivers === 'on') {
+      fields.add('riverDischarge');
+      if (!ready?.options?.ocean?.riverRouting) { fields.add('soil'); fields.add('rain'); }
+    }
     return { level: activeLevel(), depth: activeDepth(), fields: [...fields].sort(), diagnostics: modelShown() };
   }
   let subscribed = '';
@@ -1023,6 +1059,11 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     }
     if (overlay && overlay.field === 'meltPond' && value !== null && !Number.isNaN(value) && latest.concentration && latest.concentration.length > selected) {
       text = `${overlay.label}: ${value.toFixed(0)}% (ice ${(100 * latest.concentration[selected]).toFixed(0)}%)`;
+    }
+    if (settings.rivers === 'on' && riverFlow && riverFlow.length > selected && riverFlow[selected] >= 100) {
+      const q = riverFlow[selected];
+      const qText = q >= 1000 ? `${Math.round(q).toLocaleString()} m³/s` : `${q.toFixed(0)} m³/s`;
+      text = text === 'no overlay' ? `River flow: ${qText}` : `${text} · river ${qText}`;
     }
     return `<div class="value">${text}</div><div>${positionText(selected)}</div>`;
   }
@@ -1121,7 +1162,15 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       geographyFields = hasLand ? { land: message.land, landFraction: message.landFraction, elevation: message.elevation } : {};
       seaCells = hasLand ? Uint8Array.from(message.land, (l) => 1 - l) : null;
       viewer.updateTerrain(hasLand ? message.elevation : null);
-      if (hasLand) coast.set(message.coast, message.coastCells);
+      if (hasLand) {
+        coast.set(message.coast, message.coastCells);
+        riverNet = buildRiverNetworkFromGrid(centres, neighbours, message.land, message.elevation, EARTH_RADIUS);
+        riverCellArea = new Float64Array(cells.length).fill(4 * Math.PI * EARTH_RADIUS * EARTH_RADIUS / cells.length);
+        riverFlow = null;
+        rivers.setNetwork(riverNet.next);
+      } else {
+        riverNet = riverFlow = riverCellArea = null;
+      }
       slopesUploaded = false;
       if (settings.view !== 'space' && !overlayAvailable(settings.overlay)) {
         settings.overlay = MODE_DEFAULT_OVERLAY[settings.view];

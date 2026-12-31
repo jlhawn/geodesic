@@ -70,6 +70,7 @@ export const FIELDS = {
   canopyWater: 'rainwater intercepted on vegetation canopy, kg/m²',
   chlorophyll: 'surface ocean phytoplankton chlorophyll concentration, mg/m³',
   nutrients: 'surface ocean normalized nutrient concentration, 0 to 1',
+  riverDischarge: 'routed river volumetric discharge along the drainage network, m³/s',
 };
 
 export const LEVEL_FIELDS = new Set(['temperature', 'height', 'humidity', 'speed', 'wind', 'dewPoint', 'wetBulb', 'misery', 'vertical']);

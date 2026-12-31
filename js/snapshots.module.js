@@ -71,7 +71,7 @@ export const startOptions = (saved, given) => {
   return options;
 };
 
-const FRONTIER_OCEAN = ['brinePlume', 'thermobaric', 'thermobaricStability', 'biology', 'icebergMelt'];
+const FRONTIER_OCEAN = ['brinePlume', 'thermobaric', 'thermobaricStability', 'biology', 'icebergMelt', 'riverRouting'];
 const FRONTIER_ICE = ['categories', 'meltPonds', 'iceLight', 'pondV2', 'thinAlbedoCurve'];
 const FRONTIER_LAND = ['forestResistance', 'grassResistance', 'canopyInterception'];
 const pickKeys = (obj, keys) => (obj && typeof obj === 'object' ? Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]])) : {});
