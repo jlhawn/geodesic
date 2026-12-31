@@ -230,7 +230,7 @@ export function createBoundaryLayer(mesh, core, {
   dragCoefficient = SEA_DRAG, dragCoefficients = null, heatCoefficients = null, surfaceBuoyancy: givenBuoyancy = null, implicitDrag = false, gustiness = 3, surfaceWind = null, seaFlow = null, richardsonCritical = 0.5, vonKarman = 0.4, searchTop = 0.5, stability = true, land = null, openSea = null, seaHumidity = 1, deckTop = null, deckGate = null, deckLayer = null, deckShare = null, deckEntrainment = null, deckEntrain = false, stratiform = null, buffers = null,
   entrainment: entrainmentOptions = {}, turbulence = 'moist', cloudTop: cloudTopOptions = {}, longwave = null, latentHeat = LATENT_HEAT, formDrag = null,
   countergradient = 0, surfaceHeat = null, surfaceEvaporation = null, velocityScale = 'holtslagBoville',
-  diagnoseFirst = DIAGNOSE_FIRST, depositedHeat = null, depositedWater = null, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2, virtualDensity = false,
+  diagnoseFirst = DIAGNOSE_FIRST, depositedHeat = null, depositedWater = null, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2, momentumPrandtl = false, virtualDensity = false,
 } = {}) {
   if (turbulence !== 'moist' && turbulence !== 'dry') throw new Error(`turbulence must be 'moist' or 'dry', not ${turbulence}`);
   if (typeof diagnoseFirst !== 'boolean') throw new Error(`boundaryLayer.diagnoseFirst is true or false, not ${JSON.stringify(diagnoseFirst)}`);
@@ -241,6 +241,7 @@ export function createBoundaryLayer(mesh, core, {
   if (profileHeight !== 'midpoint' && profileHeight !== 'ground') throw new Error(`profileHeight must be 'midpoint' or 'ground', not ${profileHeight}`);
   if (stableProfile !== 'flat' && stableProfile !== 'holtslagBoville') throw new Error(`stableProfile must be 'flat' or 'holtslagBoville', not ${stableProfile}`);
   if (!(prandtlCoefficient >= 0)) throw new Error(`prandtlCoefficient must be 0 or more, not ${prandtlCoefficient}`);
+  if (typeof momentumPrandtl !== 'boolean') throw new Error(`boundaryLayer.momentumPrandtl is true or false, not ${JSON.stringify(momentumPrandtl)}`);
   if (!(countergradient >= 0)) throw new Error(`countergradient must be 0 or more, not ${countergradient}`);
   if (countergradient > 0 && givenBuoyancy && !(surfaceHeat && surfaceEvaporation)) throw new Error('countergradient with surfaceBuoyancy needs the surfaceHeat and surfaceEvaporation it was made from');
   const { efficiency, shear, cap, jumpFloor, shearOnset, evaporativeEnhancement, maximumEfficiency, taper: tapered, jumpLayers, subsidence: subsiding } = { ...ENTRAINMENT_DEFAULTS, ...entrainmentOptions };
@@ -405,6 +406,7 @@ export function createBoundaryLayer(mesh, core, {
       let scale = friction[i], prandtl = 1;
       if (stability && buoyancy > 0) scale = holtslag ? Math.cbrt(friction[i] ** 3 + 0.6 * buoyancy * profileDepth) : friction[i] * Math.pow(1 - 15 * Math.max(-2, -0.1 * profileDepth * vonKarman * buoyancy / friction[i] ** 3), 0.25);
       if (holtslag && stability && buoyancy > 0) prandtl = prandtlNumber(i, profileDepth, scale, buoyancy);
+      const mScale = momentumPrandtl && holtslag && stability && buoyancy > 0 && h > 0 ? neutralPrandtl(i, profileDepth, buoyancy) / prandtl : 1;
       let entrainK = -1;
       for (let k = kTop; k < bottom; k++) {
         const idx = k * C + i, below = idx + C;
@@ -414,8 +416,9 @@ export function createBoundaryLayer(mesh, core, {
         const diffusivity = profileDiffusivity(z + lift, profileDepth, scale, buoyancy, i);
         const rhoAbove = pi[i] * sigmaMid[k] / (R * theta[idx] * exnerLayer[idx]);
         const rhoBelow = pi[i] * sigmaMid[k + 1] / (R * theta[below] * exnerLayer[below]);
-        mixing[idx] = 0.5 * (rhoAbove + rhoBelow) * diffusivity / (zAbove - zBelow);
-        if (scalarMixing) scalarMixing[idx] = mixing[idx] * (1 / prandtl - 1);
+        const baseMixing = 0.5 * (rhoAbove + rhoBelow) * diffusivity / (zAbove - zBelow);
+        mixing[idx] = momentumPrandtl ? baseMixing * mScale : baseMixing;
+        if (scalarMixing) scalarMixing[idx] = baseMixing * (1 / prandtl - mScale);
       }
       if (nonlocal) layNonlocal(i, pi, theta, zb, h, scale / prandtl, buoyancy, lift);
       const open = deckGate ? Math.min(1, Math.max(0, (DECK_CLOSED - deckGate[i]) / (DECK_CLOSED - DECK_OPEN))) : 1;
@@ -435,8 +438,12 @@ export function createBoundaryLayer(mesh, core, {
     }
   }
 
+  function neutralPrandtl(i, h, buoyancy) {
+    return Math.pow(1 + 1.5 * vonKarman * buoyancy * h / friction[i] ** 3, -1 / 6);
+  }
+
   function prandtlNumber(i, h, mixed, buoyancy) {
-    return Math.pow(1 + 1.5 * vonKarman * buoyancy * h / friction[i] ** 3, -1 / 6) + prandtlCoefficient * vonKarman * 0.1 * Math.cbrt(buoyancy * h) / mixed;
+    return neutralPrandtl(i, h, buoyancy) + prandtlCoefficient * vonKarman * 0.1 * Math.cbrt(buoyancy * h) / mixed;
   }
 
   function profileLift(i) {
@@ -636,11 +643,13 @@ export function createBoundaryLayer(mesh, core, {
     let scale = friction[i], prandtl = 1;
     if (stability && buoyancy > 0 && h > 0) scale = holtslag ? Math.cbrt(friction[i] ** 3 + 0.6 * buoyancy * profileDepth) : friction[i] * Math.pow(1 - 15 * Math.max(-2, -0.1 * profileDepth * vonKarman * buoyancy / friction[i] ** 3), 0.25);
     if (holtslag && stability && buoyancy > 0 && h > 0) prandtl = prandtlNumber(i, profileDepth, scale, buoyancy);
+    const mScale = momentumPrandtl && holtslag && stability && buoyancy > 0 && h > 0 ? neutralPrandtl(i, profileDepth, buoyancy) / prandtl : 1;
     for (let k = kTop; k < bottom; k++) {
       const z = interfaceZ(k);
       let diffusivity = 0;
       if (z < h) diffusivity += profileDiffusivity(z + lift, profileDepth, scale, buoyancy, i);
-      if (scalarMixing && z < h) scalarMixing[k * C + i] = 0.5 * (density(pi, k, i, theta) + density(pi, k + 1, i, theta)) * diffusivity * (1 / prandtl - 1) / (geopotential[k * C + i] / g - geopotential[(k + 1) * C + i] / g);
+      if (scalarMixing && z < h) scalarMixing[k * C + i] = 0.5 * (density(pi, k, i, theta) + density(pi, k + 1, i, theta)) * diffusivity * (1 / prandtl - mScale) / (geopotential[k * C + i] / g - geopotential[(k + 1) * C + i] / g);
+      if (momentumPrandtl) diffusivity *= mScale;
       if (velocity > 0 && z > base0 && z < cloudTopZ) { const x = (z - base0) / layerDepth; diffusivity += profile * vonKarman * velocity * layerDepth * x * x * Math.sqrt(1 - x); }
       if (diffusivity > 0) mixing[k * C + i] = 0.5 * (density(pi, k, i, theta) + density(pi, k + 1, i, theta)) * diffusivity / (geopotential[k * C + i] / g - geopotential[(k + 1) * C + i] / g);
     }
@@ -774,7 +783,7 @@ export function createBoundaryLayer(mesh, core, {
 
   return {
     diagnose, mixColumn, mixEdges, mixing, depth, buoyancyFlux, friction, entrainment: entrainmentVelocity, regime, cloudLayer, mixingTop, cloudTopCooling, radiativeVelocity, decoupling, kTop, turbulence, implicitDrag, seaFlow, surfaceDrag, surfaceStress, stressReady, formRate, formStress, formDrag: formOptions,
-    countergradient, nonlocal, kinematicHeat, kinematicWater, velocityScale, scalarMixing, diagnoseFirst, surfaceExcess, profileHeight, stableProfile, prandtlCoefficient,
+    countergradient, nonlocal, kinematicHeat, kinematicWater, velocityScale, scalarMixing, diagnoseFirst, surfaceExcess, profileHeight, stableProfile, prandtlCoefficient, momentumPrandtl,
     shared: { mixing: mixingBuffer, depth: depthBuffer, buoyancyFlux: buoyancyBuffer, friction: frictionBuffer, entrainment: entrainmentBuffer, regime: regimeBuffer, cloudLayer: cloudLayerBuffer, mixingTop: mixingTopBuffer, cloudTopCooling: coolingBuffer, radiativeVelocity: velocityBuffer, decoupling: decouplingBuffer, surfaceDrag: surfaceDragBuffer, surfaceStress: stressBuffer, ...(formDrag ? { formRate: formRateBuffer, formStress: formStressBuffer } : {}), ...(nonlocal ? { nonlocal: nonlocalBuffer, kinematicFlux: kinematicBuffer } : {}), ...(scalarMixing ? { scalarMixing: scalarBuffer } : {}) },
   };
 }

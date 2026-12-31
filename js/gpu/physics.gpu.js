@@ -275,6 +275,7 @@ export function physicsConstants(o) {
   if (o.stratusIndex !== 'eis' && o.stratusIndex !== 'ectei') throw new Error(`stratusIndex must be 'eis' or 'ectei', not ${o.stratusIndex}`);
   if (!((o.countergradient ?? 0) >= 0)) throw new Error(`countergradient must be 0 or more, not ${o.countergradient}`);
   if (!['capped', 'holtslagBoville'].includes(o.velocityScale ?? 'holtslagBoville')) throw new Error(`velocityScale must be 'capped' or 'holtslagBoville', not ${o.velocityScale}`);
+  if (o.momentumPrandtl !== undefined && typeof o.momentumPrandtl !== 'boolean') throw new Error(`boundaryLayer.momentumPrandtl is true or false, not ${JSON.stringify(o.momentumPrandtl)}`);
   const m = { ...MIXED_LAYER_DEFAULTS, cloudLevels: DECK_CLOUD_LEVELS, ...o.mixedLayer };
   if (m.closure !== 'radiative' && m.closure !== 'buoyancy') throw new Error(`closure must be 'radiative' or 'buoyancy', not ${m.closure}`);
   if (m.drizzle) throw new Error('the GPU mixed-layer deck runs without drizzle');
@@ -3473,14 +3474,33 @@ fn blProfile(z: f32, h: f32, scale: f32, buoyancy: f32, friction: f32) -> f32 {
   return [...K_PROFILE_ANCHORS, ['fn blPrandtl(', `${helpers}fn blPrandtl(`], ['+ 7.2 * KARMAN * 0.1 * pow(buoyancy * h, 1.0 / 3.0) / mixed;', `+ ${Number(prandtlCoefficient).toExponential(9)} * KARMAN * 0.1 * pow(buoyancy * h, 1.0 / 3.0) / mixed;`]]
     .reduce((text, [from, to]) => replacedOnce(text, from, to), calls.join('blNonlocal(i, pi, zb, h, scale / prandtl, buoyancy, friction, lift); }'));
 }
-export function boundaryLayerDiagnosis(body, { diagnoseFirst = DIAGNOSE_FIRST, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2 } = {}) {
+function momentumPrandtlProfile(body, lifted) {
+  const d = lifted ? 'hp' : 'h';
+  const helper = 'fn blNeutralPrandtl(h: f32, buoyancy: f32, friction: f32) -> f32 {\n  return pow(1.0 + 1.5 * KARMAN * buoyancy * h / (friction * friction * friction), -1.0 / 6.0);\n}\n';
+  return [
+    ['fn blPrandtl(', `${helper}fn blPrandtl(`],
+    ['return pow(1.0 + 1.5 * KARMAN * buoyancy * h / (friction * friction * friction), -1.0 / 6.0) + ', 'return blNeutralPrandtl(h, buoyancy, friction) + '],
+    [`var prandtl = 1.0;\n  if (BL_HB && STABILITY && buoyancy > 0.0 && h > 0.0) { scale = pow(friction * friction * friction + 0.6 * buoyancy * ${d}, 1.0 / 3.0); prandtl = blPrandtl(${d}, buoyancy, friction, scale); }`,
+      `var prandtl = 1.0; var mScale = 1.0;\n  if (BL_HB && STABILITY && buoyancy > 0.0 && h > 0.0) { scale = pow(friction * friction * friction + 0.6 * buoyancy * ${d}, 1.0 / 3.0); prandtl = blPrandtl(${d}, buoyancy, friction, scale); mScale = blNeutralPrandtl(${d}, buoyancy, friction) / prandtl; }`],
+    ['    if (BL_HB && z < h) { PH[PH_MIXH + k * C + i] = 0.5 * (blDensity(k, i, pi) + blDensity(k + 1, i, pi)) * diffusivity * (1.0 / prandtl - 1.0) / (blHeight(k, i) - blHeight(k + 1, i)); }',
+      '    if (BL_HB && z < h) { PH[PH_MIXH + k * C + i] = 0.5 * (blDensity(k, i, pi) + blDensity(k + 1, i, pi)) * diffusivity * (1.0 / prandtl - mScale) / (blHeight(k, i) - blHeight(k + 1, i)); }\n    diffusivity *= mScale;'],
+    [`var prandtl = 1.0;\n  if (BL_HB && STABILITY && buoyancy > 0.0) { scale = pow(friction * friction * friction + 0.6 * buoyancy * ${d}, 1.0 / 3.0); prandtl = blPrandtl(${d}, buoyancy, friction, scale); }`,
+      `var prandtl = 1.0; var mScale = 1.0;\n  if (BL_HB && STABILITY && buoyancy > 0.0) { scale = pow(friction * friction * friction + 0.6 * buoyancy * ${d}, 1.0 / 3.0); prandtl = blPrandtl(${d}, buoyancy, friction, scale); mScale = blNeutralPrandtl(${d}, buoyancy, friction) / prandtl; }`],
+    ['    PH[PH_MIX + idx] = 0.5 * (rhoAbove + rhoBelow) * diffusivity / (zAbove - zBelow);\n    if (BL_HB) { PH[PH_MIXH + idx] = PH[PH_MIX + idx] * (1.0 / prandtl - 1.0); }',
+      '    let baseMixing = 0.5 * (rhoAbove + rhoBelow) * diffusivity / (zAbove - zBelow);\n    PH[PH_MIX + idx] = baseMixing * mScale;\n    if (BL_HB) { PH[PH_MIXH + idx] = baseMixing * (1.0 / prandtl - mScale); }'],
+  ].reduce((text, [from, to]) => replacedOnce(text, from, to), body);
+}
+export function boundaryLayerDiagnosis(body, { diagnoseFirst = DIAGNOSE_FIRST, surfaceExcess = 0, profileHeight = 'ground', stableProfile = 'holtslagBoville', prandtlCoefficient = 7.2, momentumPrandtl = false } = {}) {
   if (typeof diagnoseFirst !== 'boolean') throw new Error(`boundaryLayer.diagnoseFirst is true or false, not ${JSON.stringify(diagnoseFirst)}`);
   if (!(surfaceExcess >= 0)) throw new Error(`surfaceExcess must be 0 or more, not ${surfaceExcess}`);
   if (profileHeight !== 'midpoint' && profileHeight !== 'ground') throw new Error(`profileHeight must be 'midpoint' or 'ground', not ${profileHeight}`);
   if (stableProfile !== 'flat' && stableProfile !== 'holtslagBoville') throw new Error(`stableProfile must be 'flat' or 'holtslagBoville', not ${stableProfile}`);
   if (!(prandtlCoefficient >= 0)) throw new Error(`prandtlCoefficient must be 0 or more, not ${prandtlCoefficient}`);
+  if (typeof momentumPrandtl !== 'boolean') throw new Error(`boundaryLayer.momentumPrandtl is true or false, not ${JSON.stringify(momentumPrandtl)}`);
   if (!body.includes(PBL_MAIN) || !body.includes(PBL_DEPTH)) throw new Error('pblDiagnose kernel text moved');
-  let out = profileHeight !== 'midpoint' || stableProfile !== 'flat' || prandtlCoefficient !== 7.2 ? kProfile(body, { profileHeight, stableProfile, prandtlCoefficient }) : body;
+  const lifted = profileHeight !== 'midpoint' || stableProfile !== 'flat' || prandtlCoefficient !== 7.2;
+  let out = lifted ? kProfile(body, { profileHeight, stableProfile, prandtlCoefficient }) : body;
+  if (momentumPrandtl) out = momentumPrandtlProfile(out, lifted);
   if (surfaceExcess > 0) out = out.replace(PBL_MAIN, `${pblExcess(Number(surfaceExcess).toExponential(9))}${PBL_MAIN}`).replace(PBL_DEPTH, `  depth = blExcessDepth(i, pi, depth, zb, friction, speed, bottomWind);\n${PBL_DEPTH}`);
   if (diagnoseFirst) out = out.replace(PBL_MAIN, 'fn blColumn(i: i32) {\n') + PBL_FIRST;
   if (out.includes('D_EXL')) throw new Error('pblDiagnose reads D_EXL, which holds the last RK stage\'s exner, not the step\'s: take it from the current π');
