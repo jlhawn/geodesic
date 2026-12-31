@@ -75,9 +75,13 @@ function solveThomas(n, upper, lower, rhs, gain) {
 }
 
 export function createPrognosticAerosol(mesh, core, options = {}) {
-  const o = { ...PROGNOSTIC_AEROSOL, marineDms: false, ...options };
+  const o = { ...PROGNOSTIC_AEROSOL, marineDms: false, aridAerosolFix: false, ...options };
   if (typeof o.marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${o.marineDms}`);
-  const marineDms = o.marineDms;
+  if (typeof o.aridAerosolFix !== 'boolean') throw new Error(`aridAerosolFix is true or false, not ${o.aridAerosolFix}`);
+  const marineDms = o.marineDms, aridAerosolFix = o.aridAerosolFix;
+  const dustThreshold = aridAerosolFix ? 4.5 : o.dustWindThreshold;
+  const dustDryShare = aridAerosolFix ? 0.35 : o.soilDryShare;
+  const dustEmis = aridAerosolFix ? o.dustEmission * 2.2 : o.dustEmission;
   const { K, C, E, dSigma, sigmaMid, cp, R, g, exnerLayer, exnerLower, geopotential, piSigmaDot } = core.diagnostics;
   const { thetaV } = core.arrays;
   const { nEdgesOnCell, edgesOnCell, cellsOnEdge, edgeSignOnCell, dvEdge, areaCell, maxEdges } = mesh;
@@ -262,11 +266,12 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
         const fDrySkin = Math.max(0, 1 - surf / o.surfDryCap);
         const soilFill = Math.min(1, Math.max(0, soil / soilCap));
         const wCap = Math.min(w, 15);
-        if (w > o.dustWindThreshold && fSnow > 0) {
-          const wTerm = w * w * (w - o.dustWindThreshold);
-          const fBare = Math.max(0, 1 - veg);
-          const fDry = fDrySkin * Math.max(0, 1 - soil / (o.soilDryShare * soilCap));
-          const eDust = o.dustEmission * fBare * fDry * fSnow * wTerm;
+        if (w > dustThreshold && fSnow > 0) {
+          const wTerm = w * w * (w - dustThreshold);
+          const fBare0 = Math.max(0, 1 - veg);
+          const fBare = aridAerosolFix ? fBare0 * fBare0 : fBare0;
+          const fDry = fDrySkin * Math.max(0, 1 - soil / (dustDryShare * soilCap));
+          const eDust = dustEmis * fBare * fDry * fSnow * wTerm;
           colDust[K - 1] += eDust * dt / mBot;
           if (soilC > 0 && fDrySkin > 0) {
             const fHumus = Math.min(1, soilC / o.humusScale);
@@ -287,10 +292,12 @@ export function createPrognosticAerosol(mesh, core, options = {}) {
           const eGrass = o.bioEmission * understory * fSnow * fTempGrass * fMoistGrass;
           colBio[K - 1] += eGrass * dt / mBot;
         }
-        const fuel = canopy + 0.5 * understory;
+        const fuel = aridAerosolFix ? canopy + 0.15 * understory : canopy + 0.5 * understory;
         if (fuel > 0 && fSnow > 0 && fDrySkin > 0) {
           const fWarm = Math.min(1.5, Math.max(0, (surfaceT[i] - 285.15) / 15));
-          const fDryRoot = Math.min(1, Math.max(0, (o.smokeSoilThreshold - soilFill) / o.smokeSoilThreshold));
+          const fDryRoot = aridAerosolFix
+            ? Math.min(1, Math.max(0, (0.35 - soilFill) / 0.35)) * Math.min(1, soilFill / 0.10)
+            : Math.min(1, Math.max(0, (o.smokeSoilThreshold - soilFill) / o.smokeSoilThreshold));
           if (fWarm > 0 && fDryRoot > 0) {
             const eSmoke = o.smokeEmission * fuel * fSnow * fWarm * fDryRoot * fDryRoot * fDrySkin * (0.4 + 0.12 * wCap);
             colSmoke[K - 1] += eSmoke * dt / mBot;

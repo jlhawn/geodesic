@@ -388,7 +388,7 @@ export function soilColumn({ soil = DEFAULT_SOIL, heatCapacity, soilDepths = SOI
 export function createLandSurface(mesh, geography, {
   heatCapacity: givenCapacity, bucketCapacity = 150, wetnessThreshold = 0.75, albedo = 0.2, snowAlbedo = 0.55, fullSnow = 20,
   latentHeatFusion = 3.34e5, vegetation: vegetated = true, bareAlbedo = 0.30, vegetatedAlbedo = 0.13, rootZoneCapacity = 300, dryWetness = 0.1, wetWetness = 0.6, growthTime = 180 * 86400, declineTime = 365 * 86400,
-  snowDeclineTime = 720 * 86400, snowHold = false, iceSheetAlbedo = 0.8, iceSheetBalance = false, snowCap = 1000, bareIceAlbedo = 0.5, surfaceCapacity = 15, percolationTime = 86400, stomatalResistance = 70, forestResistance = null, canopyInterception = false,
+  snowDeclineTime = 720 * 86400, snowHold = false, iceSheetAlbedo = 0.8, iceSheetBalance = false, snowCap = 1000, bareIceAlbedo = 0.5, surfaceCapacity = 15, percolationTime = 86400, stomatalResistance = 70, forestResistance = null, grassResistance = null, canopyInterception = false,
   growthColdest = 278.15, growthWarmest = 288.15, soilDarkening = 'surface', wetSoilAlbedo = 0.15, darkeningWetness = null,
   snowAgeing = true, oldSnowAlbedo = 0.50, freshSnowAlbedo = SNOW_AGEING.freshSnowAlbedo, coldSnowAgeing = SNOW_AGEING.coldSnowAgeing, meltingSnowAgeing = SNOW_AGEING.meltingSnowAgeing,
   refreshSnowfall = SNOW_AGEING.refreshSnowfall, wetSnowRange = SNOW_AGEING.wetSnowRange, ageingActivation = SNOW_AGEING.ageingActivation,
@@ -411,6 +411,7 @@ export function createLandSurface(mesh, geography, {
   if (!(typeof deepCapacity === 'number' && deepCapacity >= 0 && Number.isFinite(deepCapacity))) throw new Error(`deepCapacity is the deep store's capacity in kg/m², 0 (none) or more, not ${deepCapacity}`);
   if (deepCapacity > 0 && !vegetated) throw new Error('deepCapacity needs vegetation: only the trees draw on the deep store');
   if (forestResistance !== null && !(typeof forestResistance === 'number' && Number.isFinite(forestResistance) && forestResistance > 0)) throw new Error(`forestResistance must be null or a resistance above 0 s/m, not ${forestResistance}`);
+  if (grassResistance !== null && !(typeof grassResistance === 'number' && Number.isFinite(grassResistance) && grassResistance > 0)) throw new Error(`grassResistance must be null or a resistance above 0 s/m, not ${grassResistance}`);
   if (typeof canopyInterception !== 'boolean') throw new Error(`canopyInterception must be true or false, not ${canopyInterception}`);
   if (canopyInterception && !vegetated) throw new Error('canopyInterception needs vegetation');
   const shared = (name, length = C) => new Float64Array(buffers && buffers[name] ? buffers[name] : new SharedArrayBuffer(8 * length));
@@ -523,7 +524,7 @@ export function createLandSurface(mesh, geography, {
     const roots = Math.min(1, soil[i] / (wetnessThreshold * capacity(i)));
     if (!vegetated) { bareShare[i] = 0; return roots; }
     const bare = (1 - vegetation[i]) * Math.min(1, surface[i] / surfaceCapacity);
-    if (forestResistance === null && !canopyInterception) {
+    if (forestResistance === null && grassResistance === null && !canopyInterception) {
       const trees = deepWater && vegetation[i] > 0 ? Math.min(1, canopy[i] / vegetation[i]) : 0;
       const deepFactor = deepWater ? Math.min(1, deepWater[i] / (wetnessThreshold * deepCapacity)) : 0;
       const drawing = deepWater ? (1 - trees) * roots + trees * Math.max(roots, deepFactor) : roots;
@@ -538,8 +539,9 @@ export function createLandSurface(mesh, geography, {
     const dT = deepWater ? Math.max(roots, deepFactor) : roots;
     const fT = Math.max(0.05, warmth(temperature));
     const rTree = forestResistance ?? stomatalResistance;
+    const rGrass = grassResistance ?? stomatalResistance;
     const wTree = cT * dT / (1 + rTree * aero / fT);
-    const wGrass = cG * roots / (1 + stomatalResistance * aero / fT);
+    const wGrass = cG * roots / (1 + rGrass * aero / fT);
     let fWet = 0, wCanopy = 0;
     if (canopyInterception) {
       const wLmax = canopyCapacity(i);

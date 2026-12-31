@@ -718,7 +718,7 @@ export const MOIST_DEFAULTS = {
   cumulusClosure: 0.03, cumulusEntrainment: 2.5e-3, cumulusDetrainment: 3e-3, cumulusSourceDepth: 50e2, cumulusBoundaryLoss: 0.1,
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
   plumeClosure: 'separate', plumeCapeParcel: 'plume', plumeSource: 'mean', plumeSourceDepth: 'surface50', excessVelocity: 'surfaceLayer', plumeVelocity: 1, plumeAcceleration: 1 / 3, plumeDrag: 1, plumeEntrainmentLaw: 'ifs', plumeEntrainment: 0.1, plumeEntrainmentFloor: 1e-4, plumeMassGrowth: 0,
-  plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumeEvaporationLaw: 'exponential', plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, downdraftLfs: false, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
+  plumeRainRate: 3e-3, plumeRainThreshold: 0, plumeRainEvaporation: 1e-3, plumeEvaporationLaw: 'exponential', plumePhase: 'mixed', plumeConversion: 'sundqvist', convectionType: 'testParcel', plumeDeparture: 'surface', downdraftShare: 0.3, downdraftEntrainment: 1e-4, downdraftLfs: false, capeClosure: 'bechtold', pcapeBoundary: 'positive', pcapeMinimum: 0.05, pcapeMinimumOver: 'all', pcapeTimescale: 'surface', pcapeConvergence: false, testParcelSubcloud: 'mixed', plumeCape: 120, plumeRelaxation: 3600, plumeMomentum: true, plumeConsumption: 'all', convectionRetype: false, midLevelConvection: false, shallowRetype: false,
   condensation: 'uniform', boundaryCondensation: 'uniform', iceSaturation: true, iceNucleation: false, surfaceCriticalHumidity: 0.975, topCriticalHumidity: 0.75, criticalExponent: 2, iceFall: 2.5, iceFallExponent: 0.16, iceFallMelt: 'freezing', cirrusFall: false, iceDeposition: false, depositionScaling: 'fixed', depositionInpScale: 1, detrainedPhase: 'ramp',
   liquidTemperature: LIQUID_TEMPERATURE, iceTemperature: ICE_TEMPERATURE, phaseExponent: 2.2, aerosolPhase: undefined, aerosolFields: null, aerosolPrognostic: false, aerosolDust: null, aerosolBio: null, aerosolSmoke: null, plumeTrace: false,
 };
@@ -732,7 +732,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     deckVeto, coupledVeto, stratocumulusInversion, evaporationInCloud, virtualBuoyancy,
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
     plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation, plumeEvaporationLaw,
-    downdraftShare, downdraftEntrainment, downdraftLfs, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
+    downdraftShare, downdraftEntrainment, downdraftLfs, capeClosure, pcapeBoundary, pcapeMinimum, pcapeMinimumOver, pcapeTimescale, pcapeConvergence, testParcelSubcloud, plumeCape, plumeRelaxation, plumeMomentum, plumeConsumption, convectionRetype, midLevelConvection, shallowRetype,
     condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, cirrusFall, iceDeposition, depositionScaling, depositionInpScale, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, aerosolDust, aerosolBio, aerosolSmoke, aerosolDmsDepth = null, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
@@ -762,6 +762,9 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   const positiveBoundary = pcapeBoundary === 'positive';
   if (!(pcapeMinimum >= 0 && pcapeMinimum <= 1)) throw new Error(`pcapeMinimum must be a fraction from 0 to 1, not ${pcapeMinimum}`);
   if (pcapeTimescale !== 'surface' && pcapeTimescale !== 'sea') throw new Error(`pcapeTimescale must be 'surface' or 'sea', not ${pcapeTimescale}`);
+  if (typeof pcapeConvergence !== 'boolean') throw new Error(`pcapeConvergence must be true or false, not ${pcapeConvergence}`);
+  if (testParcelSubcloud !== 'mixed' && testParcelSubcloud !== 'unmixed') throw new Error(`testParcelSubcloud must be 'mixed' or 'unmixed', not ${testParcelSubcloud}`);
+  const unmixedSubcloud = testParcelSubcloud === 'unmixed';
   if (pcapeMinimumOver !== 'all' && pcapeMinimumOver !== 'land') throw new Error(`pcapeMinimumOver must be 'all' or 'land', not ${pcapeMinimumOver}`);
   const seaTimescale = pcapeTimescale === 'sea', landMinimum = pcapeMinimumOver === 'land';
   if (plumeSource !== 'mean' && plumeSource !== 'lowest') throw new Error(`plumeSource must be 'mean' or 'lowest', not ${plumeSource}`);
@@ -821,7 +824,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
   if (!(Number.isFinite(fogDepositionLimit) && fogDepositionLimit > 0)) throw new Error(`fogDepositionLimit must be a speed above 0 in m/s, not ${fogDepositionLimit}`);
   const foggy = fogDroplets !== null, depositing = fogDeposition > 0 && surfaceDrag !== null;
   const { settleLand, settleSea, drizzleLand, drizzleSea } = fogConstants(fogDroplets);
-  const { K, C, levels, dSigma, sigmaMid, cp, R, g, kappa, exnerLayer, exnerLower, geopotential, omega: layerOmega } = core.diagnostics;
+  const { K, C, levels, dSigma, sigmaMid, cp, R, g, kappa, exnerLayer, exnerLower, geopotential, piSigmaDot, omega: layerOmega } = core.diagnostics;
   const continental = Uint8Array.from({ length: C }, (_, i) => (land && land[i] && !(iceSheet && iceSheet[i]) ? 1 : 0));
   const thetaV = core.arrays.thetaV;
   const KL = Math.min(SUBCLOUD_LAYERS, K), subcloudBuffer = buffers && buffers.subcloudVirtual ? buffers.subcloudVirtual : new SharedArrayBuffer(8 * KL * C);
@@ -1489,7 +1492,7 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     deep.typeMargin = Infinity;
     for (let k = source - 1; k > 0; k--) {
       const lower = upperInterface(i, k + 1), upper = upperInterface(i, k), depth = upper - lower;
-      const epsilon = TEST_PARCEL.entrainment * IFS_ENTRAINMENT.entrainment * (saturation(T[k], p[k]).qs / reference) ** IFS_ENTRAINMENT.scaleExponent;
+      const epsilon = unmixedSubcloud && !(base > 0) ? 0 : TEST_PARCEL.entrainment * IFS_ENTRAINMENT.entrainment * (saturation(T[k], p[k]).qs / reference) ** IFS_ENTRAINMENT.scaleExponent;
       const half = Math.exp(-epsilon * (z[k] - lower));
       const midS = envS[k] + (s - envS[k]) * half, midQ = envQ[k] + (w - envQ[k]) * half;
       plumeState(midS, midQ, z[k], p[k], guess);
@@ -1891,8 +1894,20 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
           if (u) { cellVector(mesh, u.subarray(k * mesh.nEdges, (k + 1) * mesh.nEdges), windVector, i, i + 1); wind += dp[k] * Math.hypot(windVector[3 * i], windVector[3 * i + 1], windVector[3 * i + 2]); }
           mass += dp[k];
         }
-        boundaryWind = Math.max(BECHTOLD.boundaryWind, wind / mass); boundaryTime = land && land[i] && !seaTimescale ? turnover : (baseHeight - ground) / boundaryWind;
+        const landTime = pcapeConvergence ? (speed > 0 ? cloudDepth / (2 + Math.min(15, speed)) : 0) : turnover;
+        boundaryWind = Math.max(BECHTOLD.boundaryWind, wind / mass); boundaryTime = land && land[i] && !seaTimescale ? landTime : (baseHeight - ground) / boundaryWind;
         pcapeBoundary = boundaryTime / BECHTOLD.temperatureScale * (positiveBoundary ? Math.max(0, forcing) : forcing);
+        if (pcapeConvergence && pcapeBoundary > 0 && piSigmaDot) {
+          let qConv = 0;
+          for (let k = top; k < base; k++) {
+            const psdMid = 0.5 * (piSigmaDot[k * C + i] + piSigmaDot[(k + 1) * C + i]);
+            const dq = Math.max(0, q[Math.min(K - 1, k + 1) * C + i] - q[Math.max(0, k - 1) * C + i]);
+            const rh = Math.min(1, Math.max(0, q[k * C + i] / Math.max(1e-9, saturation(T[k], p[k]).qs)));
+            qConv += Math.max(0, -psdMid * dq) * rh;
+          }
+          const pcapeQadv = 0.8 * (latentHeat / (g * Math.max(100, cloudDepth))) * (tau / Math.max(1.25, resolutionScale[i])) * qConv;
+          pcapeBoundary = Math.max(0, pcapeBoundary - pcapeQadv);
+        }
       }
       relaxed = consumptionP > 0 ? Math.max(0, (landMinimum && !(land && land[i]) ? 0 : pcapeMinimum) * pcape, pcape - pcapeBoundary) / (tau * consumptionP) : 0;
       deep.pcape = pcape; deep.pcapeBoundary = pcapeBoundary; deep.consumptionP = consumptionP; deep.tau = tau; deep.speed = speed; deep.depth = cloudDepth; deep.boundaryWind = boundaryWind; deep.boundaryTime = boundaryTime;
