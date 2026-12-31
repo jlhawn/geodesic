@@ -107,7 +107,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
         f.subarray(AEROSOL_FIELD.coarseAbsorption * C, (AEROSOL_FIELD.coarseAbsorption + 1) * C),
         C,
         f.subarray(AEROSOL_FIELD.fineAbsorption * C, (AEROSOL_FIELD.fineAbsorption + 1) * C),
-        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined, dms: model.aerosol.dmsDepth ?? null },
+        { phaseScale: model.aerosol.prognostic ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land, seaBase: model.radiation ? model.radiation.seaDropletRadius : undefined, dms: model.aerosol.dmsDepth ?? null, dmsTwomey: !!model.radiation?.dmsTwomey },
       );
       for (const name of aerNames) if (want.has(name)) out[name] = parts[name];
     } else {

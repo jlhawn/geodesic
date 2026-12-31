@@ -4,7 +4,7 @@ import { DARKENING_WETNESS, TRACE_SNOW, LLOYD_TAYLOR, MIAMI, CANOPY_INTERCEPTION
 import { MIXED_LAYER_DEFAULTS, DYCOMS_LONGWAVE } from '../physics/mixedLayer.module.js';
 import { DEFAULT_SHORTWAVE, DECK_CLOUD_LEVELS, UNDECIDED, VISIBLE_PATH, TRACE_CHAIN_FLOOR, REFERENCE_PRESSURE, REFERENCE_RESISTANCE, ICE_EC_RATIO, ICE_EC_MAX, LW_ICE_SCATTERING, lognormalNodes } from '../physics/radiation.module.js';
 import { VIRTUAL_FACTOR } from '../dynamics/sigmaCore.module.js';
-import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, CONVECTIVE_KESSLER, MID_LEVEL, RAIN_COVER_FLOOR, CIRRUS_FALL_FLOOR, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
+import { CLEAR_AIR, DECK_OPEN, DECK_CLOSED, CUMULUS_FLOOR, CUMULUS_TRACE, DEEP_REFERENCE, DEEP_CLOUD_DEPTH, IFS_ENTRAINMENT, TEST_PARCEL, DEPARTURE, IFS_PRECIPITATION, RETIRED_OPTIONS, FUSION_HEAT, DEPOSITION, DEPOSITION_INP, BECHTOLD, SOURCE_EXCESS, KESSLER_EVAPORATION, CONVECTIVE_KESSLER, MID_LEVEL, RAIN_COVER_FLOOR, CIRRUS_FALL_FLOOR, SUNDQVIST_LCRIT, fogConstants, rainCeilingHumidity } from '../physics/moist.module.js';
 import { ENTRAINMENT_DEFAULTS, CLOUD_TOP_DEFAULTS, DIAGNOSE_FIRST } from '../physics/boundaryLayer.module.js';
 import { LONGWAVE_TABLE as DEFAULT_LONGWAVE_TABLE, LONGWAVE_CONSTANTS, GAS_MOLAR, longwaveCores, LONGWAVE_CORES, CORE_EDGES, CORE_FACTOR_POINTS, coreFactors } from '../physics/longwave.module.js';
 import { OZONE_GRID, OZONE_PROFILES } from '../physics/ozoneTable.module.js';
@@ -15,7 +15,7 @@ import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SKIN, SEA_RHO_CP } from '../physics/skin.module.js';
 import { layeredKernel, LAYERED_SLOTS } from './layered.gpu.js';
 import { soilConstants, soilStep, SOIL_SKIN } from './soil.gpu.js';
-import { AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, DUST_COARSE_ABSORPTION, TWOMEY_DROPLET } from '../aerosol.module.js';
+import { AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, SALT_ABSORPTION_FLOOR, DUST_COARSE_ABSORPTION, TWOMEY_DROPLET, DMS_TWOMEY } from '../aerosol.module.js';
 import { aerosolConstants, aerosolLight, macProfiles, macGasAbove } from './aerosol.gpu.js';
 
 /*
@@ -236,6 +236,7 @@ export function physicsConstants(o) {
   if (o.iceFallMelt !== undefined && o.iceFallMelt !== 'ramp' && o.iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${o.iceFallMelt}`);
   if (o.bergeronScaling !== undefined && o.bergeronScaling !== 'temperature' && o.bergeronScaling !== 'iceFraction' && o.bergeronScaling !== 'inp') throw new Error(`bergeronScaling must be 'temperature', 'iceFraction' or 'inp', not ${o.bergeronScaling}`);
   if (o.marineStratiform !== undefined && typeof o.marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${o.marineStratiform}`);
+  if (o.autoconversionLaw !== undefined && o.autoconversionLaw !== 'linear' && o.autoconversionLaw !== 'sundqvist') throw new Error(`autoconversionLaw must be 'linear' or 'sundqvist', not ${o.autoconversionLaw}`);
   if (o.phaseExponent !== undefined && !(o.phaseExponent > 0 && Number.isFinite(o.phaseExponent))) throw new Error(`phaseExponent must be a positive finite number, not ${o.phaseExponent}`);
   const spectralAerosol = o.aerosol === 'mac' || o.aerosol === 'prognostic';
   const aerosolPhase = o.aerosolPhase === undefined ? spectralAerosol : o.aerosolPhase;
@@ -247,6 +248,9 @@ export function physicsConstants(o) {
   const marineDms = o.marineDms ?? false;
   if (typeof marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${marineDms}`);
   if (marineDms && o.aerosol !== 'prognostic') throw new Error("marineDms needs aerosol 'prognostic'");
+  const dmsTwomey = o.dmsTwomey ?? false;
+  if (typeof dmsTwomey !== 'boolean') throw new Error(`dmsTwomey is true or false, not ${dmsTwomey}`);
+  if (dmsTwomey && (!aerosolDroplet || !marineDms)) throw new Error('dmsTwomey needs aerosolDroplet and marineDms');
   for (const name of ['overcastFix', 'buoyancyLengthWind', 'deckSolarFix', 'deckFix', 'correlatedSpread', 'iceSizeFix', 'lwIceScattering', 'cirrusFall']) {
     if (o[name] !== undefined && typeof o[name] !== 'boolean') throw new Error(`${name} is true or false, not ${o[name]}`);
   }
@@ -499,15 +503,17 @@ export const physicsFunctions = (o) => {
   }
   if (o.aerosolDroplet && (o.aerosol === 'mac' || o.aerosol === 'prognostic')) {
     const t = TWOMEY_DROPLET, span = wgslFloat(DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR);
+    const dmsW = o.dmsTwomey ? DMS_TWOMEY.dmsWeight : t.dmsWeight;
+    const seaMinR = o.dmsTwomey ? DMS_TWOMEY.seaMinRadius : t.seaRange[0];
     text = `var<private> DROP_CELL: f32 = DROP_SEA;
 fn aerosolDroplet(i: i32, continental: bool) -> f32 {
   let fine = max(0.0, macField(0, i));
   let coarse = max(0.0, macField(1, i));
   let dustShare = clamp((macField(3, i) - ${wgslFloat(SALT_ABSORPTION_FLOOR)}) / ${span}, 0.0, 1.0);
 ${o.marineDms ? `  let dmsTau = max(0.0, PH[PH_DMSTAU + i]);
-  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * max(0.0, fine - dmsTau) + ${wgslFloat(t.dmsWeight)} * dmsTau;` : `  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;`}
+  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * max(0.0, fine - dmsTau) + ${wgslFloat(dmsW)} * dmsTau;` : `  let ccn = coarse * (1.0 - dustShare) + ${wgslFloat(t.fineWeight)} * fine;`}
   if (continental) { return clamp(${wgslFloat(t.landBase)} * pow(${wgslFloat(t.landRef)} / max(${wgslFloat(t.landMin)}, ccn), ${wgslFloat(t.landExp)}), ${wgslFloat(t.landRange[0])}, ${wgslFloat(t.landRange[1])}); }
-  return clamp(DROP_SEA * pow(${wgslFloat(t.seaRef)} / max(${wgslFloat(t.seaMin)}, ccn), ${wgslFloat(t.seaExp)}), ${wgslFloat(t.seaRange[0])}, ${wgslFloat(t.seaRange[1])});
+  return clamp(DROP_SEA * pow(${wgslFloat(t.seaRef)} / max(${wgslFloat(t.seaMin)}, ccn), ${wgslFloat(t.seaExp)}), ${wgslFloat(seaMinR)}, ${wgslFloat(t.seaRange[1])});
 }
 fn setAerosolDroplet(i: i32) { DROP_CELL = aerosolDroplet(i, PH[PH_LAND + i] > 0.5 && !(PH[PH_LAND + i] > 1.5)); }
 ` + patchOnce(text, ['let droplet = select(DROP_SEA, DROP_LAND, continental);', 'let droplet = DROP_CELL;'], 'aerosolDroplet');
@@ -3648,6 +3654,28 @@ export function cirrusFallRain(body) {
   return CIRRUS_FALL_WGSL + patchOnce(body, [
     '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP);',
     '          let speed = FALL_C * pow(pressure / (RGAS * temperature) * iceWater / cover, FALL_EXP) * cirrusFallScale(temperature);',
+  ], 'adjustRain');
+}
+export function sundqvistRain(body) {
+  const bfAnchor = '    let converted = min(liquid, excess * (1.0 - exp(-AUTO_R * bergeron * dt)) + liquid * (1.0 - exp(-bergeron * dt / lifetime)));';
+  if (body.includes(bfAnchor)) {
+    return patchOnce(body, [
+      bfAnchor,
+      `    let sqP = pi * LV[L_SM + k];
+    let sqF = max(CLEAR_AIR, uniformCover(qc, uniformWidth(cloudSat(temperature, sqP), sqP, pi)));
+    let sqR = liquid / (sqF * ${SUNDQVIST_LCRIT});
+    let sqRate = (bergeron / lifetime) * (1.0 - exp(-(sqR * sqR)));
+    let converted = min(liquid, excess * (1.0 - exp(-AUTO_R * bergeron * dt)) + liquid * (1.0 - exp(-sqRate * dt)));`,
+    ], 'adjustRain');
+  }
+  return patchOnce(body, [
+    '    let converted = min(liquid, excess * (1.0 - exp(-AUTO_R * dt)) + liquid * (1.0 - exp(-dt / lifetime)));',
+    `    let sqT = IN[S_TH + idx] * D[D_EXM + idx];
+    let sqP = pi * LV[L_SM + k];
+    let sqF = max(CLEAR_AIR, uniformCover(qc, uniformWidth(cloudSat(sqT, sqP), sqP, pi)));
+    let sqR = liquid / (sqF * ${SUNDQVIST_LCRIT});
+    let sqRate = (1.0 / lifetime) * (1.0 - exp(-(sqR * sqR)));
+    let converted = min(liquid, excess * (1.0 - exp(-AUTO_R * dt)) + liquid * (1.0 - exp(-sqRate * dt)));`,
   ], 'adjustRain');
 }
 export function cloudIceMix(body) { return CLOUD_ICE_MIX_FN + patchOnce(body, CLOUD_ICE_MIX, 'adjustMix'); }
