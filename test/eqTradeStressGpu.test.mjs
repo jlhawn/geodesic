@@ -32,6 +32,7 @@ function preparePair(cpu, gpu) {
   const C = cpu.mesh.nCells;
   const init = initializeState(cpu, {});
   for (let a = 0; a < init.length; a++) {
+    for (let x = 0; x < init[a].length; x++) init[a][x] = Math.fround(init[a][x]);
     cpu.state[a].set(init[a]);
     gpu.state[a].set(init[a]);
   }
@@ -42,9 +43,11 @@ function preparePair(cpu, gpu) {
     }
   }
   cpu.ocean.initialize(cpu.state[3], cpu.state[6]);
+  const savedLand = cpu.land.serialize();
+  cpu.land.load(savedLand, cpu.state[6], 0, cpu.state[3]);
   gpu.load({ ocean: false });
   gpu.ocean.load(cpu.ocean.serialize({ restart: true }), gpu.state[3], gpu.state[6]);
-  gpu.land.load(cpu.land.serialize(), gpu.state[6], 0, gpu.state[3]);
+  gpu.land.load(savedLand, gpu.state[6], 0, gpu.state[3]);
 }
 
 test('default GPU model keeps exact WGSL digest 6e266ae50dd0fd31 when momentumPrandtl is off', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {

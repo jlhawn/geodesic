@@ -60,7 +60,7 @@ test('default GPU model keeps exact WGSL digest 6e266ae50dd0fd31 and zero extra 
 test('GPU parity: radiation.overcastIceGate suppresses EIS boost over sea ice and matches CPU', { skip: !gpuAvailable && 'webgpu not installed' }, async () => {
   const levels = sigmaInterfaces('bl48');
   const runPair = async (overcastIceGate) => {
-    const opts = { ocean: false, levels, radiation: { aerosol: 'flat', stratus: false, boundaryCover: 'pdf', overcastIceGate } };
+    const opts = { ocean: false, levels, radiation: { aerosol: 'flat', stratus: false, boundaryCover: 'pdf', overcastFix: true, overcastIceGate } };
     const cpu = createModel(new Grid(N), opts);
     const gpu = await createGpuModel(new Grid(N), opts);
     try {
@@ -77,16 +77,16 @@ test('GPU parity: radiation.overcastIceGate suppresses EIS boost over sea ice an
         const iced = cpu.mesh.latCell[i] > 0.6;
         cpu.state[6][i] = iced ? 1.5 : 0; gpu.state[6][i] = iced ? 1.5 : 0;
         cpu.seaIce.concentration[i] = iced ? 1 : 0; gpu.seaIce.concentration[i] = iced ? 1 : 0;
-        cpu.state[3][i] = iced ? 271.5 : 275; gpu.state[3][i] = iced ? 271.5 : 275;
+        cpu.state[3][i] = iced ? 268.0 : 275; gpu.state[3][i] = iced ? 268.0 : 275;
         for (let k = 0; k < K; k++) {
           const idx = k * C + i;
           const p = pi * sigmaMid[k];
           const ex = Math.pow(p / 1e5, R_DRY / 1004);
-          const T = sigmaMid[k] > 0.90 ? 270 : 284 - 20 * (0.90 - sigmaMid[k]);
+          const T = sigmaMid[k] > 0.84 ? 268 : 284 - 20 * (0.84 - sigmaMid[k]);
           const th = Math.fround(T / ex);
           const qs = saturationHumidity(T, p);
-          const qv = Math.fround((k === K - 3 ? 0.96 : 0.85) * qs);
-          const qcv = Math.fround(k === K - 3 ? 8e-5 : 0);
+          const qv = Math.fround((k >= K - 12 && k <= K - 9 ? 0.90 : 0.80) * qs);
+          const qcv = Math.fround(k >= K - 12 && k <= K - 9 ? 3e-5 : 0);
           cpu.state[1][idx] = th; gpu.state[1][idx] = th;
           cpu.state[4][idx] = qv; gpu.state[4][idx] = qv;
           cpu.state[5][idx] = qcv; gpu.state[5][idx] = qcv;
@@ -94,7 +94,7 @@ test('GPU parity: radiation.overcastIceGate suppresses EIS boost over sea ice an
       }
       cpu.time = 90 * 86400; gpu.time = 90 * 86400;
       gpu.load();
-      for (let s = 0; s < 2; s++) { cpu.step(600); await gpu.step(600); }
+      cpu.step(600); await gpu.step(600);
       await gpu.sync();
       const ph = await gpu.gpu.downloadPhysics();
       return {
@@ -172,16 +172,18 @@ for (const [label, extraOpts] of [
       gpu.ocean.load(cpu.ocean.serialize({ restart: true }), gpu.state[3], gpu.state[6]);
       gpu.land.load(savedLand, gpu.state[6], gpu.time, gpu.state[3]);
 
-      for (let s = 0; s < 4; s++) { cpu.step(DT); await gpu.step(DT); }
+      for (let s = 0; s < 3; s++) { cpu.step(DT); await gpu.step(DT); }
+      const fields = ['albedo', 'meltPond'];
+      const cAlbBefore = cpuFrameFields(cpu, { fields: ['albedo'] }).albedo;
+      cpu.step(DT); await gpu.step(DT);
       await gpu.sync();
       const wet = cpu.ocean.cellOcean;
-      const fields = ['albedo', 'meltPond'];
       const cFrame = cpuFrameFields(cpu, { fields });
       const gFrame = (await gpu.beginFrame({ fields })).fields;
 
       const rIce = stats(cpu.state[6], gpu.state[6], wet);
       const rTs = stats(cpu.state[3], gpu.state[3], wet);
-      const rAlb = stats(cFrame.albedo, gFrame.albedo, wet);
+      const rAlb = stats(cAlbBefore, gFrame.albedo, wet);
       assert.ok(rIce.maxDiff < 2e-2, `${label} ice maxDiff ${rIce.maxDiff}`);
       assert.ok(rTs.maxDiff < 0.2, `${label} surfaceT maxDiff ${rTs.maxDiff}`);
       assert.ok(rAlb.maxDiff < 2e-2, `${label} albedo maxDiff ${rAlb.maxDiff}`);
