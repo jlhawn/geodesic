@@ -9,7 +9,7 @@ import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.m
 import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
 import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
-import { SNOW_AGEING, ALBEDO_PHASES, MELT_PONDS, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
+import { SNOW_AGEING, ALBEDO_PHASES, MELT_PONDS, MELT_PONDS_V2, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
 import { DEEP_CAPACITY, FOREST_ARIDITY, SOIL_CARBON } from '../physics/land.module.js';
 import { orographyConstants, OROGRAPHY_KERNELS } from './orography.gpu.js';
 import { spongeGeometry, spongeRates as layerRates, spongeSigmaFor, SPONGE, lidFrictionRates, lidFrictionFor } from '../dynamics/sponge.module.js';
@@ -913,8 +913,8 @@ export const PHYSICS_DEFAULTS = {
   gasFraction: 0.2, gasOpticalDepth: 7, ozoneAbsorption: 0.03, vaporAbsorption: 1, ozoneHeight: 25e3, ozoneWidth: 5e3, ozoneOpacity: 4, scaleHeight: 7e3,
   exchangeCoefficient: SEA_DRAG, latentHeat: 2.5e6, vaporCoupling: 0.55, skylight: 0, clearSkyPass: false, radiationEvery: 1, dragEvery: 1,
   longwaveScheme: 'correlated', longwaveOverlap: 'exponentialRandom', longwaveLines: 'voigt', solarGases: 'clirad', nearInfrared: 'bands', ...GREENHOUSE_GASES, ozone: 'afgl', ozoneColumn: OZONE_COLUMN, ozoneProfile: null, vaporStrength: VAPOR_STRENGTH,
-  rayleighBands: RAYLEIGH_BANDS, rayleighDepth: null, nearInfraredRayleigh: NEAR_INFRARED_RAYLEIGH, upwardAbsorption: true, visibleFraction: VISIBLE_FRACTION, landAerosol: LAND_AEROSOL, seaAerosol: SEA_AEROSOL, aerosolAlbedo: 0.95, aerosolAsymmetry: 0.7, aerosolHeight: 2000, aerosol: DEFAULT_AEROSOL, aerosolScale: 1, aerosolDroplet: false, marineDms: false, oceanBiology: false, overcastFix: false, buoyancyLengthWind: false, deckSolarFix: false, deckFix: false, correlatedSpread: false, smoothStandDown: false, cumulusSubcolumn: false,
-  slabHeatCapacity: 2.1e7, skinHeatCapacity: 2e5, conductivity: 2, minimumThickness: 0.1, iceDensity: 917, latentHeatFusion: 3.34e5, leadClosing: 0.5, leadClosure: 'hibler', snowIceFlooding: 'pores', leadExchange: 10, areaLossFactor: 1, keepSmallIce: false, iceLight: false, brineReservoir: false, meltPonds: false, categories: 1, leadPenetration: true, iceExchange: DEFAULT_ICE_EXCHANGE,
+  rayleighBands: RAYLEIGH_BANDS, rayleighDepth: null, nearInfraredRayleigh: NEAR_INFRARED_RAYLEIGH, upwardAbsorption: true, visibleFraction: VISIBLE_FRACTION, landAerosol: LAND_AEROSOL, seaAerosol: SEA_AEROSOL, aerosolAlbedo: 0.95, aerosolAsymmetry: 0.7, aerosolHeight: 2000, aerosol: DEFAULT_AEROSOL, aerosolScale: 1, aerosolDroplet: false, marineDms: false, oceanBiology: false, overcastFix: false, overcastIceGate: false, buoyancyLengthWind: false, deckSolarFix: false, deckFix: false, correlatedSpread: false, smoothStandDown: false, cumulusSubcolumn: false,
+  slabHeatCapacity: 2.1e7, skinHeatCapacity: 2e5, conductivity: 2, minimumThickness: 0.1, iceDensity: 917, latentHeatFusion: 3.34e5, leadClosing: 0.5, leadClosure: 'hibler', snowIceFlooding: 'pores', leadExchange: 10, areaLossFactor: 1, keepSmallIce: false, iceLight: false, brineReservoir: false, meltPonds: false, pondV2: false, thinAlbedoCurve: false, categories: 1, leadPenetration: true, iceExchange: DEFAULT_ICE_EXCHANGE,
   diffuseWaterAlbedo: 0.06, iceAlbedo: 0.62, meltingIceAlbedo: 0.48, iceMeltingRange: 1, fullAlbedoThickness: 0.5, iceSnowAlbedo: 0.75, iceFullSnow: 20, snowConductivity: 0.31, snowDensity: 300, waterDensity: 1026,
   snowAgeing: true, iceSnowFloor: 0.70, ...SNOW_AGEING, iceAlbedoPhases: DEFAULT_ICE_ALBEDO_PHASES, ...ALBEDO_PHASES,
   ...MOIST_DEFAULTS,
@@ -945,6 +945,9 @@ export async function createGpuCore(mesh, {
   Object.assign(phys, skinOptions(physicsOptions, phys.surfaceExchange), { relativeWind: relativeWindOf(physicsOptions, phys.surfaceExchange === 'roughness' && !!phys.implicitDrag) });
   if (phys.brineReservoir && !phys.iceLight) throw new Error('brineReservoir holds the light iceLight lets through the surface');
   if (typeof phys.meltPonds !== 'boolean') throw new Error(`meltPonds is true or false, not ${phys.meltPonds}`);
+  if (typeof phys.pondV2 !== 'boolean') throw new Error(`pondV2 is true or false, not ${phys.pondV2}`);
+  if (typeof phys.thinAlbedoCurve !== 'boolean') throw new Error(`thinAlbedoCurve is true or false, not ${phys.thinAlbedoCurve}`);
+  if (typeof phys.overcastIceGate !== 'boolean') throw new Error(`overcastIceGate is true or false, not ${phys.overcastIceGate}`);
   if (phys.categories !== 1 && phys.categories !== 5) throw new Error(`categories is 1 or 5, not ${phys.categories}`);
   if (phys.categories > 1 && phys.brineReservoir) throw new Error('categories > 1 does not support brineReservoir');
   phys.deckResolved ??= phys.mixedLayerDeck && phys.prognosticHeight ? 'above' : 'added';
@@ -1068,7 +1071,7 @@ export async function createGpuCore(mesh, {
     .replaceAll('GW_DC', waves ? waves.speedStep.toFixed(6) : '0.0').replaceAll('GW_KH', waves ? (2 * Math.PI / waves.wavelength).toExponential(9) : '0.0').replaceAll('GW_N2_FLOOR', waves ? (waves.minimumFrequency ** 2).toExponential(9) : '0.0');
   const passes = layeredOn ? LAYERED_PASSES : PHYSICS_PASSES;
   const iceCellAlb = !!phys.meltPonds || phys.categories > 1;
-  const kernelBodies = { ...KERNELS, ...PHYSICS_KERNELS, radiation: radiationKernel(heldRadiation, layeredOn, macOn, phys.traceCloudPath != null, twoTileIce, iceCellAlb), ...(layeredOn ? { layered: layeredPass(phys, heldRadiation) } : {}), longwave: longwaveKernel(heldRadiation, phys.longwaveTable.points.length, twoTileIce), physics: physicsKernel(skinOn, macOn, deepOn, phys.iceTransfer.turbulent && phys.iceTransfer.leadTemperature === 'water', twoTileIce, iceCellAlb), physicsSurface: physicsSurfaceKernel(heldRadiation, skinOn, phys.soilColumn, phys.coverGoal === 'observed', deepOn, phys), ...(phys.orography ? OROGRAPHY_KERNELS : {}), ...(prognosticAerosolOn ? prognosticAerosolKernels(phys) : {}), ...FRAME_KERNELS, frameReduce: reductionKernel(REDUCED, { count: C, base: 'FR_PART', setup: REDUCED_SETUP }) };
+  const kernelBodies = { ...KERNELS, ...PHYSICS_KERNELS, radiation: radiationKernel(heldRadiation, layeredOn, macOn, phys.traceCloudPath != null, twoTileIce, iceCellAlb), ...(layeredOn ? { layered: layeredPass(phys, heldRadiation) } : {}), longwave: longwaveKernel(heldRadiation, phys.longwaveTable.points.length, twoTileIce), physics: physicsKernel(skinOn, macOn, deepOn, phys.iceTransfer.turbulent && phys.iceTransfer.leadTemperature === 'water', twoTileIce, iceCellAlb, !!phys.overcastIceGate), physicsSurface: physicsSurfaceKernel(heldRadiation, skinOn, phys.soilColumn, phys.coverGoal === 'observed', deepOn, phys), ...(phys.orography ? OROGRAPHY_KERNELS : {}), ...(prognosticAerosolOn ? prognosticAerosolKernels(phys) : {}), ...FRAME_KERNELS, frameReduce: reductionKernel(REDUCED, { count: C, base: 'FR_PART', setup: REDUCED_SETUP }) };
   if (phys.categories > 1) kernelBodies.adjustRain = multiCatRain(kernelBodies.adjustRain, phys.categories);
   if (!waves) { delete kernelBodies.gravityWaves; delete kernelBodies.gravityWaveDrag; }
   if (!sponge) { delete kernelBodies.spongeMean; delete kernelBodies.spongeApply; }
@@ -1567,11 +1570,12 @@ export async function createGpuCore(mesh, {
     if (wanted.includes('meltPond')) {
       const pOut = new Float32Array(C);
       if (pond.v && pond.ice) {
+        const mp = phys.pondV2 ? MELT_PONDS_V2 : MELT_PONDS;
         for (let i = 0; i < C; i++) {
           if ((pond.land && pond.land[i] > 0.5) || !(pond.ice[i] > 0)) continue;
-          const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, pond.v[i]) / MELT_PONDS.aspect));
+          const ap = Math.min(mp.maxFraction, Math.sqrt(Math.max(0, pond.v[i]) / mp.aspect));
           const lid = pond.l ? Math.max(0, pond.l[i]) : 0;
-          pOut[i] = ap * Math.max(0, 1 - lid / MELT_PONDS.lidFull);
+          pOut[i] = ap * Math.max(0, 1 - lid / mp.lidFull);
         }
       }
       out.meltPond = pOut;

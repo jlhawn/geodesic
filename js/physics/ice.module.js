@@ -235,6 +235,10 @@ export const MELT_PONDS = {
   drainDays: 10, refreezeDays: 7, opticalDepth: 0.1, lidFull: 0.05,
   snowMask: 5, deepAlbedo: 0.2, whiteAlbedo: 0.64,
 };
+export const MELT_PONDS_V2 = {
+  ...MELT_PONDS, maxFraction: 0.30, runoffMin: 0.40, runoffMax: 0.90,
+  drainDays: 5, deepAlbedo: 0.25, opticalDepth: 0.15,
+};
 export const ICE_ITD_BOUNDS = [0, 0.6445072, 1.3914335, 2.4701794, 4.5672879, Infinity];
 const STEFAN = 5.670374419e-8;
 
@@ -390,11 +394,13 @@ export function createSeaIce(mesh, options = {}) {
   heatCapacity = null, oceanCells = null, transmission = null, penetrated = null, buffers = null, keepSmallIce = false,
   iceLight = false, brineReservoir = false, leadPenetration = true, iceAlbedoPhases = DEFAULT_ICE_ALBEDO_PHASES, iceDrySnowFloor = ALBEDO_PHASES.iceDrySnowFloor, iceMeltingSnowFloor = ALBEDO_PHASES.iceMeltingSnowFloor,
   whiteIceAlbedo = ALBEDO_PHASES.whiteIceAlbedo, pondAlbedo = ALBEDO_PHASES.pondAlbedo, pondFraction = ALBEDO_PHASES.pondFraction,
-  meltPonds = false, categories = 1,
+  meltPonds = false, pondV2 = false, thinAlbedoCurve = false, categories = 1,
   } = options;
   const unread = iceAlbedoPhases ? ['meltingIceAlbedo', 'iceSnowFloor', 'wetSnowRange'].filter((name) => options[name] !== undefined) : [];
   if (unread.length) console.warn(`iceAlbedoPhases leaves ${unread.join(', ')} unread: the phases set the melting ice's albedo and age the snow on the ice their own way; give iceAlbedoPhases false to use them`);
   if (typeof meltPonds !== 'boolean') throw new Error(`meltPonds is true or false, not ${meltPonds}`);
+  if (typeof pondV2 !== 'boolean') throw new Error(`pondV2 is true or false, not ${pondV2}`);
+  if (typeof thinAlbedoCurve !== 'boolean') throw new Error(`thinAlbedoCurve is true or false, not ${thinAlbedoCurve}`);
   if (categories !== 1 && categories !== 5) throw new Error(`categories is 1 or 5, not ${categories}`);
   if (categories > 1 && brineReservoir) throw new Error('categories > 1 does not support brineReservoir');
   if (brineReservoir && !iceLight) throw new Error('brineReservoir holds the light iceLight lets through the surface');
@@ -425,20 +431,22 @@ export function createSeaIce(mesh, options = {}) {
   const waterAlbedo = (mu) => oceanAlbedo ?? (mu === null ? diffuseWaterAlbedo : openWaterAlbedo(mu));
   const meltingEnd = iceAlbedoPhases ? pondedIceAlbedo({ whiteIceAlbedo, pondAlbedo, pondFraction }) : meltingIceAlbedo;
   const bareIceAlbedo = (temperature) => iceAlbedo + (meltingEnd - iceAlbedo) * Math.min(1, Math.max(0, (temperature - MELTING_POINT + iceMeltingRange) / iceMeltingRange));
+  const mp = pondV2 ? MELT_PONDS_V2 : MELT_PONDS;
   function coverAlbedo(thickness, water, snowCover, temperature, snowy, vp = 0, lid = 0) {
     if (thickness <= 0) return water;
+    const thickFactor = thinAlbedoCurve ? Math.min(1, Math.atan(4 * thickness) / Math.atan(4 * fullAlbedoThickness)) : Math.min(1, thickness / fullAlbedoThickness);
     if (meltPonds) {
-      const bareT = iceAlbedo + (MELT_PONDS.whiteAlbedo - iceAlbedo) * Math.min(1, Math.max(0, (temperature - MELTING_POINT + iceMeltingRange) / iceMeltingRange));
-      const unpond = water + (bareT - water) * Math.min(1, thickness / fullAlbedoThickness);
-      const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
-      const hp = Math.min(0.9 * thickness, MELT_PONDS.aspect * ap);
-      const apEff = ap * Math.max(0, 1 - snowCover / MELT_PONDS.snowMask);
-      const aPondOpen = MELT_PONDS.deepAlbedo + (unpond - MELT_PONDS.deepAlbedo) * Math.exp(-hp / MELT_PONDS.opticalDepth);
-      const aPondEff = aPondOpen + (unpond - aPondOpen) * Math.min(1, lid / MELT_PONDS.lidFull);
+      const bareT = iceAlbedo + (mp.whiteAlbedo - iceAlbedo) * Math.min(1, Math.max(0, (temperature - MELTING_POINT + iceMeltingRange) / iceMeltingRange));
+      const unpond = water + (bareT - water) * thickFactor;
+      const ap = Math.min(mp.maxFraction, Math.sqrt(Math.max(0, vp) / mp.aspect));
+      const hp = Math.min(0.9 * thickness, mp.aspect * ap);
+      const apEff = ap * Math.max(0, 1 - snowCover / mp.snowMask);
+      const aPondOpen = mp.deepAlbedo + (unpond - mp.deepAlbedo) * Math.exp(-hp / mp.opticalDepth);
+      const aPondEff = aPondOpen + (unpond - aPondOpen) * Math.min(1, lid / mp.lidFull);
       const snowPart = unpond + Math.min(1, snowCover / iceFullSnow) * ((snowAgeing ? snowy : iceSnowAlbedo) - unpond);
       return (1 - apEff) * snowPart + apEff * aPondEff;
     }
-    const bare = water + (bareIceAlbedo(temperature) - water) * Math.min(1, thickness / fullAlbedoThickness);
+    const bare = water + (bareIceAlbedo(temperature) - water) * thickFactor;
     return bare + ((snowAgeing ? snowy : iceSnowAlbedo) - bare) * Math.min(1, snowCover / iceFullSnow);
   }
 
@@ -473,20 +481,20 @@ export function createSeaIce(mesh, options = {}) {
   }
 
   function evolvePond(i, dm, T, hCur, Aold, Anew, dt) {
-    const r = MELT_PONDS.runoffMin + (MELT_PONDS.runoffMax - MELT_PONDS.runoffMin) * (1 - Aold);
+    const r = mp.runoffMin + (mp.runoffMax - mp.runoffMin) * (1 - Aold);
     let vp = pondVol[i] + (1 - r) * dm, lid = pondLid[i];
     if (T < MELTING_POINT - 0.5) {
-      if (T < MELTING_POINT - 2.0) vp *= Math.exp(-dt / (MELT_PONDS.refreezeDays * 86400));
-      const ap0 = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
-      const hp0 = Math.min(0.9 * hCur, MELT_PONDS.aspect * ap0);
+      if (T < MELTING_POINT - 2.0) vp *= Math.exp(-dt / (mp.refreezeDays * 86400));
+      const ap0 = Math.min(mp.maxFraction, Math.sqrt(Math.max(0, vp) / mp.aspect));
+      const hp0 = Math.min(0.9 * hCur, mp.aspect * ap0);
       lid = vp > 0 ? Math.min(hp0, lid + conductivity * (MELTING_POINT - T) / (latent * Math.max(lid, 0.01)) * dt) : 0;
     } else {
       lid = Math.max(0, lid - dm);
       const hClamp = Math.min(1.5, Math.max(0.2, hCur));
-      vp *= Math.exp(-dt / (MELT_PONDS.drainDays * 86400 * hClamp));
+      vp *= Math.exp(-dt / (mp.drainDays * 86400 * hClamp));
     }
-    const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, vp) / MELT_PONDS.aspect));
-    const hp = Math.min(0.9 * hCur, MELT_PONDS.aspect * ap);
+    const ap = Math.min(mp.maxFraction, Math.sqrt(Math.max(0, vp) / mp.aspect));
+    const hp = Math.min(0.9 * hCur, mp.aspect * ap);
     vp = Math.min(vp, ap * hp);
     lid = Math.min(lid, hp);
     if (Anew > Aold && Anew > 0) { const sc = Aold / Anew; vp *= sc; lid *= sc; }
@@ -951,7 +959,7 @@ export function createSeaIce(mesh, options = {}) {
   return {
     albedo, albedoContrast, cover, load, energy, update, deposit, meltAway, budget, removal, slabHeatCapacity, skinHeatCapacity, freshSnowAlbedo, latent, latentHeatFusion, leadClosing, leadExchange, oceanFlux, snow, snowAlbedo, concentration, brine, iceLight,
     iceExchange: transfer, turbulent, iceAlbedoPhases, waterHeat, conductance, waterTemperature, holdWater, leadTemperature,
-    meltPonds, pondVol, pondLid, categories, catArea, catVol, catSnow, catSkin,
+    meltPonds, pondV2, thinAlbedoCurve, pondVol, pondLid, categories, catArea, catVol, catSnow, catSkin,
     shared: {
       oceanFlux: oceanFlux.buffer, snow: snow.buffer, snowAlbedo: snowAlbedo.buffer, concentration: concentration.buffer, waterHeat: waterHeat.buffer, conductance: conductance.buffer,
       ...(brine ? { brine: brine.buffer } : {}),

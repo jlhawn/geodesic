@@ -2,7 +2,7 @@ import { cellVector } from './dynamics/operators.module.js';
 import { levelFields, dewPoint, wetBulb, miseryIndex, verticalVelocity, smoothCells } from './levels.module.js';
 import { LEVEL_FIELDS, OCEAN_FIELDS, CLOUD_TYPES, VERTICAL_MEMORY, SURFACE_UPWELLING_DEPTH } from './frames.module.js';
 import { LATENT_HEAT } from './physics/moist.module.js';
-import { MELT_PONDS } from './physics/ice.module.js';
+import { MELT_PONDS, MELT_PONDS_V2 } from './physics/ice.module.js';
 import { AEROSOL_FIELD, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, aerosolComponents } from './aerosol.module.js';
 
 const FREEZING = 273.15;
@@ -66,13 +66,14 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
   if (want.has('concentration')) out.concentration = Float32Array.from(model.seaIce.concentration);
   if (want.has('meltPond')) {
     const pv = model.seaIce && model.seaIce.pondVol, pl = model.seaIce && model.seaIce.pondLid;
+    const mp = model.seaIce && model.seaIce.pondV2 ? MELT_PONDS_V2 : MELT_PONDS;
     const pond = new Float32Array(C);
     if (pv) {
       for (let i = 0; i < C; i++) {
         if ((onLand && onLand[i]) || !(iceField[i] > 0)) continue;
-        const ap = Math.min(MELT_PONDS.maxFraction, Math.sqrt(Math.max(0, pv[i]) / MELT_PONDS.aspect));
+        const ap = Math.min(mp.maxFraction, Math.sqrt(Math.max(0, pv[i]) / mp.aspect));
         const lid = pl ? Math.max(0, pl[i]) : 0;
-        pond[i] = ap * Math.max(0, 1 - lid / MELT_PONDS.lidFull);
+        pond[i] = ap * Math.max(0, 1 - lid / mp.lidFull);
       }
     }
     out.meltPond = pond;
