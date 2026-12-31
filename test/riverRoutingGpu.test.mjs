@@ -36,7 +36,7 @@ test('default GPU model preserves exact WGSL digest 6e266ae50dd0fd31 when riverR
   let model;
   try {
     model = await createGpuModel(new Grid(N), {});
-    assert.equal(model.ocean.layout.OD.RIVSTOR, undefined);
+    assert.equal(model.oceanEngine.layout.OD.RIVSTOR, undefined);
   } finally {
     device.createShaderModule = compile;
     model?.destroy();
@@ -79,7 +79,7 @@ test('CPU vs WebGPU parity for ocean.riverRouting with biology and frame dischar
 
     const cFrame = cpuFrameFields(cpu, { fields: ['riverDischarge', 'chlorophyll'] });
     const gFrame = (await gpu.beginFrame({ fields: ['riverDischarge', 'chlorophyll'] })).fields;
-    const gOcean = await gpu.ocean.download();
+    const gOcean = await gpu.oceanEngine.download();
 
     const rStor = stats(cpu.ocean.riverStorage, gOcean.riverStorage);
     const rDisch = stats(cFrame.riverDischarge, gFrame.riverDischarge);
