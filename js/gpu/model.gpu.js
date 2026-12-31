@@ -150,7 +150,7 @@ export async function createGpuModel(gridOrMesh, {
   model.moist = { columnWater: moistCpu.columnWater, latentHeat: LATENT_HEAT, budget: moistCpu.budget, convectiveRain: moistCpu.convectiveRain, largeScaleRain: moistCpu.largeScaleRain, fogRain: moistCpu.fogRain, cumulusK0: K - cumulusLength / C, cumulusCover: new Float64Array(cumulusLength), cumulusWater: new Float64Array(cumulusLength), subcloudVirtual: new Float64Array(gpu.physics.subcloudLayers * C), cloudIceShare: moistCpu.cloudIceShare, liquidTemperature: moistCpu.liquidTemperature, iceTemperature: moistCpu.iceTemperature, phaseExponent: moistCpu.phaseExponent };
   const prognosticAerosol = gpu.physics.aerosol === 'prognostic' ? createPrognosticAerosol(mesh, core, { ...(gpu.physics.prognosticAerosol || {}), marineDms: !!gpu.physics.marineDms }) : null;
   model.aerosol = prognosticAerosol ?? gpu.aerosol;
-  model.boundaryLayer = { depth: new Float64Array(C), mixingTop: new Float64Array(C), regime: new Float64Array(C), buoyancyFlux: new Float64Array(C), diagnoseFirst: physics.diagnoseFirst ?? DIAGNOSE_FIRST };
+  model.boundaryLayer = { depth: new Float64Array(C), mixingTop: new Float64Array(C), regime: new Float64Array(C), buoyancyFlux: new Float64Array(C), diagnoseFirst: physics.diagnoseFirst ?? DIAGNOSE_FIRST, momentumPrandtl: physics.momentumPrandtl ?? false };
   model.oceanEngine = gpuOcean;
   model.cadence = { radiationEvery: gpu.physics.radiationEvery, dragEvery: gpu.physics.dragEvery, oceanEvery: gpuOcean ? gpuOcean.everySteps : 1 };
   const freshwater = [['rain', 'RAIN', 'RAINSEEN'], ['runoff', 'RUNOFF', 'RUNOFFSEEN'], ['discharge', 'DISCHARGE', 'DISCHARGESEEN']];
