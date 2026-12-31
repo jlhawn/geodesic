@@ -655,6 +655,23 @@ export function layerMeans(saved, layers, C) {
   return [mean(Q, heatReference, saved.T), mean(W, saltReference, saved.S)];
 }
 
+export const ICEBERG_MELT = { fraction: 0.85, coastalFraction: 0.15, latMin: -72, latMax: -54, center: -64, sigma: 4.0, minDepth: 500 };
+export function icebergWeights(mesh, cellOpen, D) {
+  const C = mesh.nCells, deg = 180 / Math.PI, weights = new Float64Array(C);
+  let sum = 0;
+  for (let i = 0; i < C; i++) {
+    if (!cellOpen[i] || !(D[i] > ICEBERG_MELT.minDepth)) continue;
+    const latDeg = mesh.latCell[i] * deg;
+    if (!(latDeg > ICEBERG_MELT.latMin && latDeg < ICEBERG_MELT.latMax)) continue;
+    const z = (latDeg - ICEBERG_MELT.center) / ICEBERG_MELT.sigma;
+    const g = Math.exp(-0.5 * z * z);
+    weights[i] = g;
+    sum += mesh.areaCell[i] * g;
+  }
+  if (sum > 0) for (let i = 0; i < C; i++) weights[i] /= sum;
+  return { weights, active: sum > 0 };
+}
+
 export function createOcean(mesh, {
   minimumDepth = 50, flatDepth = 4000, thermoclineTilt = 0.3,
   salinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2)),
@@ -668,7 +685,7 @@ export function createOcean(mesh, {
   tracerAdvection = 'third', shearDiffusivity = SHEAR_DIFFUSIVITY, shearDiffusivityCap = 4000, shearDiffusivityResolution = false, isoneutralDiffusion = true, isoneutralLayers = 'fixed', lateralDiffusionSpeed = HYCOM_DIFFUSION_SPEED,
   edgeTransport = 'kept', edgeThickness = 'upwind', shelfMelt = true, tidalSpeed = SHELF_MELT.tidalSpeed, shelfHeatTransfer = SHELF_MELT.heatTransfer, shelfSaltTransfer = SHELF_MELT.saltTransfer, shelfMeltLayer = 20,
   iceDrift = false, mixedLayerRestratification = true, eddyTracers = 'donor', iceExchange = DEFAULT_ICE_EXCHANGE,
-  brinePlume = false, thermobaric = false, thermobaricStability = false, biology = false,
+  brinePlume = false, thermobaric = false, thermobaricStability = false, biology = false, icebergMelt = false,
 } = {}) {
   const {
     nCells: C, nEdges: E, nVertices: V, maxEdgesOnEdge, nEdgesOnEdge, edgesOnEdge, weightsOnEdge,
@@ -678,6 +695,7 @@ export function createOcean(mesh, {
   if (climatology && typeof climatology.columnAt !== 'function') throw new Error('the ocean climatology must be decoded (loadClimatology in ./climatology.module.js) before the ocean is built');
   if (penetration !== null && !JERLOV[penetration]) throw new Error(`penetration is one of ${Object.keys(JERLOV).join(', ')} or null, not ${penetration}`);
   if (typeof biology !== 'boolean') throw new Error(`biology is true or false, not ${biology}`);
+  if (typeof icebergMelt !== 'boolean') throw new Error(`icebergMelt is true or false, not ${icebergMelt}`);
   if (vertical !== 'hybrid') throw new Error(`the ocean's vertical coordinate is 'hybrid'; a saved slab ocean is converted on load, not run (vertical ${vertical})`);
   if (langmuir !== 0 && !(langmuir >= 1)) throw new Error(`langmuir caps a factor of at least 1, so it is 0 or at least 1, not ${langmuir}`);
   if (!ROTATION_LIMITS.includes(rotationLimit)) throw new Error(`rotationLimit is one of ${ROTATION_LIMITS.join(', ')}, not ${rotationLimit}`);
@@ -779,6 +797,7 @@ export function createOcean(mesh, {
   const shelfLoad = shared('shelfLoad', C);
   const melted = shared('melted', C), meltBase = shared('meltBase', C), shelfMelted = shared('shelfMelted', C), shelfDraw = shared('shelfDraw', C);
   const meltOn = shelfMelt && shelf.some((s) => s), meltPool = (i) => (fCell[i] < 0 ? 0 : 1), meltConstants = { rho0, rhoCp, latentHeat: latentHeatFusion, heatTransfer: shelfHeatTransfer, saltTransfer: shelfSaltTransfer };
+  const bergBelt = icebergMelt ? icebergWeights(mesh, cellOpen, D) : null, bergWeight = bergBelt ? bergBelt.weights : null, bergActive = !!(bergBelt && bergBelt.active);
   const shelfBudget = { discharge: [0, 0], melt: [0, 0], moved: [0, 0], drawn: [0, 0], keep: [1, 1], share: [0, 0] };
   const layerTau = thermobaric ? shared('layerTau', L * C) : null;
   const layerRho = shared('layerRho', L * C), columnAbove = shared('columnAbove', L * C), targetZ = shared('targetZ', (L + 1) * C), viscosity = shared('viscosity', L * C), edgeBottom = shared('edgeBottom', E);
@@ -1740,7 +1759,7 @@ export function createOcean(mesh, {
     const { discharge, melt, moved, drawn, keep, share } = shelfBudget;
     discharge.fill(0); melt.fill(0); keep.fill(1); share.fill(0);
     for (let i = 0; i < C; i++) {
-      if (shelf[i]) melt[meltPool(i)] += melted[i] * areaCell[i];
+      if (shelf[i]) { if (meltOn) melt[meltPool(i)] += melted[i] * areaCell[i]; }
       else if (cellOpen[i] && calved[i] !== 0) discharge[meltPool(i)] += calved[i] * areaCell[i];
     }
     for (let p = 0; p < 2; p++) {
@@ -1749,9 +1768,30 @@ export function createOcean(mesh, {
       if (discharge[p] > 0) keep[p] = (discharge[p] - moved[p]) / discharge[p];
       if (melt[p] !== 0) share[p] = drawn[p] / melt[p];
     }
-    for (let i = 0; i < C; i++) {
-      if (shelf[i]) shelfDraw[i] += share[meltPool(i)] * melted[i];
-      else if (cellOpen[i] && calved[i] !== 0) { const p = meltPool(i); fresh[i] += (1 - keep[p]) * calved[i]; calved[i] *= keep[p]; }
+    if (bergActive) {
+      const bergMass = Math.max(0, ICEBERG_MELT.fraction * keep[0] * discharge[0]);
+      for (let i = 0; i < C; i++) {
+        if (shelf[i]) {
+          if (meltOn) shelfDraw[i] += share[meltPool(i)] * melted[i];
+        } else if (cellOpen[i]) {
+          if (calved[i] !== 0) {
+            const p = meltPool(i);
+            const k = p === 0 ? ICEBERG_MELT.coastalFraction * keep[0] : keep[p];
+            fresh[i] += (1 - k) * calved[i];
+            calved[i] *= k;
+          }
+          if (bergMass > 0 && bergWeight[i] > 0) {
+            const m = bergMass * bergWeight[i];
+            fresh[i] -= m;
+            calved[i] += m;
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < C; i++) {
+        if (shelf[i]) shelfDraw[i] += share[meltPool(i)] * melted[i];
+        else if (cellOpen[i] && calved[i] !== 0) { const p = meltPool(i); fresh[i] += (1 - keep[p]) * calved[i]; calved[i] *= keep[p]; }
+      }
     }
   }
   function surfaceSalt() {
@@ -1805,7 +1845,7 @@ export function createOcean(mesh, {
     }
   }
   function shelfAndCalving() {
-    if (meltOn) budgetShelves();
+    if (meltOn || bergActive) budgetShelves();
     for (let i = 0; i < C; i++) {
       if (!cellOpen[i] || fresh[i] === 0) continue;
       W[i] = Math.max(0, W[i] + SALT_REFERENCE * fresh[i] / 1000);
@@ -1814,7 +1854,7 @@ export function createOcean(mesh, {
     meltCalved();
   }
   function salt() {
-    if (meltOn) budgetShelves();
+    if (meltOn || bergActive) budgetShelves();
     surfaceSalt();
   }
   function surfaceInputs() {
@@ -2335,5 +2375,5 @@ export function createOcean(mesh, {
     if (seaIce && !!seaIce.turbulent !== turbulent) throw new Error(`the ocean's iceExchange is ${transfer.mode} and the sea ice's is ${seaIce.iceExchange.mode}`);
     if (turbulent && seaIce) { seaWater = seaIce.waterHeat; seaConductance = seaIce.conductance; }
     if (drift) drift.attach(seaIce);
-  }, useShortwave(sw) { seaShortwave = sw; }, biology, nutrients, chlorophyll, river, iceDrift: drift, advance, accumulate, meltCalved, melted, meltBase, shelfMelted, shelfDraw, shelfBudget, initialize, load, serialize, restartArrays, diagnostics, fields, foldUpwelling, setStress, readSurface, salt, writeSurface, phases, eddyTransport, rhoCp, edgeOcean, cellOcean, densities: rho, shared: sharedBuffers, vertical, generator, table, mixedDepths, boundaryDepths, isoKappa, viscosity, layerRho, regrid, columnPhysics, regridTargets, regridEdges, regridCells, columnCells, columnEdges, prepareCells, prepareEdges, rescaleCells, shiftEdges, eddyEdges, eddyCells, eddyApply, restratCells: restrat ? restratCells : undefined, restratification: restrat, restratScale, mleDepths, mleThickness, mleBuoyancy, mleUstar, baroPrep, baroCoriolis, baroEdges, baroCells, iceExchange: transfer, iceConductance, holdWater };
+  }, useShortwave(sw) { seaShortwave = sw; }, biology, nutrients, chlorophyll, river, icebergMelt, bergWeight, shelfAndCalving, iceDrift: drift, advance, accumulate, meltCalved, melted, meltBase, shelfMelted, shelfDraw, shelfBudget, initialize, load, serialize, restartArrays, diagnostics, fields, foldUpwelling, setStress, readSurface, salt, writeSurface, phases, eddyTransport, rhoCp, edgeOcean, cellOcean, densities: rho, shared: sharedBuffers, vertical, generator, table, mixedDepths, boundaryDepths, isoKappa, viscosity, layerRho, regrid, columnPhysics, regridTargets, regridEdges, regridCells, columnCells, columnEdges, prepareCells, prepareEdges, rescaleCells, shiftEdges, eddyEdges, eddyCells, eddyApply, restratCells: restrat ? restratCells : undefined, restratification: restrat, restratScale, mleDepths, mleThickness, mleBuoyancy, mleUstar, baroPrep, baroCoriolis, baroEdges, baroCells, iceExchange: transfer, iceConductance, holdWater };
 }

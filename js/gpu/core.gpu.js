@@ -4,7 +4,7 @@ import { sunDirection, sunDistance, DEFAULT_ORBIT, DEFAULT_SHORTWAVE, DAY, neare
 import { VAPOR_STRENGTH } from '../physics/shortwaveGases.module.js';
 import { createAerosolSampler, loadAerosol, AEROSOL_FIELD, AEROSOL_FIELDS, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, DEFAULT_AEROSOL, aerosolComponents } from '../aerosol.module.js';
 import { prognosticAerosolKernels } from './prognosticAerosol.gpu.js';
-import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, aerosolDropletKernels, cloudIceRain, cirrusFallRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, multiCatRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, downdraftLfsPlume, convectiveKesslerRain, landCanopyKernels, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
+import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, aerosolDropletKernels, cloudIceRain, cirrusFallRain, sundqvistRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, multiCatRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, downdraftLfsPlume, convectiveKesslerRain, landCanopyKernels, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
 import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.module.js';
 import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
@@ -913,7 +913,7 @@ export const PHYSICS_DEFAULTS = {
   gasFraction: 0.2, gasOpticalDepth: 7, ozoneAbsorption: 0.03, vaporAbsorption: 1, ozoneHeight: 25e3, ozoneWidth: 5e3, ozoneOpacity: 4, scaleHeight: 7e3,
   exchangeCoefficient: SEA_DRAG, latentHeat: 2.5e6, vaporCoupling: 0.55, skylight: 0, clearSkyPass: false, radiationEvery: 1, dragEvery: 1,
   longwaveScheme: 'correlated', longwaveOverlap: 'exponentialRandom', longwaveLines: 'voigt', solarGases: 'clirad', nearInfrared: 'bands', ...GREENHOUSE_GASES, ozone: 'afgl', ozoneColumn: OZONE_COLUMN, ozoneProfile: null, vaporStrength: VAPOR_STRENGTH,
-  rayleighBands: RAYLEIGH_BANDS, rayleighDepth: null, nearInfraredRayleigh: NEAR_INFRARED_RAYLEIGH, upwardAbsorption: true, visibleFraction: VISIBLE_FRACTION, landAerosol: LAND_AEROSOL, seaAerosol: SEA_AEROSOL, aerosolAlbedo: 0.95, aerosolAsymmetry: 0.7, aerosolHeight: 2000, aerosol: DEFAULT_AEROSOL, aerosolScale: 1, aerosolDroplet: false, marineDms: false, oceanBiology: false, overcastFix: false, overcastIceGate: false, buoyancyLengthWind: false, deckSolarFix: false, deckFix: false, correlatedSpread: false, smoothStandDown: false, cumulusSubcolumn: false,
+  rayleighBands: RAYLEIGH_BANDS, rayleighDepth: null, nearInfraredRayleigh: NEAR_INFRARED_RAYLEIGH, upwardAbsorption: true, visibleFraction: VISIBLE_FRACTION, landAerosol: LAND_AEROSOL, seaAerosol: SEA_AEROSOL, aerosolAlbedo: 0.95, aerosolAsymmetry: 0.7, aerosolHeight: 2000, aerosol: DEFAULT_AEROSOL, aerosolScale: 1, aerosolDroplet: false, marineDms: false, dmsTwomey: false, oceanBiology: false, overcastFix: false, overcastIceGate: false, buoyancyLengthWind: false, deckSolarFix: false, deckFix: false, correlatedSpread: false, smoothStandDown: false, cumulusSubcolumn: false,
   slabHeatCapacity: 2.1e7, skinHeatCapacity: 2e5, conductivity: 2, minimumThickness: 0.1, iceDensity: 917, latentHeatFusion: 3.34e5, leadClosing: 0.5, leadClosure: 'hibler', snowIceFlooding: 'pores', leadExchange: 10, areaLossFactor: 1, keepSmallIce: false, iceLight: false, brineReservoir: false, meltPonds: false, pondV2: false, thinAlbedoCurve: false, categories: 1, leadPenetration: true, iceExchange: DEFAULT_ICE_EXCHANGE,
   diffuseWaterAlbedo: 0.06, iceAlbedo: 0.62, meltingIceAlbedo: 0.48, iceMeltingRange: 1, fullAlbedoThickness: 0.5, iceSnowAlbedo: 0.75, iceFullSnow: 20, snowConductivity: 0.31, snowDensity: 300, waterDensity: 1026,
   snowAgeing: true, iceSnowFloor: 0.70, ...SNOW_AGEING, iceAlbedoPhases: DEFAULT_ICE_ALBEDO_PHASES, ...ALBEDO_PHASES,
@@ -974,6 +974,9 @@ export async function createGpuCore(mesh, {
   const heldRadiation = phys.radiationEvery > 1, skinOn = !!(phys.warmLayer || phys.coolSkin), layeredOn = phys.shortwave === 'layered', climatologyMac = phys.aerosol === 'mac', prognosticAerosolOn = phys.aerosol === 'prognostic', macOn = climatologyMac || prognosticAerosolOn;
   if (typeof phys.marineDms !== 'boolean') throw new Error(`marineDms is true or false, not ${phys.marineDms}`);
   if (phys.marineDms && !prognosticAerosolOn) throw new Error("marineDms needs aerosol 'prognostic'");
+  if (typeof phys.dmsTwomey !== 'boolean') throw new Error(`dmsTwomey is true or false, not ${phys.dmsTwomey}`);
+  if (phys.dmsTwomey && (!phys.aerosolDroplet || !phys.marineDms)) throw new Error('dmsTwomey needs aerosolDroplet and marineDms');
+  if (phys.autoconversionLaw !== 'linear' && phys.autoconversionLaw !== 'sundqvist') throw new Error(`autoconversionLaw must be 'linear' or 'sundqvist', not ${phys.autoconversionLaw}`);
   if (phys.deepCapacity === null) phys.deepCapacity = phys.landed && phys.vegetation ? DEEP_CAPACITY : 0;
   if (!(typeof phys.deepCapacity === 'number' && phys.deepCapacity >= 0 && Number.isFinite(phys.deepCapacity))) throw new Error(`deepCapacity is the deep store's capacity in kg/m², 0 (none) or more, not ${phys.deepCapacity}`);
   const deepOn = phys.deepCapacity > 0;
@@ -1088,6 +1091,7 @@ export async function createGpuCore(mesh, {
   if (phys.marineStratiform) kernelBodies.adjustRain = marineStratiformRain(kernelBodies.adjustRain);
   if (phys.iceDeposition) kernelBodies.adjustRain = cloudIceRain(kernelBodies.adjustRain, phys);
   if (phys.cirrusFall) kernelBodies.adjustRain = cirrusFallRain(kernelBodies.adjustRain);
+  if (phys.autoconversionLaw === 'sundqvist') kernelBodies.adjustRain = sundqvistRain(kernelBodies.adjustRain);
   if (phys.relativeWind && !(phys.surfaceExchange === 'roughness' && phys.implicitDrag)) throw new Error('relativeWind needs the implicit drag of the roughness exchange');
   if (phys.relativeWind) Object.assign(kernelBodies, relativeWindKernels(kernelBodies));
   if (phys.virtualDensity) Object.assign(kernelBodies, virtualDensityKernels(kernelBodies));
@@ -1582,7 +1586,7 @@ export async function createGpuCore(mesh, {
     }
     if (wanted.includes('canopyWater')) out.canopyWater = canopyOut ? Float32Array.from(canopyOut) : new Float32Array(C);
     if (AEROSOL_OUT.some((name) => wanted.includes(name))) {
-      const parts = aer.fine && aer.coarse && aer.coarseAbs ? aerosolComponents(aer.fine, aer.coarse, aer.coarseAbs, C, aer.fineAbs, { phaseScale: prognosticAerosolOn ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land: aer.land ?? null, seaBase: phys.seaDropletRadius, dms: aer.dms ?? null }) : null;
+      const parts = aer.fine && aer.coarse && aer.coarseAbs ? aerosolComponents(aer.fine, aer.coarse, aer.coarseAbs, C, aer.fineAbs, { phaseScale: prognosticAerosolOn ? PROGNOSTIC_PHASE_SCALE : AEROSOL_PHASE_SCALE, land: aer.land ?? null, seaBase: phys.seaDropletRadius, dms: aer.dms ?? null, dmsTwomey: !!phys.dmsTwomey }) : null;
       for (const name of AEROSOL_OUT) if (wanted.includes(name)) out[name] = parts ? parts[name] : (name === 'dropletRadius' ? new Float32Array(C).fill(NaN) : new Float32Array(C));
     }
     if (stress) {

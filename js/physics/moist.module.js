@@ -710,9 +710,10 @@ export function liftingCondensationLevel(T, q, p, kappa) {
  * plumeMomentum, condensation 'uniform', boundaryCondensation 'uniform', iceSaturation true, no
  * iceNucleation, iceFall 2.5 m/s, iceFallExponent 0.16, no iceDeposition (detrainedPhase 'ramp').
  */
+export const SUNDQVIST_LCRIT = 3e-4;
 export const MOIST_DEFAULTS = {
   latentHeat: LATENT_HEAT, inhibitionThreshold: 50, shallowTop: 700e2,
-  autoconversionThreshold: 2e-4, autoconversionRate: 1e-3, cloudLifetime: 3600, upperCloudLifetime: null, bergeronAutoconversion: true, bergeronScaling: 'inp', stratiformLifetime: 3 * 3600, marineStratiform: false, rainEvaporation: 1, rainEvaporationLaw: 'deficit', rainCover: 'overlap', rainEvaporationCeiling: null, autoconversionFloor: 'lowest', fogDroplets: [150, 60], fogDeposition: 1, fogDepositionLimit: 0.25,
+  autoconversionThreshold: 2e-4, autoconversionRate: 1e-3, autoconversionLaw: 'linear', cloudLifetime: 3600, upperCloudLifetime: null, bergeronAutoconversion: true, bergeronScaling: 'inp', stratiformLifetime: 3 * 3600, marineStratiform: false, rainEvaporation: 1, rainEvaporationLaw: 'deficit', rainCover: 'overlap', rainEvaporationCeiling: null, autoconversionFloor: 'lowest', fogDroplets: [150, 60], fogDeposition: 1, fogDepositionLimit: 0.25,
   deckVeto: true, coupledVeto: false, stratocumulusInversion: 7, evaporationInCloud: false, virtualBuoyancy: true,
   cumulusClosure: 0.03, cumulusEntrainment: 2.5e-3, cumulusDetrainment: 3e-3, cumulusSourceDepth: 50e2, cumulusBoundaryLoss: 0.1,
   cumulusFriction: 1, cumulusOvershoot: 'kinetic', cumulusAscent: 'kinetic', cumulusEntrainmentHeight: 1, cumulusUpdraft: 1, cumulusRain: null, cumulusSource: 'mean', cumulusMemory: 1800,
@@ -727,7 +728,7 @@ export const RETIRED_OPTIONS = ['convection', 'shallowScheme', 'cumulusWithDeep'
 export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryRegime = null, boundaryTop = null, boundaryCloudLayer = null, stratiform = null, deckGate = null, stabilityLayer = null, surfaceBuoyancy = null, frictionVelocity = null, land = null, iceSheet = null, surfaceDrag = null, surfaceSensible = null, surfaceEvaporation = null, virtualDensity = false, buffers = null, ...options } = {}) {
   for (const retired of RETIRED_OPTIONS) if (retired in options) throw new Error(`${retired} belongs to the retired Betts–Miller convection; the plume is the only scheme`);
   const {
-    latentHeat, inhibitionThreshold, shallowTop, autoconversionThreshold, autoconversionRate, cloudLifetime, upperCloudLifetime, bergeronAutoconversion, bergeronScaling, stratiformLifetime, marineStratiform, rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling, autoconversionFloor, fogDroplets, fogDeposition, fogDepositionLimit,
+    latentHeat, inhibitionThreshold, shallowTop, autoconversionThreshold, autoconversionRate, autoconversionLaw, cloudLifetime, upperCloudLifetime, bergeronAutoconversion, bergeronScaling, stratiformLifetime, marineStratiform, rainEvaporation, rainEvaporationLaw, rainCover, rainEvaporationCeiling, autoconversionFloor, fogDroplets, fogDeposition, fogDepositionLimit,
     deckVeto, coupledVeto, stratocumulusInversion, evaporationInCloud, virtualBuoyancy,
     cumulusClosure, cumulusEntrainment, cumulusDetrainment, cumulusSourceDepth, cumulusBoundaryLoss, cumulusFriction, cumulusOvershoot, cumulusAscent, cumulusEntrainmentHeight, cumulusUpdraft, cumulusRain, cumulusSource, cumulusMemory,
     plumeClosure, plumeCapeParcel, plumeSource, plumeSourceDepth, excessVelocity, plumePhase, plumeConversion, convectionType, plumeDeparture, plumeVelocity, plumeAcceleration, plumeDrag, plumeEntrainmentLaw, plumeEntrainment, plumeEntrainmentFloor, plumeMassGrowth, plumeRainRate, plumeRainThreshold, plumeRainEvaporation, plumeEvaporationLaw,
@@ -735,6 +736,8 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
     condensation, boundaryCondensation, iceSaturation, iceNucleation, surfaceCriticalHumidity, topCriticalHumidity, criticalExponent, iceFall, iceFallExponent, iceFallMelt, cirrusFall, iceDeposition, depositionScaling, depositionInpScale, detrainedPhase, liquidTemperature, iceTemperature, phaseExponent, aerosolPhase, aerosolFields, aerosolPrognostic, aerosolDust, aerosolBio, aerosolSmoke, aerosolDmsDepth = null, plumeTrace,
   } = { ...MOIST_DEFAULTS, ...options };
   if (condensation !== 'uniform' && condensation !== 'saturation') throw new Error(`condensation must be 'uniform' or 'saturation', not ${condensation}`);
+  if (autoconversionLaw !== 'linear' && autoconversionLaw !== 'sundqvist') throw new Error(`autoconversionLaw must be 'linear' or 'sundqvist', not ${autoconversionLaw}`);
+  const sundqvistAutoconversion = autoconversionLaw === 'sundqvist';
   if (iceFallMelt !== 'ramp' && iceFallMelt !== 'freezing') throw new Error(`iceFallMelt must be 'ramp' or 'freezing', not ${iceFallMelt}`);
   if (bergeronScaling !== 'temperature' && bergeronScaling !== 'iceFraction' && bergeronScaling !== 'inp') throw new Error(`bergeronScaling must be 'temperature', 'iceFraction' or 'inp', not ${bergeronScaling}`);
   if (typeof marineStratiform !== 'boolean') throw new Error(`marineStratiform must be true or false, not ${marineStratiform}`);
@@ -1155,7 +1158,17 @@ export function createMoistPhysics(mesh, core, { boundaryDepth = null, boundaryR
       const excess = Math.max(0, liquid - autoconversionThreshold / bergeron);
       let lifetime = upperCloudLifetime !== null && pi[i] * sigmaMid[k] < shallowTop ? upperCloudLifetime : cloudLifetime;
       if (stratiformLifetime !== null) lifetime += longCloudShare(i, k, pi, iced) * (stratiformLifetime - lifetime);
-      const converted = Math.min(liquid, excess * (1 - Math.exp(-autoconversionRate * bergeron * dt)) + liquid * (1 - Math.exp(-bergeron * dt / lifetime)));
+      let converted;
+      if (sundqvistAutoconversion) {
+        const pressure = pi[i] * sigmaMid[k];
+        saturation(temperature, pressure);
+        const f = Math.max(CLEAR_AIR, uniformCover(qc[idx], halfWidth(pressure, pi[i])));
+        const lIn = liquid / f;
+        const rate = (bergeron / lifetime) * (1 - Math.exp(-Math.pow(lIn / SUNDQVIST_LCRIT, 2)));
+        converted = Math.min(liquid, excess * (1 - Math.exp(-autoconversionRate * bergeron * dt)) + liquid * (1 - Math.exp(-rate * dt)));
+      } else {
+        converted = Math.min(liquid, excess * (1 - Math.exp(-autoconversionRate * bergeron * dt)) + liquid * (1 - Math.exp(-bergeron * dt / lifetime)));
+      }
       qc[idx] -= converted;
       rain += pi[i] * dSigma[k] / g * converted;
     }

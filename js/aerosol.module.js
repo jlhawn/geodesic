@@ -41,11 +41,13 @@ export const DUST_FINE_SHARE = 0.22;
 export const DUST_FINE_ABSORPTION = 0.070;
 export const BIO_ABSORPTION = 0.040;
 export const SMOKE_ABSORPTION = 0.120;
-export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, land = null, seaBase = 11.8, dms = null } = {}) {
+export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { phaseScale = PROGNOSTIC_PHASE_SCALE, saltFloor = SALT_ABSORPTION_FLOOR, land = null, seaBase = 11.8, dms = null, dmsTwomey = false } = {}) {
   const dust = new Float32Array(C), seaSalt = new Float32Array(C), smoke = new Float32Array(C), dmsOut = new Float32Array(C), aerosol = new Float32Array(C);
   const inp = new Float32Array(C), ccn = new Float32Array(C), dropletRadius = new Float32Array(C);
   const span = DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR, coarseShare = 1 - DUST_FINE_SHARE;
   const smokeSpan = SMOKE_ABSORPTION - BIO_ABSORPTION;
+  const dmsW = dmsTwomey ? DMS_TWOMEY.dmsWeight : TWOMEY_DROPLET.dmsWeight;
+  const seaFloor = dmsTwomey ? DMS_TWOMEY.seaMinRadius : TWOMEY_DROPLET.seaRange[0];
   for (let i = 0; i < C; i++) {
     const f = Math.max(0, fine[i]), c = Math.max(0, coarse[i]);
     const share = Math.min(1, Math.max(0, (coarseAbs[i] - SALT_ABSORPTION_FLOOR) / span));
@@ -65,7 +67,7 @@ export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { 
     const fineNonDms = dms ? Math.max(0, f - dmsVal) : f;
     const inpLoad = fineNonDms + 10 * c * Math.max(0, coarseAbs[i] - saltFloor);
     inp[i] = 1 - Math.exp(-inpLoad / phaseScale);
-    const ccnVal = seaSalt[i] + TWOMEY_DROPLET.fineWeight * fineNonDms + (dms ? TWOMEY_DROPLET.dmsWeight * dmsVal : 0);
+    const ccnVal = seaSalt[i] + TWOMEY_DROPLET.fineWeight * fineNonDms + (dms ? dmsW * dmsVal : 0);
     ccn[i] = ccnVal;
     const isLand = land && land[i] > 0.5 && !(land[i] > 1.5);
     if (isLand) {
@@ -73,7 +75,7 @@ export function aerosolComponents(fine, coarse, coarseAbs, C, fineAbs = null, { 
       dropletRadius[i] = Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));
     } else {
       const r = seaBase * Math.pow(TWOMEY_DROPLET.seaRef / Math.max(TWOMEY_DROPLET.seaMin, ccnVal), TWOMEY_DROPLET.seaExp);
-      dropletRadius[i] = Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(TWOMEY_DROPLET.seaRange[0], r));
+      dropletRadius[i] = Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(seaFloor, r));
     }
   }
   return { dust, seaSalt, smoke, dms: dmsOut, aerosol, inp, ccn, dropletRadius };
@@ -95,17 +97,20 @@ export const TWOMEY_DROPLET = {
   landBase: 10.5, landRef: 0.08, landExp: 0.20, landMin: 0.015, landRange: [8.5, 12.5],
   fineWeight: 0.5, dmsWeight: 2.0,
 };
-export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8, dmsTau = 0) {
+export const DMS_TWOMEY = { dmsWeight: 8.0, seaMinRadius: 8.5 };
+export function aerosolDropletRadius(fields, C, i, continental, seaBase = 11.8, dmsTau = 0, dmsTwomey = false) {
   const fine = Math.max(0, fields[i]), coarse = Math.max(0, fields[C + i]);
   const dustShare = Math.min(1, Math.max(0, (fields[3 * C + i] - SALT_ABSORPTION_FLOOR) / (DUST_COARSE_ABSORPTION - SALT_ABSORPTION_FLOOR)));
   const dms = Math.max(0, dmsTau);
-  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * Math.max(0, fine - dms) + (dms > 0 ? TWOMEY_DROPLET.dmsWeight * dms : 0);
+  const dmsW = dmsTwomey ? DMS_TWOMEY.dmsWeight : TWOMEY_DROPLET.dmsWeight;
+  const ccn = coarse * (1 - dustShare) + TWOMEY_DROPLET.fineWeight * Math.max(0, fine - dms) + (dms > 0 ? dmsW * dms : 0);
   if (continental) {
     const r = TWOMEY_DROPLET.landBase * Math.pow(TWOMEY_DROPLET.landRef / Math.max(TWOMEY_DROPLET.landMin, ccn), TWOMEY_DROPLET.landExp);
     return Math.min(TWOMEY_DROPLET.landRange[1], Math.max(TWOMEY_DROPLET.landRange[0], r));
   }
   const r = seaBase * Math.pow(TWOMEY_DROPLET.seaRef / Math.max(TWOMEY_DROPLET.seaMin, ccn), TWOMEY_DROPLET.seaExp);
-  return Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(TWOMEY_DROPLET.seaRange[0], r));
+  const seaFloor = dmsTwomey ? DMS_TWOMEY.seaMinRadius : TWOMEY_DROPLET.seaRange[0];
+  return Math.min(TWOMEY_DROPLET.seaRange[1], Math.max(seaFloor, r));
 }
 export const WAVELENGTHS = AEROSOL_SPECTRA.wavelengths.length;
 export const MIXED_DEPTH = [1.5, 1.0];

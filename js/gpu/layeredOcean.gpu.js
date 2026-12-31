@@ -2,7 +2,7 @@ import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, fin
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
 import { LAKE_DRAIN_WGSL, LAKE_DRAIN_BIO_WGSL } from './lake.gpu.js';
-import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, brinePlumeOptions, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND } from '../ocean/layered.module.js';
+import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, brinePlumeOptions, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND, ICEBERG_MELT, icebergWeights } from '../ocean/layered.module.js';
 import { SEAWATER, SEAWATER_WGSL, THERMOBARIC, THERMOBARIC_EXPANSION, THERMOBARIC_CONTRACTION, seawaterDensity, labelTemperature, thermobaricSlope, inSituDensity } from '../ocean/seawater.module.js';
 import { HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, bioTransmitted as bioTransmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
 import { profileAt } from '../ocean/climatology.module.js';
@@ -61,7 +61,7 @@ export const OCEAN_DEFAULTS = {
   backgroundLatitude: 'equatorial', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: true, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
-  brinePlume: false, thermobaric: false, thermobaricStability: false, biology: false,
+  brinePlume: false, thermobaric: false, thermobaricStability: false, biology: false, icebergMelt: false,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
 
@@ -844,7 +844,7 @@ ${drifting ? `  var rx = 0.0; var ry = 0.0; var rz = 0.0;
   return { oReadSurface: read.slice(0, from) + reading + read.slice(to), oWriteSurface: write.replace(icedBlock, writing) };
 }
 
-function oceanKernels(o) {
+export function oceanKernels(o) {
   const { L, C, E, V, OS, OD, B } = o, third = o.tracerAdvection === 'third', shearOn = o.shearDiffusivity > 0, lateralOn = o.lateralDiffusionSpeed > 0, shear = shearOn || lateralOn, iso = shear ? o.iso : null, upwindEdge = o.edgeThickness === 'upwind';
   if (L > 64) throw new Error(`oMomentum marks an edge's thick classes in 64 bits, and the ocean has ${L} classes`);
   const constLine = (name, value) => `const ${name}: f32 = ${Number(value).toExponential(10)};`;
@@ -1510,7 +1510,26 @@ ${K}  let t = i32(id.x);
   OD[O_FRESH + i] = 0.0;
   OD[O_PREVVOL + i] = volume;
 }`,
-    oShelfCalving: `${K}  let i = ${idx}; if (i >= C) { return; }
+    oShelfCalving: o.bergActive ? `${K}  let i = ${idx}; if (i >= C) { return; }
+  if (OD[O_CMASK + i] < 0.5) { return; }
+  let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
+  if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
+  let calved = OD[O_CALVED + i];
+  let keep = select(OD[O_POOLS + 8 + pool], ${ICEBERG_MELT.coastalFraction} * OD[O_POOLS + 8], pool == 0);
+  let berg = max(0.0, ${ICEBERG_MELT.fraction} * OD[O_POOLS + 8] * OD[O_POOLS]) * OD[O_BERG + i];
+  var dfresh = 0.0; var dcalved = 0.0;
+  if (calved != 0.0) {
+    dfresh += (1.0 - keep) * calved;
+    dcalved += keep * calved;
+    OD[O_CALVED + i] = 0.0;
+  }
+  if (berg > 0.0) {
+    dfresh -= berg;
+    dcalved += berg;
+  }
+  if (dfresh != 0.0) { IN[wOff(0) + i] = max(-SREF * IN[hOff(0) + i], IN[wOff(0) + i] + SREF * dfresh / 1000.0); }
+  if (dcalved != 0.0) { IN[qOff(0) + i] -= OLFUS * dcalved / RHOCP; }
+}` : `${K}  let i = ${idx}; if (i >= C) { return; }
   if (OD[O_CMASK + i] < 0.5) { return; }
   let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
   if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
@@ -1522,7 +1541,24 @@ ${K}  let t = i32(id.x);
     OD[O_CALVED + i] = 0.0;
   }
 }`,
-    oSalt: `${K}  let i = ${idx}; if (i >= C) { return; }
+    oSalt: o.bergActive ? `${K}  let i = ${idx}; if (i >= C) { return; }
+  if (OD[O_CMASK + i] < 0.5) { return; }
+  let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
+  if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
+  let keep = select(OD[O_POOLS + 8 + pool], ${ICEBERG_MELT.coastalFraction} * OD[O_POOLS + 8], pool == 0);
+  let berg = max(0.0, ${ICEBERG_MELT.fraction} * OD[O_POOLS + 8] * OD[O_POOLS]) * OD[O_BERG + i];
+  let calved = OD[O_CALVED + i];
+  var w = IN[wOff(0) + i] + SREF * (OD[O_FRESH + i] + (1.0 - keep) * calved - berg) / 1000.0;
+  let volume = iceVolume(i);
+  let grown = (volume - OD[O_PREVVOL + i]) * ICEDENS / 1000.0;
+  ${o.plume ? brinePlumeInline(o.plume) : 'w += (SREF - ICESAL) * grown;'}
+  w = max(-SREF * IN[hOff(0) + i], w);
+  IN[wOff(0) + i] = w;
+  OD[O_FRESH + i] = 0.0;
+  OD[O_PREVVOL + i] = volume;
+  IN[qOff(0) + i] -= OLFUS * (keep * calved + berg) / RHOCP;
+  OD[O_CALVED + i] = 0.0;
+}` : `${K}  let i = ${idx}; if (i >= C) { return; }
   if (OD[O_CMASK + i] < 0.5) { return; }
   let pool = select(1, 0, OD[O_FCELL + i] < 0.0);
   if (OD[O_SHELF + i] > 0.5) { OD[O_DRAW + i] += OD[O_POOLS + 10 + pool] * OD[O_MELT + i]; return; }
@@ -1694,6 +1730,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   if (third && !(o.shearDiffusivity > 0)) throw new Error('tracerAdvection third needs shearDiffusivity above zero');
   if (o.penetration !== null && !JERLOV[o.penetration]) throw new Error(`penetration is one of ${Object.keys(JERLOV).join(', ')} or null, not ${o.penetration}`);
   if (typeof o.biology !== 'boolean') throw new Error(`biology is true or false, not ${o.biology}`);
+  if (typeof o.icebergMelt !== 'boolean') throw new Error(`icebergMelt is true or false, not ${o.icebergMelt}`);
   if (o.biology && core.layout.PH.CHL === undefined) throw new Error("the ocean's biology is true, which the GPU model's physics must be built with too (createGpuModel takes it from the ocean's options)");
   if (o.langmuir !== 0 && !(o.langmuir >= 1)) throw new Error(`langmuir caps a factor of at least 1, so it is 0 or at least 1, not ${o.langmuir}`);
   const { device, buffers, mesh, meshSpacing } = core;
@@ -1733,6 +1770,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const { D, sillEdge } = restingColumns(mesh, bed, draft, edgeOcean, o.edgeSill === undefined ? (water ? water.edgeSill ?? null : null) : o.edgeSill, o.sillFloor ?? o.minimumDepth);
   const loadDensity = o.thermobaric ? inSituDensity : seawaterDensity;
   const hasShelves = shelf.some((s) => s), shelfLoad = new Float64Array(C), shelfMelted = new Float64Array(C), shelfDraw = new Float64Array(C), meltOn = o.shelfMelt && hasShelves;
+  const bergBelt = o.icebergMelt ? icebergWeights(mesh, cellOpen, D) : null, bergActive = !!(bergBelt && bergBelt.active);
   let deepest = 0;
   for (let i = 0; i < C; i++) deepest = Math.max(deepest, D[i]);
   const substepLimit = 0.35 * minSpacing / Math.sqrt(o.gravity * Math.max(deepest, 1));
@@ -1799,6 +1837,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
     ...(o.recordEddyFluxes ? [sec('EDDYVREC', 'edge', L), sec('EDDYQREC', 'edge', L)] : []),
     ...(o.thermobaric ? [sec('TB', 'cell', L)] : []),
     ...(o.biology ? [sec('NUTR', 'cell'), sec('CHL', 'cell'), sec('RIVER', 'cell')] : []),
+    ...(bergActive ? [sec('BERG', 'cell')] : []),
     ...(turbulent ? [] : [sec('HELD', 'cell')]),
   ]);
   // The barotropic RK4's fixed-offset blocks index into the same OD storage
@@ -1814,7 +1853,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   const virtualAir = !!core.physics && core.physics.virtualDensity === true;
   const iceThermo = { skinHeatCapacity: core.physics?.skinHeatCapacity ?? 2e5, iceDensity: core.physics?.iceDensity ?? 917, latentHeatFusion: core.physics?.latentHeatFusion ?? 3.34e5, freshSnowAlbedo: core.physics?.freshSnowAlbedo ?? SNOW_AGEING.freshSnowAlbedo };
   const driftPlan = driftOptions ? { options: driftOptions, waterDensity: o.density, thermo: iceThermo, minimumConcentration: MINIMUM_CONCENTRATION, removal: seaIceRemoval(!!core.physics?.keepSmallIce), remnant: ICE_REMNANT, freezing: FREEZING_POINT, implicitStress, virtualAir, given, brine: core.layout.PH.BRINE !== undefined, meltPonds: core.layout.PH.PONDV !== undefined, categories: core.physics?.categories ?? 1 } : null;
-  const kernels = oceanKernels({ ...o, restrat, plume, iso, isoCount, table, L, C: nC, E: nE, V: nV, OS, OD, B, rho, labelT, labelS, nu4, omega: mesh.omega, implicitStress, virtualAir, drift: driftPlan, lakes: core.layout.PH.LAKE !== undefined, seaFlow: core.layout.PH.UO !== undefined, iceTransfer: transfer });
+  const kernels = oceanKernels({ ...o, restrat, plume, iso, isoCount, table, L, C: nC, E: nE, V: nV, OS, OD, B, rho, labelT, labelS, nu4, omega: mesh.omega, implicitStress, virtualAir, drift: driftPlan, lakes: core.layout.PH.LAKE !== undefined, seaFlow: core.layout.PH.UO !== undefined, iceTransfer: transfer, bergActive });
   if (turbulent) Object.assign(kernels, turbulentSurfaceKernels(kernels, !!driftOptions));
   const reduced = HYBRID_REDUCED;
   const OF = seq([['SST', nC], ['SSS', nC], ['H1', nC], ['THD', nC], ['ETA', nC], ['CUR', 3 * nC], ['CSPD', nC], ['UPW', nC], ['PART', reduced.length * reductionGroups(nC)]]);
@@ -2142,11 +2181,11 @@ ${core.fieldConstants}
   }
   function shelfCalving(dt) {
     setParams([0, 0, 0, 0, 0, 0, dt]);
-    compute((pass) => { if (meltOn) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oShelfCalving', group(ob.S, ob.T), nC); });
+    compute((pass) => { if (meltOn || bergActive) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oShelfCalving', group(ob.S, ob.T), nC); });
   }
   function salt(dt) {
     setParams([0, 0, 0, 0, 0, 0, dt]);
-    compute((pass) => { if (meltOn) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oSalt', group(ob.S, ob.T), nC); });
+    compute((pass) => { if (meltOn || bergActive) dispatch(pass, 'oShelfBudget', group(ob.S, ob.T), WORKGROUP); dispatch(pass, 'oSalt', group(ob.S, ob.T), nC); });
   }
   function writeSurface(dt) {
     setParams([0, 0, 0, 0, 0, 0, dt]);
@@ -2476,6 +2515,7 @@ ${core.fieldConstants}
       putSection('MLED', filtered ?? new Float32Array(C));
     }
     putSection('FCELL', mesh.fCell);
+    if (bergActive) putSection('BERG', bergBelt.weights);
     if (backgroundKappa) putSection('BACKK', backgroundKappa);
     if (shearScale) putSection('SHRES', shearScale);
     putSection('SILL', sillEdge);
