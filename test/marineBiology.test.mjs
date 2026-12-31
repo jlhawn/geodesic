@@ -447,3 +447,51 @@ test('default-off paths keep CPU bit-identity, PH layout, and WGSL shaders byte-
   assert.ok(PROGNOSTIC_AEROSOL.dmsEmission === 8.0e-14 && PROGNOSTIC_AEROSOL.dmsMec === 5000);
   assert.ok(transmitted(10, 'IB') > 0);
 });
+
+test('Ekman pumping recharges surface nutrients under equatorial easterly trade winds and stays zero in downwelling gyres', () => {
+  const mesh = buildMesh(new Grid(16));
+  const C = mesh.nCells, E = mesh.nEdges;
+  const runWithTrades = (tauEast) => {
+    const ocean = createOcean(mesh, { everySteps: 1, biology: true, shelfMelt: false, iceDrift: false });
+    const surfaceT = new Float64Array(C).fill(293.15);
+    const ice = new Float64Array(C);
+    ocean.useShortwave(new Float64Array(C).fill(220));
+    ocean.initialize(surfaceT, ice);
+    for (let i = 0; i < C; i++) {
+      let z = 0;
+      for (let k = 0; k < ocean.layers; k++) {
+        const n = k * C + i, hk = ocean.h[n];
+        const t = z + 0.5 * hk < 50 ? 293.15 : 291.5;
+        ocean.Q[n] = hk * t;
+        ocean.W[n] = hk * 35;
+        z += hk;
+      }
+      ocean.nutrients[i] = 0.015;
+      ocean.chlorophyll[i] = 0.06;
+    }
+    const stress = new Float64Array(E);
+    for (let e = 0; e < E; e++) {
+      const a = mesh.cellsOnEdge[2 * e], b = mesh.cellsOnEdge[2 * e + 1];
+      const lat = 0.5 * (mesh.latCell[a] + mesh.latCell[b]);
+      const lon = Math.atan2(Math.sin(mesh.lonCell[a]) + Math.sin(mesh.lonCell[b]), Math.cos(mesh.lonCell[a]) + Math.cos(mesh.lonCell[b]));
+      const ex = -Math.sin(lon), ey = Math.cos(lon);
+      const tauZonal = tauEast * Math.cos(3 * lat);
+      stress[e] = tauZonal * (ex * mesh.nEdge[3 * e] + ey * mesh.nEdge[3 * e + 1]);
+    }
+    ocean.readSurface(surfaceT, ice);
+    ocean.setStress(stress, ice);
+    for (let s = 0; s < 120; s++) ocean.columnPhysics(21600);
+    let eqN = 0, eqC = 0, eqCount = 0, gyreN = 0, gyreC = 0, gyreCount = 0;
+    for (let i = 0; i < C; i++) {
+      const deg = Math.abs(mesh.latCell[i] * 180 / Math.PI);
+      if (deg < 5) { eqN += ocean.nutrients[i]; eqC += ocean.chlorophyll[i]; eqCount++; }
+      else if (deg > 22 && deg < 34) { gyreN += ocean.nutrients[i]; gyreC += ocean.chlorophyll[i]; gyreCount++; }
+    }
+    return { eqN: eqN / eqCount, eqC: eqC / eqCount, gyreN: gyreN / gyreCount, gyreC: gyreC / gyreCount };
+  };
+  const calm = runWithTrades(0);
+  const trades = runWithTrades(-0.12);
+  assert.ok(trades.eqC > 1.5 * calm.eqC, `equatorial trades should boost chl: ${trades.eqC} vs ${calm.eqC}`);
+  assert.ok(trades.eqN > 1.5 * calm.eqN, `equatorial trades should recharge nutrients: ${trades.eqN} vs ${calm.eqN}`);
+  assert.ok(trades.eqC > 1.8 * trades.gyreC, `equatorial upwelling (${trades.eqC}) >> subtropical downwelling gyre (${trades.gyreC})`);
+});

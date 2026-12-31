@@ -73,9 +73,9 @@ const OVERLAYS = {
   mi: { label: 'Misery index', short: 'MI', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'misery', scale: 1, offset: CELSIUS, range: () => [-40, 45] },
   wbt: { label: 'Wet-bulb temperature', short: 'WBT', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'wetBulb', scale: 1, offset: CELSIUS, range: () => [-40, 35] },
   dp: { label: 'Dew point', short: 'DP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'dewPoint', scale: 1, offset: CELSIUS, range: () => [-40, 30] },
-  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'sequential', palette: 'moisture', field: 'rain', scale: 1, range: () => [0, 20] },
+  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'sequential', palette: 'moisture', field: 'rain', scale: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true },
   tpw: { label: 'Total precipitable water', short: 'TPW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'water', scale: 1, range: () => [0, 60] },
-  tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500] },
+  tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500], logRange: () => [5, 500] },
   cloudcover: { label: 'All clouds', short: 'CLOUD', unit: 'g/m²', kind: 'clouds', field: 'cloud', scale: 1000, range: () => [0, COVER_RANGE] },
   cloudlow: { label: 'Low cloud', short: 'LOW', unit: 'g/m²', kind: 'clouds', field: 'cloudLow', scale: 1000, range: () => [0, CLOUD_RANGES.cloudLow] },
   cloudmid: { label: 'Mid cloud', short: 'MID', unit: 'g/m²', kind: 'clouds', field: 'cloudMid', scale: 1000, range: () => [0, CLOUD_RANGES.cloudMid] },
@@ -83,36 +83,36 @@ const OVERLAYS = {
   cloudcumulus: { label: 'Cumulus', short: 'CU', unit: 'g/m²', kind: 'clouds', field: 'cloudCumulus', scale: 1000, range: () => [0, CLOUD_RANGES.cloudCumulus] },
   clouddeck: { label: 'Stratocumulus deck', short: 'DECK', unit: 'g/m²', kind: 'clouds', field: 'cloudDeck', scale: 1000, range: () => [0, CLOUD_RANGES.cloudDeck] },
   aerosols: { label: 'Aerosol plumes', short: 'AER', unit: 'AOD', kind: 'plumes', field: 'aerosol', fields: ['dust', 'seaSalt', 'smoke', 'dms', 'aerosol'], scale: 1, decimals: 2, range: () => [0, 0.8] },
-  dust: { label: 'Mineral dust', short: 'DUST', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'dust', scale: 1, decimals: 2, range: () => [0, 0.8] },
-  seasalt: { label: 'Sea salt', short: 'SALT', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'seaSalt', scale: 1, decimals: 2, range: () => [0, 0.35] },
-  dms: { label: 'Marine DMS', short: 'DMS', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'dms', scale: 1, decimals: 3, range: () => [0, 0.04] },
-  smoke: { label: 'Wildfire smoke', short: 'SMK', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'smoke', scale: 1, decimals: 2, range: () => [0, 0.5] },
-  aod: { label: 'Total aerosol', short: 'AOD', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'aerosol', scale: 1, decimals: 2, range: () => [0, 0.8] },
-  inp: { label: 'Ice nucleators', short: 'INP', unit: '', kind: 'sequential', palette: 'inferno', field: 'inp', scale: 1, decimals: 2, range: () => [0, 1] },
-  ccn: { label: 'Droplet seeds', short: 'CCN', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'ccn', scale: 1, decimals: 2, range: () => [0, 0.25] },
+  dust: { label: 'Mineral dust', short: 'DUST', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'dust', scale: 1, decimals: 2, range: () => [0, 0.8], logRange: () => [0.01, 1], log: true },
+  seasalt: { label: 'Sea salt', short: 'SALT', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'seaSalt', scale: 1, decimals: 2, range: () => [0, 0.35], logRange: () => [0.01, 0.4] },
+  dms: { label: 'Marine DMS', short: 'DMS', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'dms', scale: 1, decimals: 3, range: () => [0, 0.04], logRange: () => [0.002, 0.05], log: true },
+  smoke: { label: 'Wildfire smoke', short: 'SMK', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'smoke', scale: 1, decimals: 2, range: () => [0, 0.5], logRange: () => [0.005, 0.5], log: true },
+  aod: { label: 'Total aerosol', short: 'AOD', unit: 'AOD', kind: 'sequential', palette: 'inferno', field: 'aerosol', scale: 1, decimals: 2, range: () => [0, 0.8], logRange: () => [0.02, 1], log: true },
+  inp: { label: 'Ice nucleators', short: 'INP', unit: '', kind: 'sequential', palette: 'inferno', field: 'inp', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1] },
+  ccn: { label: 'Droplet seeds', short: 'CCN', unit: 'AOD', kind: 'sequential', palette: 'moisture', field: 'ccn', scale: 1, decimals: 2, range: () => [0, 0.25], logRange: () => [0.01, 0.3] },
   droplet: { label: 'Droplet radius', short: 'RE', unit: 'µm', kind: 'sequential', palette: 'viridis', field: 'dropletRadius', scale: 1, decimals: 1, range: () => [8.5, 15] },
   albedo: { label: 'Surface albedo', short: 'ALB', unit: '', kind: 'sequential', palette: 'viridis', field: 'albedo', scale: 1, range: () => [0, 0.8] },
   swdown: { label: 'Surface sunlight', short: 'SSI', unit: 'W/m²', kind: 'sequential', palette: 'plasma', field: 'shortwave', scale: 1, range: () => [0, 1200] },
   olr: { label: 'Outgoing longwave radiation', short: 'OLR', unit: 'W/m²', kind: 'sequential', palette: 'inferno', field: 'longwave', scale: 1, range: () => [100, 320] },
-  ice: { label: 'Sea ice thickness', short: 'ICE', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'ice', fields: ['ice', 'concentration'], scale: 1, decimals: 2, range: () => [0, 3] },
+  ice: { label: 'Sea ice thickness', short: 'ICE', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'ice', fields: ['ice', 'concentration'], scale: 1, decimals: 2, range: () => [0, 3], logRange: () => [0.05, 3] },
   icecover: { label: 'Sea ice cover', short: 'ICEC', unit: '%', kind: 'sequential', palette: 'moisture', field: 'concentration', scale: 100, decimals: 0, range: () => [0, 100] },
   meltponds: { label: 'Melt ponds', short: 'POND', unit: '%', kind: 'sequential', palette: 'moisture', field: 'meltPond', fields: ['meltPond', 'concentration'], scale: 100, decimals: 0, range: () => [0, 50] },
   mslp: { label: 'Sea-level pressure', short: 'MSLP', unit: 'hPa', kind: 'diverging', palette: 'blue-gray-red', field: 'mslp', scale: 0.01, range: () => [960, 1060] },
   ps: { label: 'Surface pressure', short: 'PS', unit: 'hPa', kind: 'sequential', palette: 'viridis', field: 'ps', scale: 0.01, range: () => [500, 1050] },
-  soil: { label: 'Soil water', short: 'SOIL', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'soil', scale: 1, range: () => [0, 600] },
-  canopywater: { label: 'Canopy water', short: 'CAN', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'canopyWater', scale: 1, decimals: 2, range: () => [0, 1] },
+  soil: { label: 'Soil water', short: 'SOIL', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'soil', scale: 1, range: () => [0, 600], logRange: () => [10, 600] },
+  canopywater: { label: 'Canopy water', short: 'CAN', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'canopyWater', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1] },
   veg: { label: 'Vegetation', short: 'VEG', unit: '', kind: 'sequential', palette: 'viridis', field: 'vegetation', scale: 1, decimals: 2, range: () => [0, 1] },
-  snow: { label: 'Snow', short: 'SNOW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'snow', scale: 1, range: () => [0, 100] },
+  snow: { label: 'Snow', short: 'SNOW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'snow', scale: 1, range: () => [0, 100], logRange: () => [1, 200] },
   elevation: { label: 'Elevation', short: 'ELEV', unit: 'm', kind: 'diverging', palette: 'topo', field: 'elevation', scale: 1, range: () => [-4000, 4000] },
   seatemp: { label: 'Sea temperature', short: 'TEMP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'sst', scale: 1, offset: CELSIUS, range: () => [-2, 32] },
   current: { label: 'Current speed', short: 'CUR', unit: 'm/s', kind: 'sequential', palette: 'plasma', field: 'current', scale: 1, range: (depth) => [0, depth === 'surface' ? 1 : 0.5] },
   upwelling: { label: 'Upwelling, running mean', short: 'UPW', unit: 'm/day', kind: 'diverging', palette: 'blue-gray-red', field: 'upwelling', scale: 86400, decimals: 1, range: () => [-5, 5] },
-  layer: { label: 'Mixed layer depth', short: 'MLD', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'layerDepth', scale: 1, range: () => [10, 300] },
+  layer: { label: 'Mixed layer depth', short: 'MLD', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'layerDepth', scale: 1, range: () => [10, 300], logRange: () => [10, 300] },
   thermocline: { label: 'Thermocline depth', short: 'THD', unit: 'm', kind: 'sequential', palette: 'moisture', field: 'thermocline', scale: 1, range: () => [0, 400] },
   sss: { label: 'Sea surface salinity', short: 'SSS', unit: 'psu', kind: 'sequential', palette: 'moisture', field: 'sss', scale: 1, range: () => [32, 38] },
   ssh: { label: 'Sea surface height', short: 'SSH', unit: 'm', kind: 'diverging', palette: 'blue-gray-red', field: 'ssh', scale: 1, decimals: 2, range: () => [-1.5, 1.5] },
-  chlorophyll: { label: 'Chlorophyll', short: 'CHL', unit: 'mg/m³', kind: 'sequential', palette: 'viridis', field: 'chlorophyll', scale: 1, decimals: 2, range: () => [0, 1.5] },
-  nutrients: { label: 'Surface nutrients', short: 'NUTR', unit: '', kind: 'sequential', palette: 'viridis', field: 'nutrients', scale: 1, decimals: 2, range: () => [0, 1] },
+  chlorophyll: { label: 'Chlorophyll', short: 'CHL', unit: 'mg/m³', kind: 'sequential', palette: 'viridis', field: 'chlorophyll', scale: 1, decimals: 2, range: () => [0, 1.5], logRange: () => [0.03, 3], log: true },
+  nutrients: { label: 'Surface nutrients', short: 'NUTR', unit: '', kind: 'sequential', palette: 'viridis', field: 'nutrients', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1] },
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
@@ -182,7 +182,7 @@ const PALETTES = {
  */
 const PHONE = matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
 
-const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, graticule: '15', projection: 'sphere', palette: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
+const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
 
 /*
  * The contour row draws isobars of surface pressure at the surface and
@@ -200,6 +200,7 @@ function loadSettings() {
     const { palettes: oldPalettes, ...rest } = stored;
     const settings = { ...DEFAULTS, ...rest };
     if (settings.palette !== 'auto' && !PALETTES[settings.palette]) settings.palette = DEFAULTS.palette;
+    if (!['auto', 'linear', 'log'].includes(settings.colorScale)) settings.colorScale = DEFAULTS.colorScale;
     if (settings.tempScale !== 'fixed' && settings.tempScale !== 'level') settings.tempScale = DEFAULTS.tempScale;
     if (settings.overlay === 'clouds') { settings.overlay = 'none'; settings.view = 'space'; }
     reconcile(settings);
@@ -225,7 +226,7 @@ function applyOverrides(settings, overrides) {
     let value = overrides[key];
     if (typeof DEFAULTS[key] === 'number') { if (Number(value) >= 0 && (Number(value) > 0 || key === 'sun' || key === 'ambient' || key === 'frame')) settings[key] = Number(value); continue; }
     if (key === 'overlay') value = OVERLAY_ALIASES[value] ?? value;
-    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
+    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
     if (known) settings[key] = value;
   }
   reconcile(settings);
@@ -267,7 +268,7 @@ const LINEAR = Uint8Array.from({ length: 256 }, (_, v) => {
   return Math.round(255 * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
 });
 
-function renderScale(stops, min, max, unit) {
+function renderScale(stops, min, max, unit, log = false) {
   const canvas = document.getElementById('scale');
   const context = canvas.getContext('2d');
   const image = context.createImageData(canvas.width, 1);
@@ -277,10 +278,12 @@ function renderScale(stops, min, max, unit) {
     image.data.set([rgb[0], rgb[1], rgb[2], 255], 4 * x);
   }
   context.putImageData(image, 0, 0);
-  const ticks = document.querySelectorAll('#scaleTicks span'), tick = (value) => String(Math.round(100 * value) / 100);
-  ticks[0].textContent = `≤ ${tick(min)} ${unit}`;
-  ticks[1].textContent = tick((min + max) / 2);
-  ticks[2].textContent = `≥ ${tick(max)} ${unit}`;
+  const ticks = document.querySelectorAll('#scaleTicks span');
+  const tick = (v) => (Math.abs(v) < 0.05 ? String(Math.round(1000 * v) / 1000) : Math.abs(v) >= 10 ? String(Math.round(v)) : String(Math.round(100 * v) / 100));
+  const mid = log ? Math.sqrt(min * max) : (min + max) / 2;
+  ticks[0].textContent = `≤ ${tick(min)} ${unit}`.trim();
+  ticks[1].textContent = tick(mid);
+  ticks[2].textContent = `≥ ${tick(max)} ${unit}`.trim();
 }
 
 function renderPlumeScale() {
@@ -689,6 +692,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (overlay.field === 'temperature' && settings.tempScale === 'level') return 'spectrum';
     return overlay.palette ?? (overlay.kind === 'clouds' ? 'cloud white' : overlay.kind === 'plumes' ? 'RGB plumes' : 'viridis');
   }
+  const defaultScaleFor = (overlay) => (overlay.log ? 'log' : 'linear');
+  const useLogScale = (overlay) => !!overlay.logRange && (settings.colorScale === 'log' || (settings.colorScale === 'auto' && !!overlay.log));
   function paintOverlay() {
     if (settings.view === 'space') { paintSatellite(); return; }
     const overlay = OVERLAYS[settings.overlay];
@@ -702,7 +707,9 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (overlay.kind === 'plumes' && settings.palette === 'auto') { paintAerosolPlumes(); return; }
     const values = overlayValues(overlay);
     if (!values) return;
-    const [min, max] = overlay.range(settings.view === 'ocean' ? shownDepth() : shownLevel(), settings);
+    const contextArg = settings.view === 'ocean' ? shownDepth() : shownLevel();
+    const isLog = useLogScale(overlay);
+    const [min, max] = (isLog ? overlay.logRange : overlay.range)(contextArg, settings);
     if (overlay.kind === 'clouds' && settings.palette === 'auto') {
       viewer.setColorMap({ kind: 'cover', a: overlay.scale * COVER_RANGE / (CLOUD_OPACITY_SCALE * max), base: COVER_BASE, terrain: hasLand });
       renderScale(COVER_STOPS, min, max, overlay.unit);
@@ -710,8 +717,13 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     } else {
       const paletteName = settings.palette === 'auto' ? defaultPaletteFor(overlay) : settings.palette;
       const stops = PALETTES[paletteName] ?? PALETTES.viridis;
-      viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), missing: NO_DATA, terrain: hasLand });
-      renderScale(stops, min, max, overlay.unit);
+      if (isLog) {
+        const span = Math.log(max / min);
+        viewer.setColorMap({ kind: 'palette', stops, a: 1 / span, b: -Math.log(min) / span, log: true, logScale: overlay.scale, logMin: min, missing: NO_DATA, terrain: hasLand });
+      } else {
+        viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), missing: NO_DATA, terrain: hasLand });
+      }
+      renderScale(stops, min, max, overlay.unit, isLog);
       const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
@@ -860,10 +872,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('isolineLabel').textContent = isolines.label;
     document.getElementById('isolineUnit').textContent = isolines.unit;
     const paletteSelect = document.getElementById('palette');
+    const colorScaleSelect = document.getElementById('colorScale');
     const overlay = OVERLAYS[settings.overlay];
     const palettes = !space && !!overlay.kind;
+    const scalable = palettes && !!overlay.logRange && !(overlay.kind === 'clouds' && settings.palette === 'auto') && !(overlay.kind === 'plumes' && settings.palette === 'auto');
     paletteSelect.style.display = palettes ? '' : 'none';
+    colorScaleSelect.style.display = scalable ? '' : 'none';
     if (palettes) fillSelect(paletteSelect, [['auto', `auto (${defaultPaletteFor(overlay)})`], ...Object.keys(PALETTES)], settings.palette);
+    if (scalable) fillSelect(colorScaleSelect, [['auto', `auto (${defaultScaleFor(overlay)})`], ['linear', 'linear'], ['log', 'log']], settings.colorScale);
     for (const id of ['paletteLabel', 'paletteOptions']) document.getElementById(id).classList.toggle('hidden', !PHONE.matches || !palettes);
     document.querySelector('[data-control="play"]').textContent = running ? '❚❚' : '▶';
     panel.classList.toggle('hidden', settings.panel !== 'open');
@@ -1175,6 +1191,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     });
   }
   document.getElementById('palette').addEventListener('change', (event) => update({ palette: event.target.value }));
+  document.getElementById('colorScale').addEventListener('change', (event) => update({ colorScale: event.target.value }));
   const localList = document.getElementById('localList'), builtinList = document.getElementById('builtinList');
   const item = (name, meta, tag, buttons) => {
     const li = document.createElement('li');
@@ -1353,7 +1370,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   new ResizeObserver(frameGlobe).observe(panel);
   function arrange() {
     document.documentElement.classList.toggle('phone', PHONE.matches);
-    (PHONE.matches ? document.getElementById('paletteOptions') : document.querySelector('.scaleRow')).append(document.getElementById('palette'));
+    (PHONE.matches ? document.getElementById('paletteOptions') : document.querySelector('.scaleRow')).append(document.getElementById('colorScale'), document.getElementById('palette'));
   }
   PHONE.addEventListener('change', () => { arrange(); render(); });
   arrange();

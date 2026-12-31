@@ -717,7 +717,25 @@ ${blWork}      if (phase == 0 || phase == 5) { if (excess <= 0.0) { break; } fb 
     let nutr = OD[O_NUTR + i];
     let fColdSub = clamp((291.15 - t100) / 14.0, 0.0, 1.0);
     let fMld = clamp((mld - 20.0) / 80.0, 0.0, 1.5);
-    let rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20.0 * 86400.0) + 0.08 / (180.0 * 86400.0);
+    var ekDiv = 0.0;
+    let nEc = MI[NEC + i];
+    for (var m = 0; m < nEc; m++) {
+      let e = MI[EOC + MAXE * i + m];
+      if (OD[O_EMASK + e] > 0.5) {
+        var tauT = 0.0;
+        for (var s = 0; s < MAXEE; s++) {
+          let slot = MAXEE * e + s;
+          tauT += MF[F_PVW + slot] * OD[O_STRESS + MI[EOE + slot]];
+        }
+        let fe = OD[O_FEDGE + e];
+        let mEk = (1.5e-5 * OD[O_STRESS + e] + fe * (tauT / MF[F_DC + e])) / (RHO0 * (fe * fe + 2.25e-10));
+        ekDiv += f32(MI[ESC + MAXE * i + m]) * MF[F_DV + e] * mEk;
+      }
+    }
+    let wEk = max(0.0, ekDiv / MF[F_AREA + i]);
+    let nSub = clamp((299.15 - t100) / 14.0, 0.15, 1.0);
+    let rUpw = min(1.0 / (15.0 * 86400.0), wEk * nSub / 80.0);
+    let rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20.0 * 86400.0) + rUpw + 0.08 / (180.0 * 86400.0);
     let iPar = 0.43 * swdn * max(0.0, 1.0 - conc);
     let kPar = 0.04 + 0.054 * pow(max(0.03, chl), 0.67);
     let xMl = max(0.01, kPar * max(10.0, mld));

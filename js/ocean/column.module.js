@@ -165,6 +165,7 @@ export const MARINE_BIOLOGY = {
   subDepth: 100.0, subRefT: 291.15, subSpanT: 14.0,
   mldRef: 20.0, mldSpan: 80.0, mldMax: 1.5,
   supplySubWeight: 0.25, supplyMldWeight: 0.75, supplyDays: 20.0, bgSupplyDays: 180.0,
+  ekmanFriction: 1.5e-5, upwDepth: 80.0, upwCapDays: 15.0, upwRefT: 299.15, upwSpanT: 14.0, upwNFloor: 0.15,
   parShare: 0.43, kPar0: 0.04, kParScale: 0.054, kParExp: 0.67, mldFloor: 10.0, xMlFloor: 0.01,
   mu0PerDay: 0.6, q10Base: 1.066, tMinC: -2.0, tMaxC: 30.0,
   kN: 0.12, iSat: 18.0,

@@ -1592,7 +1592,24 @@ export function createOcean(mesh, {
           const nutr = nutrients[i];
           const fColdSub = Math.min(1, Math.max(0, (291.15 - t100) / 14));
           const fMld = Math.min(1.5, Math.max(0, (mld - 20) / 80));
-          const rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20 * 86400) + 0.08 / (180 * 86400);
+          let ekDiv = 0;
+          for (let m = 0; m < nEdgesOnCell[i]; m++) {
+            const e = edgesOnCell[maxEdges * i + m];
+            if (!edgeOcean[e]) continue;
+            let tauT = 0;
+            const ne = nEdgesOnEdge[e];
+            for (let s = 0; s < ne; s++) {
+              const o = edgesOnEdge[maxEdgesOnEdge * e + s];
+              tauT += weightsOnEdge[maxEdgesOnEdge * e + s] * dvEdge[o] * stress[o];
+            }
+            const fe = fEdge[e];
+            const mEk = (1.5e-5 * stress[e] + fe * (tauT / dcEdge[e])) / (rho0 * (fe * fe + 2.25e-10));
+            ekDiv += edgeSignOnCell[maxEdges * i + m] * dvEdge[e] * mEk;
+          }
+          const wEk = Math.max(0, ekDiv / areaCell[i]);
+          const nSub = Math.min(1, Math.max(0.15, (299.15 - t100) / 14));
+          const rUpw = Math.min(1 / (15 * 86400), wEk * nSub / 80);
+          const rSupply = fColdSub * (0.25 + 0.75 * fMld) / (20 * 86400) + rUpw + 0.08 / (180 * 86400);
           const iPar = 0.43 * swdn * Math.max(0, 1 - conc);
           const kPar = 0.04 + 0.054 * Math.pow(Math.max(0.03, chl), 0.67);
           const xMl = Math.max(0.01, kPar * Math.max(10, mld));

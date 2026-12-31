@@ -462,7 +462,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
   const MISSING = 1e30, MAX_STOPS = 16;
   const colorMap = {
     uColorMode: { value: 0 }, uCellColors: { value: cellColors }, uCellSurface: { value: cellSurface }, uCellValues: { value: cellValues }, uCellTerrain: { value: cellTerrain }, uTerrain: { value: 0 },
-    uStops: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) }, uStopCount: { value: 2 }, uValueMap: { value: new THREE.Vector2(1, 0) },
+    uStops: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) }, uStopCount: { value: 2 }, uValueMap: { value: new THREE.Vector2(1, 0) }, uLogScale: { value: 0 }, uLogRange: { value: new THREE.Vector2(1, 1) },
     uMissing: { value: new THREE.Vector3() }, uFlat: { value: new THREE.Vector3() }, uCoverBase: { value: new THREE.Vector3() },
   };
 
@@ -545,7 +545,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
    * 1 − exp(−value·a); 'flat' paints every cell the linear `color`.
    * updateColors switches back to per-cell colours.
    */
-  function setColorMap({ kind, stops = null, a = 1, b = 0, missing = null, color = null, base = null, terrain = false }) {
+  function setColorMap({ kind, stops = null, a = 1, b = 0, log = false, logScale = 1, logMin = 1, missing = null, color = null, base = null, terrain = false }) {
     colorMap.uColorMode.value = { palette: 2, cover: 3, flat: 4 }[kind];
     colorMap.uTerrain.value = terrain ? 1 : 0;
     if (stops) {
@@ -554,6 +554,8 @@ export function initUnifiedViewer(container, grid, config = {}) {
       colorMap.uStopCount.value = stops.length;
     }
     colorMap.uValueMap.value.set(a, b);
+    colorMap.uLogScale.value = log ? 1 : 0;
+    colorMap.uLogRange.value.set(logScale, logMin);
     if (missing) colorMap.uMissing.value.set(missing[0], missing[1], missing[2]);
     if (color) colorMap.uFlat.value.set(color[0], color[1], color[2]);
     if (base) colorMap.uCoverBase.value.set(base[0], base[1], base[2]);
@@ -1070,6 +1072,8 @@ uniform sampler2D uCellValues;
 uniform vec3 uStops[${MAX_STOPS}];
 uniform float uStopCount;
 uniform vec2 uValueMap;
+uniform float uLogScale;
+uniform vec2 uLogRange;
 uniform vec3 uMissing;
 uniform vec3 uFlat;
 uniform vec3 uCoverBase;
@@ -1098,7 +1102,7 @@ vec3 paletteColor(float t) {
     if (uColorMode < 1.5) vColor.rgb = texture2D(uCellColors, uv).rgb;
     else if (uColorMode > 3.5) vColor.rgb = uFlat;
     else if (value > 1.0e29) vColor.rgb = uTerrain > 0.5 ? terrainGrey(texture2D(uCellTerrain, uv).r) : uMissing;
-    else if (uColorMode < 2.5) vColor.rgb = srgbToLinear(paletteColor(value * uValueMap.x + uValueMap.y));
+    else if (uColorMode < 2.5) vColor.rgb = srgbToLinear(paletteColor(uLogScale > 0.5 ? log(max(uLogRange.y, value * uLogRange.x)) * uValueMap.x + uValueMap.y : value * uValueMap.x + uValueMap.y));
     else vColor.rgb = srgbToLinear(uCoverBase + (1.0 - exp(-max(0.0, value) * uValueMap.x)) * (1.0 - uCoverBase));
   }
   /*
