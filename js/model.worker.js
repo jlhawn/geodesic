@@ -15,7 +15,7 @@ import { stateGrid, stateRelax, savedRelax, gridHeader } from './stateGrid.modul
 import { runStore, startOptions, withIceRecords } from './snapshots.module.js';
 import { frictionMinimumNote } from './physics/ice.module.js';
 import { sigmaInterfaces } from './dynamics/sigmaCore.module.js';
-import { RAIN_MEMORY, frameIsFinite } from './frames.module.js';
+import { RAIN_MEMORY, RADAR_MEMORY, frameIsFinite } from './frames.module.js';
 import { cpuFrameFields } from './cpuFrame.module.js';
 import { createPacer } from './pace.module.js';
 import { profileGpu } from './gpu/profile.module.js';
@@ -28,10 +28,10 @@ let model = null, serving = false, running = false, dt = 450, stepsPerFrame = 24
 let subscription = { level: 'surface', depth: 'surface', fields: [], diagnostics: false, section: null };
 let sectionPlan = null;
 const sectionAverager = createSectionAverager();
-const rain = { total: null, time: 0 };
+const rain = { total: null, radar: null, time: 0 };
 const vertical = { values: null, level: null, time: 0 };
 
-function restartRain() { rain.total = null; rain.time = model.time; if (model.restartPrecipitation) model.restartPrecipitation(); }
+function restartRain() { rain.total = null; rain.radar = null; rain.time = model.time; if (model.restartPrecipitation) model.restartPrecipitation(); }
 
 /*
  * A frame for the CPU engines (cpuFrame.module.js): the rain folds into
@@ -41,9 +41,13 @@ function restartRain() { rain.total = null; rain.time = model.time; if (model.re
 async function cpuFrame({ level, depth, fields, diagnostics: summarize }) {
   const { mesh } = model;
   const C = mesh.nCells, time = model.time, interval = time - rain.time;
-  if (!rain.total || interval < 0) rain.total = new Float32Array(C);
-  const keep = Math.exp(-Math.max(0, interval) / RAIN_MEMORY), fallen = model.moist.precipitation;
-  for (let i = 0; i < C; i++) rain.total[i] = rain.total[i] * keep + fallen[i];
+  if (!rain.total || interval < 0) { rain.total = new Float32Array(C); rain.radar = new Float32Array(C); }
+  const keep = Math.exp(-Math.max(0, interval) / RAIN_MEMORY), keepR = Math.exp(-Math.max(0, interval) / RADAR_MEMORY), fallen = model.moist.precipitation;
+  const rateScale = interval > 0 ? 3600 / interval : 0;
+  for (let i = 0; i < C; i++) {
+    rain.total[i] = rain.total[i] * keep + fallen[i];
+    if (interval > 0) rain.radar[i] = rain.radar[i] * keepR + fallen[i] * rateScale * (1 - keepR);
+  }
   rain.time = time;
   let diagnostics = null;
   if (summarize) {
@@ -57,7 +61,7 @@ async function cpuFrame({ level, depth, fields, diagnostics: summarize }) {
     model.restartPrecipitation();
   }
   if (model.foldUpwelling) model.foldUpwelling(time);
-  return { time, level, depth, fields: cpuFrameFields(model, { level, depth, fields }, { step: dt, memories: { rain: rain.total, vertical } }), diagnostics };
+  return { time, level, depth, fields: cpuFrameFields(model, { level, depth, fields }, { step: dt, memories: { rain: rain.total, radar: rain.radar, vertical } }), diagnostics };
 }
 
 async function sampleSection() {

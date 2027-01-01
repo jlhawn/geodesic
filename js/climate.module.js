@@ -75,7 +75,7 @@ const OVERLAYS = {
   mi: { label: 'Misery index', short: 'MI', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'misery', scale: 1, offset: CELSIUS, range: () => [-40, 45] },
   wbt: { label: 'Wet-bulb temperature', short: 'WBT', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'wetBulb', scale: 1, offset: CELSIUS, range: () => [-40, 35] },
   dp: { label: 'Dew point', short: 'DP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'dewPoint', scale: 1, offset: CELSIUS, range: () => [-40, 30] },
-  radar: { label: 'Weather radar', short: 'RADAR', unit: 'mm/h', kind: 'radar', field: 'precipitation', fields: ['precipitation', 'precipType'], scale: 1 / 24, decimals: 1, range: () => [0, 15], logRange: () => [0.1, 30], log: true, radarFade: [0.03, 0.20, 0.45] },
+  radar: { label: 'Weather radar', short: 'RADAR', unit: 'mm/h', kind: 'radar', field: 'radar', fields: ['radar', 'precipType'], scale: 1, decimals: 1, range: () => [0, 15], logRange: () => [0.1, 30], log: true, radarFade: [0.03, 0.20, 0.45], radarSmooth: true },
   rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'radar', field: 'rain', fields: ['rain', 'precipType'], scale: 1, decimals: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true, radarFade: [0.04, 0.35, 0.60] },
   tpw: { label: 'Total precipitable water', short: 'TPW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'water', scale: 1, range: () => [0, 60] },
   tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500], logRange: () => [5, 500] },
@@ -416,7 +416,7 @@ const VIEW_NOTES = [
   ['Wind speed', 'Speed at the chosen height.'],
   ['Temperature', 'Air temperature at the chosen height. Uses a fixed −85 to +45 °C thermal spectrum across all vertical layers by default so cooling aloft is immediately visible; switch Temperature scale to Per level to stretch contrast at a single altitude.'],
   ['Relative humidity', 'At the chosen height.'],
-  ['Weather radar', 'Instantaneous precipitation rate (mm/h) from the current model step — crisp fronts, squall lines, and convective cells without the three-hour smoothing trail — shaded by column temperature: green through yellow and red for rain, pink for wintry mix, purple for freezing rain or ice, and cyan to deep blue for snow.'],
+  ['Weather radar', 'Short-window precipitation rate (mm/h) smoothed over a 45-minute rolling memory (~6 timesteps) with gentle spatial softening — crisp moving fronts and convective echoes without single-step flicker — shaded by column temperature: green through yellow and red for rain, pink for wintry mix, purple for freezing rain or ice, and cyan to deep blue for snow.'],
   ['Recent rain', 'Precipitation accumulated over a three-hour exponential memory, painted like weather radar from each column\'s temperature profile: green through yellow and red for rain, pink for wintry mix near freezing, purple for freezing rain or ice pellets (a warm layer aloft over sub-freezing surface air), and cyan to deep blue for snow.'],
   ['Surface pressure', 'The pressure at the ground itself, about 1000 hPa at the coast and 550 hPa on the Tibetan plateau; the weather signal is the small variation on top of the elevation.'],
   ['All clouds', 'The column\'s whole cloud water, every type together, drawn as white over gray and more opaque where the water is thicker; each type below shows on its own, its legend stretched to the type\'s range.'],
@@ -773,6 +773,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     const [fadeLo, fadeLog, fadeLin] = overlay.radarFade ?? [0.04, 0.35, 0.6];
     const fadeHi = isLog ? fadeLog : fadeLin;
     const swatch = new Uint8Array(3);
+    const smooth = !!overlay.radarSmooth && neighbours;
     for (let i = 0; i < grid.size; i++) {
       const onLand = land && land[i];
       const elev = onLand && elevation ? Math.min(1, Math.max(0, elevation[i] / 4000)) : 0;
@@ -780,7 +781,15 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       const br = onLand ? landShade * 1.03 : PLUME_SEA[0];
       const bg = onLand ? landShade * 0.99 : PLUME_SEA[1];
       const bb = onLand ? landShade * 0.93 : PLUME_SEA[2];
-      const v = precip[i] * overlay.scale;
+      let v = precip[i] * overlay.scale;
+      if (smooth) {
+        let sum = 0, count = 0;
+        for (let k = 0; k < 6; k++) {
+          const j = neighbours[6 * i + k];
+          if (j >= 0) { sum += precip[j]; count++; }
+        }
+        if (count > 0) v = 0.75 * v + 0.25 * (sum / count) * overlay.scale;
+      }
       let r = br, g = bg, b = bb;
       if (v > fadeLo) {
         const a = Math.min(1, (v - fadeLo) / (fadeHi - fadeLo));
@@ -882,7 +891,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
         viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), split, missing: NO_DATA, terrain: hasLand });
       }
       renderScale(stops, min, max, overlay.unit, isLog, split);
-      const columnField = ['ps', 'mslp', 'rain', 'precipitation', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'groundwater', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
+      const columnField = ['ps', 'mslp', 'rain', 'radar', 'precipitation', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'groundwater', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
     scaleRow.classList.remove('hidden');

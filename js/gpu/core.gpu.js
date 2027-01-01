@@ -6,7 +6,7 @@ import { createAerosolSampler, loadAerosol, AEROSOL_FIELD, AEROSOL_FIELDS, AEROS
 import { prognosticAerosolKernels } from './prognosticAerosol.gpu.js';
 import { physicsConstants, physicsFunctions, PHYSICS_KERNELS, physicsKernel, ADJUST_KERNELS, boundaryLayerDiagnosis, relativeWindKernels, virtualDensityKernels, bergeronRain, freezingIceFallRain, marineStratiformRain, phaseCurveKernels, aerosolDropletKernels, cloudIceRain, cirrusFallRain, sundqvistRain, cloudIceMix, cloudIcePlume, cloudPhaseKernels, deepStoreRain, multiCatRain, midLevelPlume, sentBackMidLevel, omegaStore, rainEvaporationOptions, plumeRetype, shallowPlumeRetype, downdraftLfsPlume, unmixedTestParcelPlume, pcapeConvergencePlume, convectiveKesslerRain, landCanopyKernels, PHYSICS_PASSES, LAYERED_PASSES, layeredPass, LAYERED_SLOTS, radiationKernel, longwaveKernel, physicsSurfaceKernel, LONGWAVE_STASH_FLOATS } from './physics.gpu.js';
 import { MOIST_DEFAULTS, SUBCLOUD_LAYERS, LATENT_HEAT } from '../physics/moist.module.js';
-import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
+import { CLOUD_LOW_PRESSURE, CLOUD_HIGH_PRESSURE, CLOUD_OPACITY_PATH, CLOUD_SEEN, RAIN_MEMORY, SURFACE_VERTICAL_SIGMA } from '../frames.module.js';
 import { SEA_DRAG, TOP_DRAG, relativeWindOf } from '../physics/surface.module.js';
 import { EXCHANGE_DEFAULTS } from '../physics/exchange.module.js';
 import { SNOW_AGEING, ALBEDO_PHASES, MELT_PONDS, MELT_PONDS_V2, iceExchangeOptions, DEFAULT_ICE_EXCHANGE, DEFAULT_ICE_ALBEDO_PHASES } from '../physics/ice.module.js';
@@ -61,7 +61,7 @@ export function layoutFor(mesh, K, cumulusLayers = 0, momentumLayers = 0, orogra
   const stage = seq([['FLUX', KE], ['QV', KV], ['QE', KE], ['PHI', KC]]), closure = seq([['LAPA', KE], ['DIVS', KC], ['CURLS', KV], ['LAP1', 3 * KC]]);
   const D = { ...stage, ...closure, ...seq([['SCRATCH', Math.max(stage.total, closure.total)], ['PSD', (K + 1) * C], ['EXL', KC], ['EXM', KC], ['THV', KC], ['GEO', KC], ['PIV', V], ['DRAG', C], ['WIND', C], ['LNPI', C], ['DISS', KE], ['SPM', 2 * SPK * SPB], ['OMG', storeOmega ? KC : 0]]) };
   const PH = seq([['SFLUX', C], ['OFLUX', C], ['CAP', C], ['ADIF', C], ['MIX', KC], ['DEPTH', C], ['RAIN', C], ['ABS', C], ['OLR', C], ['SH', C], ['EVAP', C], ['INS', C], ['REFL', C], ['TAU', C], ['CONV', C], ['COND', C], ['SWDN', C], ['LAND', C], ['DRAG', C], ['SOIL', C], ['SNOW', C], ['CONC', C], ['RUNOFF', C], ['DISCHARGE', C], ['ICELOSS', C], ['VEG', C], ['SURF', C], ['DECK', C], ['DECKF', C], ['MLMSUB', C], ['MLMCOVER', C], ['MLMWATER', C], ['MLMENT', C], ['MLMH', C], ['MLMGATE', C], ['MLMTOP', C], ['ATMSW', C], ['CONVMEAN', C], ['CONDMEAN', C], ['STEPRAIN', C], ['ENTRAIN', C], ['BUOY', C], ['USTAR', C], ['STRAT', C], ['REGIME', C], ['MIXTOP', C], ['VRAD', C], ['CTCOOL', C], ['CLOUDK', C], ['LWH', KC], ['CUMF', C], ['CUTOP', C], ['CUCOVER', cumulusLayers * C], ['CUWATER', cumulusLayers * C], ['CUFALL', KC], ['CURESERVE', KC], ['CUFROZEN', KC], ['CURAIN', C], ['CUDEEP', C], ['CUBASE', C], ['CUSHALLOW', C], ['CUSNOW', C], ['MOMU', (momentumLayers + 1) * C], ['MOMK', momentumLayers * C], ['MOMD', (momentumLayers + 1) * C], ['MOMKD', momentumLayers * C], ['MOMS', C], ['ABSSUM', C], ['ATMSUM', C], ['OLRSUM', C], ['INSSUM', C], ['REFLSUM', C], ['ASRMEAN', C], ['OLRMEAN', C], ['ALBMEAN', C], ['ABSCLRSUM', C], ['OLRCLRSUM', C], ['SWCREMEAN', C], ['LWCREMEAN', C], ['SNOWALB', C], ['CANOPY', C], ['SEASONL', C], ['SEASONW', C], ['RAINMEAN', C], ['DEMAND', C], ['SOILC', C], ['LITTERM', C], ['DECAYM', C], ['SNOWFREEV', C], ['LWSFCSUM', C], ['HEATX', C], ['REFX', C], ['SDRAG', C], ['STRESS', E], ['STRESSOK', 1], ['GWE', K * waveCells], ['GWN', K * waveCells], ['XWIND', C], ['OSTD', C], ['OANI', C], ['OORI', C], ['OSLP', C], ['OBETA', orographyLayers * C], ['OWAVE', orographyLayers * C], ['ODIR', 3 * C], ['OBLOCK', C], ['OLAUNCH', C], ['OSTRESS', E], ['OFLT', C], ['TOFD', formLayers * C], ['FSTRESS', E], ['FOG', C], ['FOGMEAN', C], ['SUBTV', subcloudLayers * C], ['PEN', C], ['TRANS', C], ['MLMK', C], ['MLMM', C], ['DECKK', C], ['DECKFROM', C],...(countergradient ? [['CG', KC], ['CGH', C], ['CGW', C]] : []), ...(scalarMixing ? [['MIXH', KC]] : []), ...(heldRadiation ? HELD_RADIATION.map((name) => [name, name === 'RADP' ? 8 : name === 'RADSW' || name === 'RADDF' ? KC : C]) : []), ...(skin ? [['WARM', C], ['COOL', C]] : []), ...(lake ? [['LAKE', LAKE_SLOTS.length * C]] : []), ...(layered ? [['LYR', LAYERED_SLOTS * C]] : []), ...Array.from({ length: soilDeep }, (_, k) => [`SOILT${k + 2}`, C]), ...(aerosol ? [['AER', AEROSOL_FIELDS * C]] : []), ...(prognosticAerosol ? [['DUST', KC], ['SALT', KC], ['BIO', KC], ['SMOKE', KC]] : []), ...(cover ? [['COVERT', C], ['COVERG', C]] : []), ...(deep ? [['DEEP', C]] : []), ...(seaFlow ? [['UO', E]] : []), ...(brine ? [['BRINE', C]] : []), ...(soilGoal ? [['GOALFILL', 12 * C], ['GOALADD', C], ['GOALREM', C], ['GOALVEG', C], ['GOALTREE', C]] : []), ...(cloudIce ? [['CICE', KC]] : []), ['T2M', C], ...(iceWater ? [['WHEAT', C], ['CONDUCT', C], ['WET', C]] : []), ...(canopyInterception ? [['CANOPYW', C]] : []), ...(meltPonds ? [['PONDV', C], ['PONDL', C]] : []), ...(iceCategories > 1 ? [['CATA', iceCategories * C], ['CATV', iceCategories * C], ['CATS', iceCategories * C], ['CATT', iceCategories * C]] : []), ...(oceanBiology ? [['CHL', C]] : []), ...(marineDms ? [['DMS', KC], ['DMSTAU', C]] : [])]);
-  const FR = seq([['T', C], ['Z', C], ['RH', C], ['SPD', C], ['WIND', 3 * C], ['DP', C], ['WB', C], ['MI', C], ['W', C], ['WM', C], ['TPW', C], ['TCW', C], ['CLOW', C], ['CMID', C], ['CHIGH', C], ['CCU', C], ['CDECK', C], ['CTOP', C], ['CBASE', C], ['MSLP', C], ['TAU', 3 * C], ['RAIN', C], ['PTYPE', C], ['RUNOFF', C], ['RDONE', C], ['PART', REDUCED.length * groupsOf(C)]]);
+  const FR = seq([['T', C], ['Z', C], ['RH', C], ['SPD', C], ['WIND', 3 * C], ['DP', C], ['WB', C], ['MI', C], ['W', C], ['WM', C], ['TPW', C], ['TCW', C], ['CLOW', C], ['CMID', C], ['CHIGH', C], ['CCU', C], ['CDECK', C], ['CTOP', C], ['CBASE', C], ['MSLP', C], ['TAU', 3 * C], ['RAIN', C], ['RADAR', C], ['PTYPE', C], ['RUNOFF', C], ['RDONE', C], ['PART', REDUCED.length * groupsOf(C)]]);
   return { C, E, V, K, KC, KE, KV, SPK, SPB, MI, MF, LV, S, D, PH, FR };
 }
 
@@ -458,6 +458,12 @@ const CLOUD_PATH: f32 = ${CLOUD_OPACITY_PATH}; const CLOUD_SEEN_OPACITY: f32 = $
   frameRain: `@compute @workgroup_size(${WORKGROUP}) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   let i = i32(id.x); if (i >= C) { return; }
   OUT[FR_RAIN + i] = OUT[FR_RAIN + i] * P[1] + PH[PH_RAIN + i];
+  if (P[1] < 0.999999) {
+    let keepR = P[1] * P[1] * P[1] * P[1];
+    let dtFrame = -${RAIN_MEMORY}.0 * log(max(P[1], 1e-6));
+    let rate = PH[PH_RAIN + i] * (3600.0 / dtFrame);
+    OUT[FR_RADAR + i] = OUT[FR_RADAR + i] * keepR + rate * (1.0 - keepR);
+  }
   let tally = OUT[FR_RUNOFF + i] + PH[PH_RUNOFF + i];
   if (P[2] > 0.5) { OUT[FR_RDONE + i] = tally; OUT[FR_RUNOFF + i] = 0.0; } else { OUT[FR_RUNOFF + i] = tally; }
   if (P[5] > 0.0) { PH[PH_CONVMEAN + i] = PH[PH_CONV + i] * P[5]; PH[PH_CONDMEAN + i] = PH[PH_COND + i] * P[5]; PH[PH_FOGMEAN + i] = PH[PH_FOG + i] * P[5]; }
@@ -1538,14 +1544,14 @@ export async function createGpuCore(mesh, {
     temperature: ['FR', 'T', 1], height: ['FR', 'Z', 1], humidity: ['FR', 'RH', 1], speed: ['FR', 'SPD', 1], wind: ['FR', 'WIND', 3],
     dewPoint: ['FR', 'DP', 1], wetBulb: ['FR', 'WB', 1], misery: ['FR', 'MI', 1], vertical: ['FR', 'WM', 1],
     water: ['FR', 'TPW', 1], cloud: ['FR', 'TCW', 1], cloudLow: ['FR', 'CLOW', 1], cloudMid: ['FR', 'CMID', 1], cloudHigh: ['FR', 'CHIGH', 1], cloudCumulus: ['FR', 'CCU', 1], cloudDeck: ['FR', 'CDECK', 1], cloudTop: ['FR', 'CTOP', 1], cloudBase: ['FR', 'CBASE', 1],
-    mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], precipType: ['FR', 'PTYPE', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
+    mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], radar: ['FR', 'RADAR', 1], precipType: ['FR', 'PTYPE', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
     albedo: ['PH', 'ADIF', 1], shortwave: ['PH', 'SWDN', 1], longwave: ['PH', 'OLR', 1], soil: ['PH', 'SOIL', 1], snow: ['PH', 'SNOW', 1], vegetation: ['PH', 'VEG', 1],
     concentration: ['PH', 'CONC', 1], surfaceT: ['S', 'TS', 1], precipitation: ['PH', 'STEPRAIN', 1], latentHeat: ['PH', 'EVAP', 1], sensibleHeat: ['PH', 'SH', 1], t2m: ['PH', 'T2M', 1],
     dust: ['PH', 'AER', 1], seaSalt: ['PH', 'AER', 1], smoke: ['PH', 'AER', 1], dms: ['PH', 'AER', 1], aerosol: ['PH', 'AER', 1], inp: ['PH', 'AER', 1], ccn: ['PH', 'AER', 1], dropletRadius: ['PH', 'AER', 1],
     meltPond: ['PH', 'PONDV', 1], canopyWater: ['PH', 'CANOPYW', 1],
     ...(phys.surfaceExchange === 'roughness' && phys.implicitDrag ? { zonalStress: ['FR', 'TAU', 3], meridionalStress: ['FR', 'TAU', 3] } : {}),
   };
-  const STRESS = ['zonalStress', 'meridionalStress'], AEROSOL_OUT = ['dust', 'seaSalt', 'smoke', 'dms', 'aerosol', 'inp', 'ccn', 'dropletRadius'], CUSTOM_OUT = ['meltPond', 'canopyWater'], MEMORIES = ['rain', 'vertical'];
+  const STRESS = ['zonalStress', 'meridionalStress'], AEROSOL_OUT = ['dust', 'seaSalt', 'smoke', 'dms', 'aerosol', 'inp', 'ccn', 'dropletRadius'], CUSTOM_OUT = ['meltPond', 'canopyWater'], MEMORIES = ['rain', 'radar', 'vertical'];
   const scaleOf = { precipitation: () => (lastStep > 0 ? 86400 / lastStep : 0), latentHeat: () => LATENT_HEAT };
   function rangesOf(wanted) {
     const ranges = [];
@@ -1628,7 +1634,7 @@ export async function createGpuCore(mesh, {
     device.queue.writeBuffer(buffers.FP, 0, frameParams);
     const g = group(buffers.S, buffers.FR, buffers.D, buffers.FP);
     const encoder = device.createCommandEncoder(), pass = encoder.beginComputePass();
-    if (wanted.some((name) => FIELDS[name][0] === 'FR' && name !== 'rain')) dispatch(pass, 'frameFields', g, C);
+    if (wanted.some((name) => FIELDS[name][0] === 'FR' && name !== 'rain' && name !== 'radar')) dispatch(pass, 'frameFields', g, C);
     if (vertical) dispatch(pass, 'frameVertical', g, C);
     if (diagnostics) dispatch(pass, 'frameReduce', g, C);
     dispatch(pass, 'frameRain', g, C);

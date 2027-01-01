@@ -21,7 +21,7 @@ const FREEZING = 273.15;
 export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fields = [] } = {}, { step = 0, memories = null } = {}) {
   const { mesh, core, state } = model;
   const C = mesh.nCells, E = mesh.nEdges, [pi, theta, u, , q, , iceField] = state, time = model.time;
-  const want = new Set(fields), out = {}, { rain = null, vertical = null } = memories ?? {};
+  const want = new Set(fields), out = {}, { rain = null, radar = null, vertical = null } = memories ?? {};
   const onLand = model.geography ? model.geography.land : null;
   const sea = (source) => Float32Array.from({ length: C }, (_, i) => (onLand && onLand[i] ? NaN : source[i]));
   if (fields.some((name) => LEVEL_FIELDS.has(name))) {
@@ -62,6 +62,7 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
     if (want.has('cloudBase')) out.cloudBase = heights.base;
   }
   if (rain && want.has('rain')) out.rain = Float32Array.from(rain);
+  if (radar && want.has('radar')) out.radar = Float32Array.from(radar);
   if (want.has('precipType')) {
     const { K, sigmaMid, exnerLayer } = core.diagnostics;
     const t2m = model.exchange && model.exchange.temperature2m ? model.exchange.temperature2m : null;

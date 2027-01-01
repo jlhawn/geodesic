@@ -35,6 +35,7 @@ export const FIELDS = {
   cloudTop: 'height above sea level where light from above first meets the column\'s cloud, averaged over where it does, 0 where the column is less than 1% opaque, m',
   cloudBase: 'height above sea level where light from below first meets the column\'s cloud, averaged over where it does, 0 where the column is less than 1% opaque, m',
   rain: 'recent rain, mm, with a three-hour exponential memory',
+  radar: 'weather radar precipitation rate, mm/h, with a 45-minute exponential memory',
   precipType: 'precipitation phase diagnosed from the column temperature profile: 0 rain, 1 wintry mix, 2 ice, 3 snow',
   ice: 'sea-ice thickness over the part of the cell the ice covers, m',
   concentration: 'sea-ice concentration, the fraction of the cell the ice covers, 0 to 1',
@@ -147,6 +148,7 @@ export function visibleCloudHeights(K, z, ground, path, deck, deckTop, out) {
 }
 
 export const RAIN_MEMORY = 3 * 3600;
+export const RADAR_MEMORY = 45 * 60;
 export const VERTICAL_MEMORY = 2 * 3600;
 export const UPWELLING_FAST = 5 * 86400, UPWELLING_SLOW = 30 * 86400;
 export const UPWELLING_FAST_DEPTH = 50, UPWELLING_SLOW_DEPTH = 150;
