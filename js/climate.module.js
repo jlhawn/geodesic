@@ -101,6 +101,7 @@ const OVERLAYS = {
   mslp: { label: 'Sea-level pressure', short: 'MSLP', unit: 'hPa', kind: 'diverging', palette: 'blue-gray-red', field: 'mslp', scale: 0.01, range: () => [960, 1060] },
   ps: { label: 'Surface pressure', short: 'PS', unit: 'hPa', kind: 'sequential', palette: 'viridis', field: 'ps', scale: 0.01, range: () => [500, 1050] },
   soil: { label: 'Soil water', short: 'SOIL', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'soil', scale: 1, range: () => [0, 600], logRange: () => [10, 600] },
+  groundwater: { label: 'Groundwater', short: 'GW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'groundwater', scale: 1, range: () => [0, 300], logRange: () => [1, 500], log: true },
   canopywater: { label: 'Canopy water', short: 'CAN', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'canopyWater', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1] },
   veg: { label: 'Vegetation', short: 'VEG', unit: '', kind: 'sequential', palette: 'viridis', field: 'vegetation', scale: 1, decimals: 2, range: () => [0, 1] },
   snow: { label: 'Snow', short: 'SNOW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'snow', scale: 1, range: () => [0, 100], logRange: () => [1, 200] },
@@ -117,7 +118,7 @@ const OVERLAYS = {
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
-  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'canopywater', 'veg']],
+  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'groundwater', 'canopywater', 'veg']],
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh'], ['chlorophyll', 'nutrients'], ['ice', 'icecover', 'meltponds']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
@@ -127,6 +128,7 @@ const OVERLAY_GUARDS = {
   dms: (o) => !!o?.radiation?.marineDms,
   meltponds: (o) => !!o?.ice?.meltPonds,
   canopywater: (o) => !!o?.land?.canopyInterception,
+  groundwater: (o) => !!o?.ocean?.riverGroundwater,
 };
 
 const OVERLAY_NAMES = Object.fromEntries(Object.entries(OVERLAYS).map(([key, overlay]) => [key, overlay.label]));
@@ -395,6 +397,7 @@ const VIEW_NOTES = [
   ['Surface nutrients', 'Relative surface-ocean nutrient concentration (0 = depleted, 1 = deep-ocean maximum; growth becomes nutrient-limited below 0.12): recharged by winter deep mixing, Ekman upwelling, continental shelves, and rivers, then drawn down during spring and summer phytoplankton blooms.'],
   ['Sea-level pressure', 'Surface pressure reduced to sea level through a standard-lapse-rate column below the terrain; the isobars use it too. Where a pressure level lies below the ground, wind, temperature and humidity show the lowest layer of that column, and only the height is extrapolated hydrostatically so its contours stay a pressure field.'],
   ['Soil water', 'The land\'s water, summed: a 15 kg/m² surface layer that dries within a day, the 300 kg/m² root zone the cover transpires from, and the 300 kg/m² deep store the trees reach; evaporation slows as the root zone dries, and rain beyond what the stores hold runs off.'],
+  ['Groundwater', 'Subsurface aquifer storage beneath land (kg/m²): recharged by infiltrating runoff during wet seasons and snowmelt, seeping nonlinearly back into rivers to sustain dry-season baseflow.'],
   ['Canopy water', 'Rainwater intercepted and held on forest foliage (kg/m²), which evaporates directly back into the boundary layer before reaching the soil.'],
   ['Vegetation', 'Plant cover from 0, bare ground, to 1, dense forest. It grows where the root zone stays wet and dies back where it stays dry, over about half a year to a year, and fades under lasting snow; denser cover darkens the ground, and its trees draw on the deep store.'],
   ['Snow', 'Snow on land in water equivalent; it falls when the lowest air is below freezing and melts into the bucket.'],
@@ -418,7 +421,7 @@ const VIEW_NOTES = [
 ];
 const NOTES = new Map(VIEW_NOTES);
 
-export default function runClimate({ N = null, from = null, levels = null, workers = 1, engine = 'cpu', paused = false, land = true, topography = null, climatology = null, terrain = true, settings: overrides = {}, view = null, pace = true, auto = false, defaults = {} } = {}) {
+export default function runClimate({ N = null, from = null, levels = null, workers = 1, engine = 'cpu', paused = false, land = true, topography = null, climatology = null, terrain = true, settings: overrides = {}, view = null, pace = true, auto = false, defaults = {}, seasonal = [] } = {}) {
   const settings = loadSettings();
   applyOverrides(settings, overrides);
   const panel = document.getElementById('panel');
@@ -751,7 +754,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
         viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), split, missing: NO_DATA, terrain: hasLand });
       }
       renderScale(stops, min, max, overlay.unit, isLog, split);
-      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
+      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'groundwater', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
     scaleRow.classList.remove('hidden');
@@ -1286,17 +1289,51 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('localEmpty').style.display = list.length ? 'none' : '';
     for (const button of document.querySelectorAll('[data-snapshot="latest"]')) button.disabled = list.length === 0;
     const href = (file) => new URL(file, location.href).href;
+    const activeSeasons = Array.isArray(seasonal) ? seasonal : (seasonal?.[maxN] ?? seasonal?.[String(maxN)] ?? seasonal?.[128] ?? seasonal?.['128'] ?? Object.values(seasonal ?? {})[0] ?? []);
+    const allSeasons = Array.isArray(seasonal) ? seasonal.map((entry, idx) => ({ ...entry, res: null, idx })) : Object.entries(seasonal ?? {}).flatMap(([res, list]) => (Array.isArray(list) ? list.map((entry, idx) => ({ ...entry, res: Number(res), idx })) : []));
+    const seasonByUrl = new Map(allSeasons.map((entry) => [href(entry.file), entry]));
     const roles = new Map(Object.entries(defaults).map(([n, file]) => [href(file), Number(n) === MOBILE_MAX_N ? 'the default on phones and tablets' : Number(n) === DESKTOP_MAX_N ? 'the default on desktops' : `the default at N=${n}`]));
     if (from && !roles.has(href(from))) roles.set(href(from), 'this page\'s run');
-    const own = defaults[maxN] ? href(defaults[maxN]) : null, rank = (entry) => (entry.url === own ? 2 : roles.has(entry.url) ? 1 : 0);
+    const own = defaults[maxN] ? href(defaults[maxN]) : null;
+    const rank = (entry) => {
+      if (entry.url === own) return 4;
+      const s = seasonByUrl.get(entry.url);
+      if (s) return (s.res === null || s.res === maxN ? 3 : 2) - s.idx * 0.05;
+      return roles.has(entry.url) ? 1 : 0;
+    };
     const kept = await listRuns().catch(() => []);
-    const builtin = (await builtinSnapshots([...Object.values(defaults), ...(from ? [from] : [])])).sort((a, b) => rank(b) - rank(a));
+    const builtin = (await builtinSnapshots([...Object.values(defaults), ...allSeasons.map((s) => s.file), ...(from ? [from] : [])])).sort((a, b) => rank(b) - rank(a));
     for (const run of kept) if (!builtin.some((entry) => entry.url === run.url)) builtin.push({ file: run.url.replace(/.*\//, ''), url: run.url, name: run.name });
+    const seasonBox = document.getElementById('seasonActions');
+    if (seasonBox) {
+      if (activeSeasons.length) {
+        const seg = document.createElement('div');
+        seg.className = 'segmented';
+        for (const s of activeSeasons) {
+          const url = href(s.file);
+          const entry = builtin.find((b) => b.url === url) ?? { file: s.file, url, name: stateName(s.file.replace(/.*\//, '')) };
+          const local = list.find((meta) => meta.source === url);
+          const btn = document.createElement('button');
+          btn.textContent = s.season;
+          btn.title = `${s.label} (N=${maxN})`;
+          if (from && href(from) === url) btn.classList.add('selected');
+          btn.addEventListener('click', async () => { const id = local ? local.id : await download(entry); if (id) restoreSnapshot(id); });
+          seg.append(btn);
+        }
+        seasonBox.replaceChildren(seg);
+        seasonBox.style.display = '';
+      } else {
+        seasonBox.replaceChildren();
+        seasonBox.style.display = 'none';
+      }
+    }
     builtinList.replaceChildren(...builtin.map((entry) => {
       const local = list.find((meta) => meta.source === entry.url), run = kept.find((run) => run.url === entry.url);
       const day = stateDay(entry.file);
+      const seasonInfo = seasonByUrl.get(entry.url);
       const tags = [...(local ? ['downloaded'] : []), ...(run ? [`kept in this browser · ${(run.bytes / 1048576).toFixed(0)} MB`] : [])];
-      return item(entry.name, `${day !== null ? `day ${day}` : ''}${roles.has(entry.url) ? ` · ${roles.get(entry.url)}` : ''}`, tags.join(' · '), [
+      const metaParts = [seasonInfo ? seasonInfo.label : null, day !== null ? `day ${day}` : null, roles.has(entry.url) ? roles.get(entry.url) : null].filter(Boolean);
+      return item(entry.name, metaParts.join(' · '), tags.join(' · '), [
         [local ? 'Restore' : 'Download and restore', async () => { const id = local ? local.id : await download(entry); if (id) restoreSnapshot(id); }],
         ...(local ? [] : [['Download', async () => { await download(entry); }]]),
         ...(run ? [['Forget', async () => { await deleteRun(run.id); refreshSnapshots(); }]] : []),

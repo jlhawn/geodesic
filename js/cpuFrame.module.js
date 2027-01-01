@@ -118,6 +118,14 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
   if (want.has('riverDischarge')) {
     out.riverDischarge = model.ocean && model.ocean.riverDischarge ? Float32Array.from(model.ocean.riverDischarge) : new Float32Array(C);
   }
+  if (want.has('groundwater')) {
+    const field = new Float32Array(C).fill(NaN);
+    if (model.ocean && model.ocean.riverGroundwater) {
+      const gw = model.ocean.riverGroundwater, land = model.geography?.land, area = model.mesh.areaCell;
+      for (let i = 0; i < C; i++) if (!land || land[i]) field[i] = gw[i] * 1000 / area[i];
+    }
+    out.groundwater = field;
+  }
   const ocean = model.oceanFields && fields.some((name) => OCEAN_FIELDS.has(name)) ? model.oceanFields(depth === 'surface' ? 0 : Number(depth), depth === 'surface' ? SURFACE_UPWELLING_DEPTH : Number(depth)) : null;
   if (ocean) {
     for (const [name, values] of Object.entries({ sst: ocean.temperature, sss: ocean.surfaceSalinity, layerDepth: ocean.h1, thermocline: ocean.thermoclineDepth, ssh: ocean.eta, current: ocean.speed, upwelling: ocean.upwelling })) if (want.has(name) && (name !== 'upwelling' || memories)) out[name] = sea(values);

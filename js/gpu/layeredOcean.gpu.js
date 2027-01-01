@@ -2,7 +2,7 @@ import { bufferKey, emptyBuffer, storageBuffer, readRanges, reductionKernel, fin
 import { meshSections, fillMeshTables, MAX_EDGES, MAX_EDGES_ON_EDGE } from './meshTables.gpu.js';
 import { oceanPacking } from './oceanPacking.gpu.js';
 import { LAKE_DRAIN_WGSL, LAKE_DRAIN_BIO_WGSL, LAKE_RIVER_WGSL } from './lake.gpu.js';
-import { buildRiverNetwork } from '../ocean/river.module.js';
+import { buildRiverNetwork, GROUNDWATER_DEFAULTS } from '../ocean/river.module.js';
 import { oceanCells, NEUTRAL_STRATIFICATION, HEAT_REFERENCE, heldWaterNote, droppedWaterNote, SALT_REFERENCE, restingColumns, displacedWeight, wettedLayer, layerMeans, beyondCells, SHEAR_DIFFUSIVITY, HYCOM_DIFFUSION_SPEED, TRACER_ADVECTIONS, EDGE_TRANSPORTS, EDGE_THICKNESSES, SALT_TIMINGS, EDDY_STRUCTURES, VISBECK, ISONEUTRAL_LAYERS, LAYER_DENSITIES, LAYER_SALINITIES, THERMOCLINE_DENSITY, EPS, THIN, PV_FLOOR, SPEED_LIMIT, CLOSURE_SPACING, EDDY_BOTTOM_TAPER, EDDY_SLACK, closureCoefficient, inertialStepLimit, eddyDiffusivities, eddyDiffusionLimit, restratificationOptions, restratificationScale, brinePlumeOptions, EDDY_TRACERS, backgroundDiffusivities, shearResolutionOptions, shearResolution, isoneutralOptions, BACKGROUND_LATITUDES, RESTRATIFICATION_VON_KARMAN, RESTRATIFICATION_PI_SQUARED, RESTRATIFICATION_USTAR_MIN, RESTRATIFICATION_NEGLECT, bathymetryFrom, edgeSills, runoffOutlets, abyssalCells, savedDensities, sameDensities, JERLOV, PENETRATION_DEPTH, FRICTION_PER_WIND, CALM_WIND, ICEBERG_MELT, icebergWeights } from '../ocean/layered.module.js';
 import { SEAWATER, SEAWATER_WGSL, THERMOBARIC, THERMOBARIC_EXPANSION, THERMOBARIC_CONTRACTION, seawaterDensity, labelTemperature, thermobaricSlope, inSituDensity } from '../ocean/seawater.module.js';
 import { HYBRID_LAYERS, COMPACT_HYBRID_LAYERS, DEEP_LAYER_MINIMA, H_MIN, MODE_DEPTH, GENERATORS, ROTATION_LIMITS, RH18_NEUTRAL, MSTAR_SCHEMES, RH18_ENERGY, LANGMUIR_SCHEMES, LANGMUIR_RESCALE, LANGMUIR_ICE, ICE_WAVE_DAMPING, labelBoundaries, columnScratch, spaceInterfaces, remapColumn, mixedLayerDepth, transmitted as transmittedShare, bioTransmitted as bioTransmittedShare, INTERIOR_SHEARS, LMD94_RICHARDSON, LMD94_VISCOSITY, CONVECTIVE_PES } from '../ocean/column.module.js';
@@ -62,7 +62,7 @@ export const OCEAN_DEFAULTS = {
   backgroundLatitude: 'equatorial', equatorialDiffusivity: 1e-6,
   tracerAdvection: 'third', shearDiffusivity: SHEAR_DIFFUSIVITY, shearDiffusivityCap: 4000, shearDiffusivityResolution: false, isoneutralDiffusion: true, isoneutralLayers: 'fixed', lateralDiffusionSpeed: HYCOM_DIFFUSION_SPEED,
   edgeTransport: 'kept', edgeThickness: 'upwind', shelfMelt: true, tidalSpeed: SHELF_MELT.tidalSpeed, shelfHeatTransfer: SHELF_MELT.heatTransfer, shelfSaltTransfer: SHELF_MELT.saltTransfer, shelfMeltLayer: 20, iceExchange: DEFAULT_ICE_EXCHANGE,
-  brinePlume: false, thermobaric: false, thermobaricStability: false, biology: false, icebergMelt: false, riverRouting: false,
+  brinePlume: false, thermobaric: false, thermobaricStability: false, biology: false, icebergMelt: false, riverRouting: false, riverGroundwater: false,
 };
 const defaultSalinityProfile = (lat) => 34 + 2 * Math.exp(-(((Math.abs(lat) * 180 / Math.PI - 25) / 20) ** 2));
 
@@ -1693,7 +1693,13 @@ ${o.lakes ? LAKE_DRAIN_WGSL : ''}    }
     let dShed = select(shed, shed - taken, shed >= taken);
     OD[O_RIVSHED + i] = shed;
     var liquid = max(0.0, dRun - max(0.0, dShed));
-${o.lakes ? LAKE_RIVER_WGSL : ''}    OD[O_RIVSTOR + i] = max(0.0, OD[O_RIVSTOR + i] - OD[O_RIVOUT + i] + inflow + liquid * OD[O_RIVAREA + i] * 0.001);
+${o.lakes ? LAKE_RIVER_WGSL : ''}${o.riverGroundwater ? `    let vol = liquid * OD[O_RIVAREA + i] * 0.001;
+    let gw = OD[O_RIVGW + i];
+    let ratio = gw / (OD[O_RIVAREA + i] * ${GROUNDWATER_DEFAULTS.refDepthMeters});
+    let gwRate = (1.0 + ratio * ratio) / ${GROUNDWATER_DEFAULTS.baseTimeDays * 86400}.0;
+    let seep = gw * (1.0 - exp(-gwRate * P[6]));
+    OD[O_RIVGW + i] = max(0.0, gw - seep + ${1 - GROUNDWATER_DEFAULTS.fastShare} * vol);
+    OD[O_RIVSTOR + i] = max(0.0, OD[O_RIVSTOR + i] - OD[O_RIVOUT + i] + inflow + ${GROUNDWATER_DEFAULTS.fastShare} * vol + seep);` : `    OD[O_RIVSTOR + i] = max(0.0, OD[O_RIVSTOR + i] - OD[O_RIVOUT + i] + inflow + liquid * OD[O_RIVAREA + i] * 0.001);`}
   } else if (oc >= 0 && inflow > 0.0) {
     OD[O_RIVMOUTH + oc] += inflow * 1000.0 / OD[O_RIVAREA + i];
   }
@@ -1788,6 +1794,8 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
   if (typeof o.biology !== 'boolean') throw new Error(`biology is true or false, not ${o.biology}`);
   if (typeof o.icebergMelt !== 'boolean') throw new Error(`icebergMelt is true or false, not ${o.icebergMelt}`);
   if (typeof o.riverRouting !== 'boolean') throw new Error(`riverRouting is true or false, not ${o.riverRouting}`);
+  if (typeof o.riverGroundwater !== 'boolean') throw new Error(`riverGroundwater is true or false, not ${o.riverGroundwater}`);
+  if (o.riverGroundwater && !o.riverRouting) throw new Error('riverGroundwater requires riverRouting: true');
   if (o.biology && core.layout.PH.CHL === undefined) throw new Error("the ocean's biology is true, which the GPU model's physics must be built with too (createGpuModel takes it from the ocean's options)");
   if (o.langmuir !== 0 && !(o.langmuir >= 1)) throw new Error(`langmuir caps a factor of at least 1, so it is 0 or at least 1, not ${o.langmuir}`);
   const { device, buffers, mesh, meshSpacing } = core;
@@ -1895,7 +1903,7 @@ export function createLayeredOcean(core, { registers = null, packing = null, ...
     ...(o.recordEddyFluxes ? [sec('EDDYVREC', 'edge', L), sec('EDDYQREC', 'edge', L)] : []),
     ...(o.thermobaric ? [sec('TB', 'cell', L)] : []),
     ...(o.biology ? [sec('NUTR', 'cell'), sec('CHL', 'cell'), sec('RIVER', 'cell')] : []),
-    ...(o.riverRouting ? [['RIVSTOR', C], ['RIVOUT', C], ['RIVDISCH', C], ['RIVRATE', C], ['RIVRUN', C], ['RIVSHED', C], ['RIVUPST', C + 1], ['RIVUPCL', Math.max(1, riverNet.upCells.length)], ['RIVOC', C], ['RIVAREA', C], sec('RIVMOUTH', 'cell')] : []),
+    ...(o.riverRouting ? [['RIVSTOR', C], ['RIVOUT', C], ['RIVDISCH', C], ['RIVRATE', C], ['RIVRUN', C], ['RIVSHED', C], ['RIVUPST', C + 1], ['RIVUPCL', Math.max(1, riverNet.upCells.length)], ['RIVOC', C], ['RIVAREA', C], sec('RIVMOUTH', 'cell'), ...(o.riverGroundwater ? [['RIVGW', C]] : [])] : []),
     ...(bergActive ? [sec('BERG', 'cell')] : []),
     ...(turbulent ? [] : [sec('HELD', 'cell')]),
   ]);
@@ -2661,6 +2669,10 @@ ${core.fieldConstants}
       device.queue.writeBuffer(ob.OD, 4 * OD.RIVOC, ocIdx);
       device.queue.writeBuffer(ob.OD, 4 * OD.RIVAREA, Float32Array.from(mesh.areaCell));
       putSection('RIVMOUTH', new Float32Array(C));
+      if (o.riverGroundwater) {
+        const savedGw = kept('riverGroundwater') ?? keptHeld('riverGroundwater');
+        device.queue.writeBuffer(ob.OD, 4 * OD.RIVGW, savedGw ? Float32Array.from(savedGw) : new Float32Array(C));
+      }
     }
     core.uploadPhysics({ capacity, oceanFlux: restart ? restart.flux : null, transmission: o.penetration ? kept('transmission') ?? transmissionOf(h, initChl) : null, penetrated: kept('penetrated'), waterHeat: iceWater, conductance: iceConductance, oceanCells: cellOcean, ...(o.biology ? { chlorophyll: initChl } : {}) });
     if (regridOnDevice) regrid(Infinity);
@@ -2773,7 +2785,7 @@ ${core.fieldConstants}
     }
     for (let e = 0; e < E; e++) if (!edgeOcean[e]) for (let k = 0; k < L; k++) u[k * E + e] = 0;
     const restart = own && restartable({ ...saved, h, eta }) ? saved : null;
-    const heldArg = own ? saved : (o.biology || o.riverRouting ? { ...(o.biology && saved.nutrients && saved.chlorophyll ? { nutrients: saved.nutrients, chlorophyll: saved.chlorophyll } : {}), ...(o.riverRouting && saved.riverStorage ? { riverStorage: saved.riverStorage, riverDischarge: saved.riverDischarge } : {}) } : null);
+    const heldArg = own ? saved : (o.biology || o.riverRouting ? { ...(o.biology && saved.nutrients && saved.chlorophyll ? { nutrients: saved.nutrients, chlorophyll: saved.chlorophyll } : {}), ...(o.riverRouting && saved.riverStorage ? { riverStorage: saved.riverStorage, riverDischarge: saved.riverDischarge, ...(o.riverGroundwater && saved.riverGroundwater ? { riverGroundwater: saved.riverGroundwater } : {}) } : {}) } : null);
     const booking = uploadArrays({ h, u, Q, W, eta }, surfaceT, ice, restart, concentration, !own, heldArg, convertShelfLoad);
     if (!own && !turbulent && saved.iceWater && saved.iceWater.length === C) dropHeldWater(saved.iceWater);
     const previousT0 = new Float64Array(C);
@@ -2794,13 +2806,13 @@ ${core.fieldConstants}
     const eta = Float64Array.from(etaRange);
     const shelfFields = hasShelves ? await readSections(['MELTSUM', 'DRAW']) : null;
     const bioFields = o.biology ? await readSections(['NUTR', 'CHL']) : null;
-    const rivFields = o.riverRouting ? await readRanges(device, ob.OD, [{ offset: OD.RIVSTOR, length: C }, { offset: OD.RIVDISCH, length: C }]) : null;
+    const rivFields = o.riverRouting ? await readRanges(device, ob.OD, [{ offset: OD.RIVSTOR, length: C }, { offset: OD.RIVDISCH, length: C }, ...(o.riverGroundwater ? [{ offset: OD.RIVGW, length: C }] : [])]) : null;
     const h1 = Float64Array.from((await readSections(['MIXED']))[0]), u1 = u.subarray(0, E);
     const top = (store, reference) => Float64Array.from({ length: C }, (_, i) => (store[i] + reference * h[i]) / h[i]);
     const T1 = top(Qraw, HEAT_REFERENCE), S1 = top(Wraw, SALT_REFERENCE);
     const thermoclineDepth = new Float64Array(C);
     for (let i = 0; i < C; i++) thermoclineDepth[i] = cellOcean[i] ? thermoclineOf(h, Qraw, Wraw, i) : NaN;
-    return { h, u, T, S, eta, h1, T1, S1, u1, thermoclineDepth, layers: L, ...(shelfFields ? { shelfMelted: Float64Array.from(shelfFields[0]), shelfDraw: Float64Array.from(shelfFields[1]) } : {}), ...(bioFields ? { nutrients: Float64Array.from(bioFields[0]), chlorophyll: Float64Array.from(bioFields[1]) } : {}), ...(rivFields ? { riverStorage: Float64Array.from(rivFields[0]), riverDischarge: Float64Array.from(rivFields[1]) } : {}) };
+    return { h, u, T, S, eta, h1, T1, S1, u1, thermoclineDepth, layers: L, ...(shelfFields ? { shelfMelted: Float64Array.from(shelfFields[0]), shelfDraw: Float64Array.from(shelfFields[1]) } : {}), ...(bioFields ? { nutrients: Float64Array.from(bioFields[0]), chlorophyll: Float64Array.from(bioFields[1]) } : {}), ...(rivFields ? { riverStorage: Float64Array.from(rivFields[0]), riverDischarge: Float64Array.from(rivFields[1]), ...(o.riverGroundwater ? { riverGroundwater: Float64Array.from(rivFields[2]) } : {}) } : {}) };
   }
   function thermoclineOf(h, Qraw, Wraw, i) {
     let z = 0, previous = -Infinity, center = 0;
@@ -2812,7 +2824,7 @@ ${core.fieldConstants}
     return z;
   }
   function serializeFrom(d) {
-    return { h: Array.from(d.h), u: Array.from(d.u), T: Array.from(d.T), S: Array.from(d.S), eta: Array.from(d.eta), densities: Array.from(labels), vertical: 'hybrid', generator: o.generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(o.thermobaric ? { shelfLoadThermobaric: true } : {}), ...(d.shelfMelted ? { shelfMelted: Array.from(d.shelfMelted), shelfDraw: Array.from(d.shelfDraw) } : {}) } : {}), ...(d.nutrients && d.chlorophyll ? { nutrients: Array.from(d.nutrients), chlorophyll: Array.from(d.chlorophyll) } : {}), ...(d.riverStorage ? { riverStorage: Array.from(d.riverStorage), riverDischarge: Array.from(d.riverDischarge ?? new Float64Array(C)) } : {}) };
+    return { h: Array.from(d.h), u: Array.from(d.u), T: Array.from(d.T), S: Array.from(d.S), eta: Array.from(d.eta), densities: Array.from(labels), vertical: 'hybrid', generator: o.generator, ...(hasShelves ? { shelfLoad: Array.from(shelfLoad), ...(o.thermobaric ? { shelfLoadThermobaric: true } : {}), ...(d.shelfMelted ? { shelfMelted: Array.from(d.shelfMelted), shelfDraw: Array.from(d.shelfDraw) } : {}) } : {}), ...(d.nutrients && d.chlorophyll ? { nutrients: Array.from(d.nutrients), chlorophyll: Array.from(d.chlorophyll) } : {}), ...(d.riverStorage ? { riverStorage: Array.from(d.riverStorage), riverDischarge: Array.from(d.riverDischarge ?? new Float64Array(C)), ...(d.riverGroundwater ? { riverGroundwater: Array.from(d.riverGroundwater) } : {}) } : {}) };
   }
   async function serialize() { return serializeFrom(await download()); }
   async function heldArrays() {
@@ -2854,8 +2866,8 @@ ${core.fieldConstants}
     const mleDepths = restrat ? (await readSections(['MLED']))[0] : null;
     const [shelfLoadRest, shelfLoadT, shelfLoadS] = hasShelves ? await readSections(['LOAD', 'LOADT', 'LOADS']) : [null, null, null];
     const [nutrients, chlorophyll] = o.biology ? await readSections(['NUTR', 'CHL']) : [null, null];
-    const [riverStorage, riverDischarge] = o.riverRouting ? await readRanges(device, ob.OD, [{ offset: OD.RIVSTOR, length: C }, { offset: OD.RIVDISCH, length: C }]) : [null, null];
-    return Object.fromEntries(Object.entries({ Qref, Wref, previousT0, previousIceVolume, fresh, calved, buoyancy, flux, capacity, penetrated, mixedDepths, boundaryDepths, ...(transmission ? { transmission } : {}), ...(iceVelocity ? { iceVelocity, iceSigma } : {}), ...(iceWater ? { iceWater, iceConductance } : {}), ...(mleDepths ? { mleDepths } : {}), ...(shelfLoadRest ? { shelfLoadRest, shelfLoadT, shelfLoadS } : {}), ...(nutrients ? { nutrients, chlorophyll } : {}), ...(riverStorage ? { riverStorage, riverDischarge } : {}) }).map(([name, values]) => [name, Float32Array.from(values)]));
+    const [riverStorage, riverDischarge, riverGroundwater] = o.riverRouting ? await readRanges(device, ob.OD, [{ offset: OD.RIVSTOR, length: C }, { offset: OD.RIVDISCH, length: C }, ...(o.riverGroundwater ? [{ offset: OD.RIVGW, length: C }] : [])]) : [null, null, null];
+    return Object.fromEntries(Object.entries({ Qref, Wref, previousT0, previousIceVolume, fresh, calved, buoyancy, flux, capacity, penetrated, mixedDepths, boundaryDepths, ...(transmission ? { transmission } : {}), ...(iceVelocity ? { iceVelocity, iceSigma } : {}), ...(iceWater ? { iceWater, iceConductance } : {}), ...(mleDepths ? { mleDepths } : {}), ...(shelfLoadRest ? { shelfLoadRest, shelfLoadT, shelfLoadS } : {}), ...(nutrients ? { nutrients, chlorophyll } : {}), ...(riverStorage ? { riverStorage, riverDischarge, ...(riverGroundwater ? { riverGroundwater } : {}) } : {}) }).map(([name, values]) => [name, Float32Array.from(values)]));
   }
 
   function diagnosticsFrom(sums) {
@@ -2882,9 +2894,10 @@ ${core.fieldConstants}
     const wanted = fields.filter((name) => name in FIELDS);
     const bioWanted = fields.filter((name) => name in BIO_FIELDS);
     const riverWanted = fields.includes('riverDischarge');
+    const gwWanted = fields.includes('groundwater');
     if (time !== null && time < upwellingTime) upwellingFolds = 0;
     const folding = upwellingFolds === 0 ? time !== null || wanted.includes('upwelling') : time !== null && upwellingSteps !== upwellingSeen;
-    if (!wanted.length && !bioWanted.length && !riverWanted && !summarize && !folding) return Promise.resolve({ fields: {}, diagnostics: null });
+    if (!wanted.length && !bioWanted.length && !riverWanted && !gwWanted && !summarize && !folding) return Promise.resolve({ fields: {}, diagnostics: null });
     if (folding || wanted.length || summarize) {
       const g = group(ob.S, ob.OF);
       const interval = upwellingFolds > 0 && time !== null && Number.isFinite(upwellingTime) ? time - upwellingTime : 0;
@@ -2897,13 +2910,14 @@ ${core.fieldConstants}
       device.queue.submit([encoder.finish()]);
       if (folding) { upwellingFolds++; upwellingSeen = upwellingSteps; if (time !== null) upwellingTime = time; }
     }
-    if (!wanted.length && !bioWanted.length && !riverWanted && !summarize) return Promise.resolve({ fields: {}, diagnostics: null });
+    if (!wanted.length && !bioWanted.length && !riverWanted && !gwWanted && !summarize) return Promise.resolve({ fields: {}, diagnostics: null });
     const ranges = wanted.map((name) => ({ name, offset: OF[FIELDS[name][0]], length: FIELDS[name][1] * nC }));
     if (summarize) ranges.push({ name: null, offset: OF.PART, length: reduced.length * reductionGroups(nC) });
     const ofRead = ranges.length ? readRanges(device, ob.OF, ranges) : Promise.resolve([]);
     const bioRead = bioWanted.length && o.biology ? readSections(bioWanted.map((name) => BIO_FIELDS[name])) : Promise.resolve(null);
     const riverRead = riverWanted && o.riverRouting ? readRanges(device, ob.OD, [{ offset: OD.RIVDISCH, length: C }]) : Promise.resolve(null);
-    return Promise.all([ofRead, bioRead, riverRead]).then(([views, bioViews, rivViews]) => {
+    const gwRead = gwWanted && o.riverGroundwater ? readRanges(device, ob.OD, [{ offset: OD.RIVGW, length: C }]) : Promise.resolve(null);
+    return Promise.all([ofRead, bioRead, riverRead, gwRead]).then(([views, bioViews, rivViews, gwViews]) => {
       const out = { fields: {}, diagnostics: null };
       views.forEach((view, n) => {
         const name = ranges[n].name;
@@ -2928,6 +2942,14 @@ ${core.fieldConstants}
         const field = new Float32Array(C);
         if (rivViews) field.set(rivViews[0]);
         out.fields.riverDischarge = field;
+      }
+      if (gwWanted) {
+        const field = new Float32Array(C).fill(NaN);
+        if (gwViews) {
+          const src = gwViews[0];
+          for (let i = 0; i < C; i++) if (!cellOcean[i]) field[i] = src[i] * 1000 / mesh.areaCell[i];
+        }
+        out.fields.groundwater = field;
       }
       return out;
     });

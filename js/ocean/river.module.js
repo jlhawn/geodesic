@@ -6,6 +6,12 @@ export const RIVER_DEFAULTS = {
   waterDensity: 1000,
 };
 
+export const GROUNDWATER_DEFAULTS = {
+  fastShare: 0.25,
+  baseTimeDays: 90,
+  refDepthMeters: 0.15,
+};
+
 function heapPush(keys, vals, size, key, val) {
   let i = size;
   keys[i] = key;

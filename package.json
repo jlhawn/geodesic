@@ -6,7 +6,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "webgpu": "^0.6.1"
+    "webgpu": "^0.6.1",
+    "wrangler": "^4.177.0"
   },
   "engines": {
     "node": ">=22"

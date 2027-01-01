@@ -4,7 +4,21 @@
  * regridded when no run is saved at that resolution.
  */
 export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day17520.parts.json', 64: 'runs/w464_day2920.parts.json' };
+export const SEASONAL_RUNS = {};
 export const DEFAULT_RUN = DEFAULT_RUNS[128];
+
+export async function loadRunCatalog(fallbackDefaults = DEFAULT_RUNS, fallbackSeasonal = SEASONAL_RUNS) {
+  try {
+    const response = await fetch('runs/catalog.json', { cache: 'no-cache' });
+    if (response.ok) {
+      const data = await response.json();
+      const defaults = data?.defaults && typeof data.defaults === 'object' ? { ...fallbackDefaults, ...data.defaults } : fallbackDefaults;
+      const seasonal = data?.seasonal && typeof data.seasonal === 'object' ? data.seasonal : fallbackSeasonal;
+      return { defaults, seasonal };
+    }
+  } catch {}
+  return { defaults: fallbackDefaults, seasonal: fallbackSeasonal };
+}
 
 /*
  * The saved run for a resolution: the one at the lowest resolution that is

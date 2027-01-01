@@ -1,5 +1,22 @@
 {
   "name": "geodesic",
-  "compatibility_date": "2026-09-21",
-  "assets": { "directory": "./" }
+  "main": "worker.js",
+  "compatibility_date": "2027-01-01",
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  },
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS",
+    "run_worker_first": ["/runs", "/runs/*"]
+  },
+  "r2_buckets": [
+    {
+      "binding": "RUNS",
+      "bucket_name": "geodesic-runs"
+    }
+  ]
 }

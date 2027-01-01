@@ -1,7 +1,14 @@
 .git
+.claude
+.wrangler
+.DS_Store
 node_modules
 test
 scripts
+docs
+notebooks
 package.json
 package-lock.json
 httpd.py
+worker.js
+wrangler.jsonc

@@ -129,6 +129,55 @@ test('kinematic river routing delays runoff arrival across cells and conserves w
   assert.ok(diagQ[end] > diagQ[head] && diagQ[mouth] === 0);
 });
 
+test('riverGroundwater sustains dry-season baseflow, scales nonlinearly with storage, and conserves mass', () => {
+  const mesh = buildMesh(new Grid(N));
+  const geo = createGeography(mesh, topography);
+  const dryNoGw = createOcean(mesh, { geography: geo, riverRouting: true, riverGroundwater: false });
+  const withGw = createOcean(mesh, { geography: geo, riverRouting: true, riverGroundwater: true });
+  const C = mesh.nCells;
+  const net = withGw.riverNetwork;
+  const head = net.order[0];
+  const area = mesh.areaCell[head];
+
+  assert.throws(() => createOcean(mesh, { geography: geo, riverRouting: false, riverGroundwater: true }), /requires riverRouting/);
+
+  const dt = 86400;
+  const pulse = new Float64Array(C);
+  pulse[head] = 15;
+  const zero = new Float64Array(C);
+  let totalInjected = 0;
+  for (let d = 0; d < 20; d++) {
+    dryNoGw.accumulate(null, null, dt, pulse, null);
+    withGw.accumulate(null, null, dt, pulse, null);
+    totalInjected += pulse[head] * area / RIVER_DEFAULTS.waterDensity;
+  }
+
+  for (let d = 0; d < 100; d++) {
+    dryNoGw.accumulate(null, null, dt, zero, null);
+    withGw.accumulate(null, null, dt, zero, null);
+  }
+  assert.ok(withGw.riverDischarge[head] > 5 * dryNoGw.riverDischarge[head], `expected groundwater to sustain dry-season baseflow: ${withGw.riverDischarge[head]} vs ${dryNoGw.riverDischarge[head]}`);
+  assert.ok(withGw.riverGroundwater[head] > 0);
+
+  const highOcean = createOcean(mesh, { geography: geo, riverRouting: true, riverGroundwater: true });
+  highOcean.riverGroundwater[head] = 0.45 * area;
+  const lowOcean = createOcean(mesh, { geography: geo, riverRouting: true, riverGroundwater: true });
+  lowOcean.riverGroundwater[head] = 0.05 * area;
+  highOcean.accumulate(null, null, 3600, zero, null);
+  lowOcean.accumulate(null, null, 3600, zero, null);
+  const highFrac = (0.45 * area - highOcean.riverGroundwater[head]) / (0.45 * area);
+  const lowFrac = (0.05 * area - lowOcean.riverGroundwater[head]) / (0.05 * area);
+  assert.ok(highFrac > 5 * lowFrac, `expected nonlinear faster drainage at high groundwater: ${highFrac} vs ${lowFrac}`);
+
+  let gwVol = 0, rivVol = 0, seaVol = 0;
+  for (let i = 0; i < C; i++) {
+    gwVol += withGw.riverGroundwater[i];
+    rivVol += withGw.riverStorage[i];
+    if (!geo.land[i]) seaVol += -withGw.fresh[i] * mesh.areaCell[i] / RIVER_DEFAULTS.waterDensity;
+  }
+  assert.ok(Math.abs((gwVol + rivVol + seaVol) - totalInjected) / totalInjected < 1e-12, `mass conservation error ${(gwVol + rivVol + seaVol - totalInjected) / totalInjected}`);
+});
+
 test('riverRouting default-off bit-identity, option validation, serialization, snapshot preservation, and frame field', () => {
   const levels = sigmaInterfaces('bl48');
   assert.throws(() => createOcean(buildMesh(new Grid(N)), { riverRouting: 'yes' }));

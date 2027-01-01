@@ -71,10 +71,11 @@ export const FIELDS = {
   chlorophyll: 'surface ocean phytoplankton chlorophyll concentration, mg/m³',
   nutrients: 'surface ocean normalized nutrient concentration, 0 to 1',
   riverDischarge: 'routed river volumetric discharge along the drainage network, m³/s',
+  groundwater: 'subsurface groundwater reservoir storage beneath land, kg/m²',
 };
 
 export const LEVEL_FIELDS = new Set(['temperature', 'height', 'humidity', 'speed', 'wind', 'dewPoint', 'wetBulb', 'misery', 'vertical']);
-export const OCEAN_FIELDS = new Set(['sst', 'sss', 'layerDepth', 'thermocline', 'ssh', 'current', 'currents', 'upwelling', 'chlorophyll', 'nutrients']);
+export const OCEAN_FIELDS = new Set(['sst', 'sss', 'layerDepth', 'thermocline', 'ssh', 'current', 'currents', 'upwelling', 'chlorophyll', 'nutrients', 'groundwater']);
 export const DEPTH_FIELDS = new Set(['sst', 'current', 'currents', 'upwelling']);
 
 // A layer's group goes by the pressure at its middle, Pa.
