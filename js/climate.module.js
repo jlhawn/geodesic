@@ -76,7 +76,6 @@ const OVERLAYS = {
   wbt: { label: 'Wet-bulb temperature', short: 'WBT', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'wetBulb', scale: 1, offset: CELSIUS, range: () => [-40, 35] },
   dp: { label: 'Dew point', short: 'DP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'dewPoint', scale: 1, offset: CELSIUS, range: () => [-40, 30] },
   radar: { label: 'Weather radar', short: 'RADAR', unit: 'mm/h', kind: 'radar', field: 'radar', fields: ['radar', 'precipType'], scale: 1, decimals: 1, range: () => [0, 15], logRange: () => [0.1, 30], log: true, radarFade: [0.03, 0.20, 0.45], radarSmooth: true },
-  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'radar', field: 'rain', fields: ['rain', 'precipType'], scale: 1, decimals: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true, radarFade: [0.04, 0.35, 0.60] },
   tpw: { label: 'Total precipitable water', short: 'TPW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'water', scale: 1, range: () => [0, 60] },
   tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500], logRange: () => [5, 500] },
   cloudcover: { label: 'All clouds', short: 'CLOUD', unit: 'g/m²', kind: 'clouds', field: 'cloud', scale: 1000, range: () => [0, COVER_RANGE] },
@@ -120,7 +119,7 @@ const OVERLAYS = {
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
-  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['radar', 'rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'groundwater', 'canopywater', 'veg']],
+  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['radar', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'groundwater', 'canopywater', 'veg']],
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh'], ['chlorophyll', 'nutrients'], ['ice', 'icecover', 'meltponds']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
@@ -260,7 +259,7 @@ function applyOverrides(settings, overrides) {
  * the old data view is whichever mode its overlay belongs to, and a
  * mode switch that leaves an overlay behind takes the mode's default.
  */
-const OVERLAY_ALIASES = { precip: 'rain', p3h: 'rain', instantrain: 'radar', rainrate: 'radar', sst: 'seatemp' };
+const OVERLAY_ALIASES = { rain: 'radar', precip: 'radar', p3h: 'radar', instantrain: 'radar', rainrate: 'radar', sst: 'seatemp' };
 const OCEAN_OVERLAYS = new Set(MODE_OVERLAYS.ocean.flat().filter((key) => key !== 'none'));
 function modeOf(overlay) { return OCEAN_OVERLAYS.has(overlay) ? 'ocean' : 'atmosphere'; }
 function reconcile(settings) {
@@ -417,7 +416,6 @@ const VIEW_NOTES = [
   ['Temperature', 'Air temperature at the chosen height. Uses a fixed −85 to +45 °C thermal spectrum across all vertical layers by default so cooling aloft is immediately visible; switch Temperature scale to Per level to stretch contrast at a single altitude.'],
   ['Relative humidity', 'At the chosen height.'],
   ['Weather radar', 'Short-window precipitation rate (mm/h) smoothed over a 45-minute rolling memory (~6 timesteps) with gentle spatial softening — crisp moving fronts and convective echoes without single-step flicker — shaded by column temperature: green through yellow and red for rain, pink for wintry mix, purple for freezing rain or ice, and cyan to deep blue for snow.'],
-  ['Recent rain', 'Precipitation accumulated over a three-hour exponential memory, painted like weather radar from each column\'s temperature profile: green through yellow and red for rain, pink for wintry mix near freezing, purple for freezing rain or ice pellets (a warm layer aloft over sub-freezing surface air), and cyan to deep blue for snow.'],
   ['Surface pressure', 'The pressure at the ground itself, about 1000 hPa at the coast and 550 hPa on the Tibetan plateau; the weather signal is the small variation on top of the elevation.'],
   ['All clouds', 'The column\'s whole cloud water, every type together, drawn as white over gray and more opaque where the water is thicker; each type below shows on its own, its legend stretched to the type\'s range.'],
   ['Low cloud', 'The resolved condensate of the layers below 800 hPa, stratus, fog and the low cloud of fronts, without the cumulus plumes, which are counted apart. A layer clouds where its water, spread evenly about its mean, passes saturation, which it does once its humidity passes a critical value of 97.5 % at the ground falling to about 89 % at 800 hPa.'],
@@ -454,7 +452,6 @@ const VIEW_NOTES = [
   ['Misery index', 'How the air feels: the heat index where it is warmer than 26.7 °C, the wind chill where it is colder than 10 °C, the air temperature between.'],
   ['Wet-bulb temperature', 'The coolest a wet surface can get by evaporation at the chosen height; above about 35 °C the body can no longer shed heat.'],
   ['Dew point', 'The temperature the air would have to cool to for its vapor to condense; close to the air temperature means humid air.'],
-  ['Recent rain', 'Rain from convection and from cloud that rained out, as an exponentially weighted accumulation with a three-hour memory: steady rain settles at its three-hour total and a shower fades over the hours after it.'],
   ['Total precipitable water', 'All the vapor in the column, as the depth of rain it would make.'],
   ['Total cloud water', 'All the condensed water in the column, plus the marine stratocumulus deck\'s water weighted by the part of the cell it covers, so a patchy deck shows as a fainter sheet.'],
   ['Sea ice thickness', 'Cell-mean effective sea-ice thickness (ice cover times floe thickness), in metres.'],
