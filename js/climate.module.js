@@ -75,7 +75,8 @@ const OVERLAYS = {
   mi: { label: 'Misery index', short: 'MI', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'misery', scale: 1, offset: CELSIUS, range: () => [-40, 45] },
   wbt: { label: 'Wet-bulb temperature', short: 'WBT', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'wetBulb', scale: 1, offset: CELSIUS, range: () => [-40, 35] },
   dp: { label: 'Dew point', short: 'DP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'dewPoint', scale: 1, offset: CELSIUS, range: () => [-40, 30] },
-  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'radar', field: 'rain', fields: ['rain', 'precipType'], scale: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true },
+  radar: { label: 'Weather radar', short: 'RADAR', unit: 'mm/h', kind: 'radar', field: 'precipitation', fields: ['precipitation', 'precipType'], scale: 1 / 24, decimals: 1, range: () => [0, 15], logRange: () => [0.1, 30], log: true, radarFade: [0.03, 0.20, 0.45] },
+  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'radar', field: 'rain', fields: ['rain', 'precipType'], scale: 1, decimals: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true, radarFade: [0.04, 0.35, 0.60] },
   tpw: { label: 'Total precipitable water', short: 'TPW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'water', scale: 1, range: () => [0, 60] },
   tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500], logRange: () => [5, 500] },
   cloudcover: { label: 'All clouds', short: 'CLOUD', unit: 'g/m²', kind: 'clouds', field: 'cloud', scale: 1000, range: () => [0, COVER_RANGE] },
@@ -119,7 +120,7 @@ const OVERLAYS = {
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
-  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'groundwater', 'canopywater', 'veg']],
+  atmosphere: [['none'], ['wind', 'temp', 'rh', 'vertical'], ['mi', 'wbt', 'dp'], ['radar', 'rain', 'tpw', 'tcw'], ['cloudcover', 'cloudlow', 'cloudmid', 'cloudhigh', 'cloudcumulus', 'clouddeck'], ['aerosols', 'dust', 'seasalt', 'dms', 'smoke', 'aod'], ['inp', 'ccn', 'droplet'], ['albedo', 'swdown', 'olr'], ['mslp', 'ps', 'elevation'], ['ice', 'icecover', 'meltponds', 'snow', 'soil', 'groundwater', 'canopywater', 'veg']],
   ocean: [['none'], ['seatemp', 'current', 'upwelling'], ['layer', 'thermocline', 'sss', 'ssh'], ['chlorophyll', 'nutrients'], ['ice', 'icecover', 'meltponds']],
 };
 const MODE_DEFAULT_OVERLAY = { atmosphere: 'wind', ocean: 'seatemp' };
@@ -259,7 +260,7 @@ function applyOverrides(settings, overrides) {
  * the old data view is whichever mode its overlay belongs to, and a
  * mode switch that leaves an overlay behind takes the mode's default.
  */
-const OVERLAY_ALIASES = { precip: 'rain', p3h: 'rain', sst: 'seatemp' };
+const OVERLAY_ALIASES = { precip: 'rain', p3h: 'rain', instantrain: 'radar', rainrate: 'radar', sst: 'seatemp' };
 const OCEAN_OVERLAYS = new Set(MODE_OVERLAYS.ocean.flat().filter((key) => key !== 'none'));
 function modeOf(overlay) { return OCEAN_OVERLAYS.has(overlay) ? 'ocean' : 'atmosphere'; }
 function reconcile(settings) {
@@ -415,6 +416,7 @@ const VIEW_NOTES = [
   ['Wind speed', 'Speed at the chosen height.'],
   ['Temperature', 'Air temperature at the chosen height. Uses a fixed −85 to +45 °C thermal spectrum across all vertical layers by default so cooling aloft is immediately visible; switch Temperature scale to Per level to stretch contrast at a single altitude.'],
   ['Relative humidity', 'At the chosen height.'],
+  ['Weather radar', 'Instantaneous precipitation rate (mm/h) from the current model step — crisp fronts, squall lines, and convective cells without the three-hour smoothing trail — shaded by column temperature: green through yellow and red for rain, pink for wintry mix, purple for freezing rain or ice, and cyan to deep blue for snow.'],
   ['Recent rain', 'Precipitation accumulated over a three-hour exponential memory, painted like weather radar from each column\'s temperature profile: green through yellow and red for rain, pink for wintry mix near freezing, purple for freezing rain or ice pellets (a warm layer aloft over sub-freezing surface air), and cyan to deep blue for snow.'],
   ['Surface pressure', 'The pressure at the ground itself, about 1000 hPa at the coast and 550 hPa on the Tibetan plateau; the weather signal is the small variation on top of the elevation.'],
   ['All clouds', 'The column\'s whole cloud water, every type together, drawn as white over gray and more opaque where the water is thicker; each type below shows on its own, its legend stretched to the type\'s range.'],
@@ -762,13 +764,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   }
 
   function paintPrecipRadar(overlay) {
-    const rain = latest.rain, ptype = latest.precipType;
-    if (!rain || !ptype) return;
+    const precip = latest[overlay.field], ptype = latest.precipType;
+    if (!precip || !ptype) return;
     const land = latest.land, elevation = latest.elevation;
     const isLog = useLogScale(overlay);
     const [min, max] = (isLog ? overlay.logRange : overlay.range)(shownLevel(), settings);
     const logMin = Math.log(min), logSpan = Math.log(max / min);
-    const fadeLo = 0.04, fadeHi = isLog ? 0.35 : 0.6;
+    const [fadeLo, fadeLog, fadeLin] = overlay.radarFade ?? [0.04, 0.35, 0.6];
+    const fadeHi = isLog ? fadeLog : fadeLin;
     const swatch = new Uint8Array(3);
     for (let i = 0; i < grid.size; i++) {
       const onLand = land && land[i];
@@ -777,7 +780,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       const br = onLand ? landShade * 1.03 : PLUME_SEA[0];
       const bg = onLand ? landShade * 0.99 : PLUME_SEA[1];
       const bb = onLand ? landShade * 0.93 : PLUME_SEA[2];
-      const v = rain[i] * overlay.scale;
+      const v = precip[i] * overlay.scale;
       let r = br, g = bg, b = bb;
       if (v > fadeLo) {
         const a = Math.min(1, (v - fadeLo) / (fadeHi - fadeLo));
@@ -879,7 +882,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
         viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), split, missing: NO_DATA, terrain: hasLand });
       }
       renderScale(stops, min, max, overlay.unit, isLog, split);
-      const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'groundwater', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
+      const columnField = ['ps', 'mslp', 'rain', 'precipitation', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'groundwater', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
     scaleRow.classList.remove('hidden');
@@ -1253,7 +1256,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * that cell's value of the current overlay and its position; the
    * highlighted cell's boundary follows the globe.
    */
-  const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, AOD: 2, 'mg/m³': 2, '': 2 };
+  const DECIMALS = { '°C': 1, '%': 0, 'm/s': 2, mm: 1, 'mm/h': 1, 'kg/m²': 1, 'g/m²': 0, 'W/m²': 0, hPa: 1, m: 0, psu: 2, AOD: 2, 'mg/m³': 2, '': 2 };
   function valueAt(overlay, i) {
     if (!overlay.field) return null;
     if (seaCells && !seaCells[i] && (overlay.field === 'ice' || overlay.field === 'concentration' || overlay.field === 'meltPond')) return NaN;
@@ -1276,7 +1279,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     const overlay = settings.view === 'space' ? null : OVERLAYS[settings.overlay];
     const value = overlay ? valueAt(overlay, selected) : null;
     let text = value === null ? 'no overlay' : Number.isNaN(value) ? `${overlay.label}: —` : `${overlay.label}: ${value.toFixed(overlay.decimals ?? DECIMALS[overlay.unit] ?? 1)} ${overlay.unit}`.trim();
-    if (overlay && overlay.kind === 'radar' && value !== null && !Number.isNaN(value) && value >= 0.04 && latest.precipType && latest.precipType.length > selected) {
+    const radarFadeLo = overlay?.radarFade?.[0] ?? 0.04;
+    if (overlay && overlay.kind === 'radar' && value !== null && !Number.isNaN(value) && value >= radarFadeLo && latest.precipType && latest.precipType.length > selected) {
       const kind = PRECIP_TYPE_NAMES[Math.max(0, Math.min(3, Math.round(latest.precipType[selected])))] ?? 'rain';
       text = `${text} (${kind})`;
     }
