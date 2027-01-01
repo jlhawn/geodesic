@@ -62,17 +62,22 @@ async function cpuFrame({ level, depth, fields, diagnostics: summarize }) {
 
 async function sampleSection() {
   if (!subscription.section || !model) return null;
-  const key = sliceKey(subscription.section);
-  if (!sectionPlan || sectionPlan.key !== key) {
-    sectionPlan = buildSlicePlan(model.mesh, subscription.section, model.oceanEngine ?? model.ocean);
-    sectionAverager.reset();
+  try {
+    const key = sliceKey(subscription.section);
+    if (!sectionPlan || sectionPlan.key !== key) {
+      sectionPlan = buildSlicePlan(model.mesh, subscription.section, model.oceanEngine ?? model.ocean);
+      sectionAverager.reset();
+    }
+    const raw = model.sampleCrossSection ? await model.sampleCrossSection(sectionPlan) : sampleCrossSectionCpu(model, sectionPlan);
+    const smooth = Boolean(subscription.section.smooth);
+    const tauDays = Number(subscription.section.tauDays) || 5;
+    const chosen = smooth ? sectionAverager.fold(raw, sectionPlan, model.time, tauDays) : { raw, samples: 1 };
+    const derived = deriveCrossSection(chosen.raw, sectionPlan, model.time);
+    return { ...derived, smooth, samples: chosen.samples };
+  } catch (error) {
+    console.error('cross-section sample failed:', error);
+    return null;
   }
-  const raw = model.sampleCrossSection ? await model.sampleCrossSection(sectionPlan) : sampleCrossSectionCpu(model, sectionPlan);
-  const smooth = Boolean(subscription.section.smooth);
-  const tauDays = Number(subscription.section.tauDays) || 5;
-  const chosen = smooth ? sectionAverager.fold(raw, sectionPlan, model.time, tauDays) : { raw, samples: 1 };
-  const derived = deriveCrossSection(chosen.raw, sectionPlan, model.time);
-  return { ...derived, smooth, samples: chosen.samples };
 }
 
 function captureFrame() {
@@ -232,6 +237,7 @@ async function loop() {
   } catch (error) {
     running = false;
     report(error);
+    self.postMessage({ type: 'halted', day: (model?.time ?? 0) / 86400, reason: String(error?.message || error) });
   } finally {
     stepping = false;
     finish();
@@ -554,7 +560,7 @@ self.onmessage = async (event) => {
     else running = false;
   } else if (message.type === 'resume') {
     if (held) held.resume = true;
-    else if (model && !running) { running = true; if (!stepping) loop(); }
+    else if (model && !running) { inFlight.length = 0; running = true; if (!stepping) loop(); }
   } else if (message.type === 'pace') {
     adjustPace(message);
   } else if (message.type === 'subscribe') {

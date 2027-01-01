@@ -467,7 +467,10 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   const recent = { level: 850, depth: 200 };
   let latest = null, grid = null, viewer = null, particles = null, arrows = null, isobars = null, graticule = null, coast = null, highlight = null, rivers = null, riverNet = null, riverFlow = null, riverCellArea = null, rgb = null, running = !paused, animatedSource = null, seaCells = null;
   let cells = null, centres = null, selected = -1, hoverTip = null, sectionTip = null, neighbours = null, surface = null;
-  const sectionView = createCrossSectionView(document.getElementById('section'), { onHover: (html) => { sectionTip = html; refreshTip(); } });
+  const sectionView = createCrossSectionView(document.getElementById('section'), {
+    onHover: (html) => { sectionTip = html; refreshTip(); },
+    onSelectSlice: (changes) => update(changes),
+  });
   let geographyFields = {}, hasLand = false;
   const clock = [];
   let haltedAt = null, haltedReason = null;

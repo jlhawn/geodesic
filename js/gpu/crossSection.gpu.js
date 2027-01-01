@@ -1,10 +1,15 @@
-import { storageBuffer, emptyBuffer, readRanges, createKernel } from './device.module.js';
+import { storageBuffer, emptyBuffer, readRanges, createKernel, writeInPieces } from './device.module.js';
 import { MAX_EDGES } from './meshTables.gpu.js';
 import { ATMOS_PRESSURES, OCEAN_DEPTHS } from '../crossSection.module.js';
 import { HEAT_REFERENCE } from '../ocean/layered.module.js';
 import { R_DRY, CP_DRY, P0, GRAVITY } from '../dynamics/sigmaCore.module.js';
 
 const KAPPA = R_DRY / CP_DRY;
+const MAX_BINS = 144;
+
+function wgslArray(arr) {
+  return `array<f32, ${arr.length}>(${Array.from(arr, (v) => Number(v).toFixed(2)).join(', ')})`;
+}
 
 function atmosKernelCode(gpu) {
   const L = gpu.layout;
@@ -30,16 +35,15 @@ const KAPPA: f32 = ${KAPPA};
 const P0: f32 = ${P0.toFixed(1)};
 const GRAV: f32 = ${GRAVITY};
 const NP: i32 = ${ATMOS_PRESSURES.length};
+const PLEV = ${wgslArray(ATMOS_PRESSURES)};
 
 @group(0) @binding(0) var<storage, read> MI: array<i32>;
 @group(0) @binding(1) var<storage, read> MF: array<f32>;
 @group(0) @binding(2) var<storage, read> LV: array<f32>;
 @group(0) @binding(3) var<storage, read> S: array<f32>;
-@group(0) @binding(4) var<storage, read> BOUNDS: array<i32>;
-@group(0) @binding(5) var<storage, read> CELLS: array<i32>;
-@group(0) @binding(6) var<storage, read> BASIS: array<f32>;
-@group(0) @binding(7) var<storage, read> PLEV: array<f32>;
-@group(0) @binding(8) var<storage, read_write> OUT: array<f32>;
+@group(0) @binding(4) var<storage, read> IDX: array<i32>;
+@group(0) @binding(5) var<storage, read> BASIS: array<f32>;
+@group(0) @binding(6) var<storage, read_write> OUT: array<f32>;
 
 fn qsatAt(t: f32, p: f32) -> f32 {
   let es = 611.2 * exp(17.67 * (t - 273.15) / max(1.0, t - 29.65));
@@ -58,13 +62,14 @@ fn cellWind(i: i32, k: i32) -> vec3<f32> {
 }
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-  let nBins = i32(PLEV[NP]);
+  let nBins = IDX[0];
   let tid = i32(id.x);
   if (tid >= nBins * NP) { return; }
   let pIdx = tid / nBins;
   let b = tid - pIdx * nBins;
-  let start = BOUNDS[b];
-  let end = BOUNDS[b + 1];
+  let cellBase = nBins + 2;
+  let start = IDX[1 + b];
+  let end = IDX[2 + b];
   let pTarget = PLEV[pIdx] * 100.0;
 
   var wSum = 0.0; var uSum = 0.0; var vSum = 0.0;
@@ -72,7 +77,7 @@ fn cellWind(i: i32, k: i32) -> vec3<f32> {
   var areaSum = 0.0; var psSum = 0.0; var elevSum = 0.0;
 
   for (var idx = start; idx < end; idx++) {
-    let i = CELLS[idx];
+    let i = IDX[cellBase + idx];
     let a = MF[F_AREA + i];
     let pi = S[S_PI + i];
     if (pIdx == 0) {
@@ -147,31 +152,31 @@ const OS_U: i32 = ${OS.OU};
 const OS_Q: i32 = ${OS.OQ};
 const TREF: f32 = ${HEAT_REFERENCE.toFixed(2)};
 const NZ: i32 = ${OCEAN_DEPTHS.length};
+const ZLEV = ${wgslArray(OCEAN_DEPTHS)};
 
 @group(0) @binding(0) var<storage, read> MI: array<i32>;
 @group(0) @binding(1) var<storage, read> MF: array<f32>;
 @group(0) @binding(2) var<storage, read> S: array<f32>;
-@group(0) @binding(3) var<storage, read> BOUNDS: array<i32>;
-@group(0) @binding(4) var<storage, read> CELLS: array<i32>;
-@group(0) @binding(5) var<storage, read> OBASIS: array<f32>;
-@group(0) @binding(6) var<storage, read> ZLEV: array<f32>;
-@group(0) @binding(7) var<storage, read_write> OUT: array<f32>;
+@group(0) @binding(3) var<storage, read> IDX: array<i32>;
+@group(0) @binding(4) var<storage, read> OBASIS: array<f32>;
+@group(0) @binding(5) var<storage, read_write> OUT: array<f32>;
 
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {
-  let nBins = i32(ZLEV[NZ]);
+  let nBins = IDX[0];
   let tid = i32(id.x);
   if (tid >= nBins * NZ) { return; }
   let zIdx = tid / nBins;
   let b = tid - zIdx * nBins;
-  let start = BOUNDS[b];
-  let end = BOUNDS[b + 1];
+  let cellBase = nBins + 2;
+  let start = IDX[1 + b];
+  let end = IDX[2 + b];
   let zTarget = ZLEV[zIdx];
 
   var wSum = 0.0; var tSum = 0.0; var uSum = 0.0; var vSum = 0.0;
   var dSum = 0.0; var aSum = 0.0;
 
   for (var idx = start; idx < end; idx++) {
-    let i = CELLS[idx];
+    let i = IDX[cellBase + idx];
     let a = MF[F_AREA + i];
     var top = 0.0;
     var layer = -1;
@@ -220,6 +225,14 @@ const NZ: i32 = ${OCEAN_DEPTHS.length};
 `;
 }
 
+function packIdx(nBins, bounds, cells) {
+  const out = new Int32Array(nBins + 2 + cells.length);
+  out[0] = nBins;
+  out.set(bounds, 1);
+  out.set(cells, nBins + 2);
+  return out;
+}
+
 export function createGpuCrossSection(gpu, gpuOcean = null) {
   const { device, mesh } = gpu;
   const C = mesh.nCells;
@@ -237,9 +250,13 @@ export function createGpuCrossSection(gpu, gpuOcean = null) {
   }
   const basisBuf = storageBuffer(device, basis);
   const atmosKernel = createKernel(device, atmosKernelCode(gpu), 'atmosCrossSection');
+  const aIdxBuf = emptyBuffer(device, 4 * (MAX_BINS + 2 + C));
+  const aOutBuf = emptyBuffer(device, 4 * (7 * MAX_BINS * ATMOS_PRESSURES.length + 2 * MAX_BINS));
 
   let oceanBasisBuf = null;
   let oceanKernel = null;
+  let oIdxBuf = null;
+  let oOutBuf = null;
   if (gpuOcean && gpuOcean.buffers && gpuOcean.packing) {
     const nC = gpuOcean.packing.C;
     const oBasis = new Float32Array(6 * nC);
@@ -249,41 +266,19 @@ export function createGpuCrossSection(gpu, gpuOcean = null) {
     }
     oceanBasisBuf = storageBuffer(device, oBasis);
     oceanKernel = createKernel(device, oceanKernelCode(gpuOcean), 'oceanCrossSection');
+    oIdxBuf = emptyBuffer(device, 4 * (MAX_BINS + 2 + nC));
+    oOutBuf = emptyBuffer(device, 4 * (4 * MAX_BINS * OCEAN_DEPTHS.length + MAX_BINS));
   }
 
   let cachedKey = null;
-  let aBoundsBuf = null, aCellsBuf = null, pLevBuf = null, aOutBuf = null;
-  let oBoundsBuf = null, oCellsBuf = null, zLevBuf = null, oOutBuf = null;
-
-  function releasePlan() {
-    for (const buf of [aBoundsBuf, aCellsBuf, pLevBuf, aOutBuf, oBoundsBuf, oCellsBuf, zLevBuf, oOutBuf]) {
-      if (buf) buf.destroy();
-    }
-    aBoundsBuf = aCellsBuf = pLevBuf = aOutBuf = oBoundsBuf = oCellsBuf = zLevBuf = oOutBuf = null;
-    cachedKey = null;
-  }
 
   function ensurePlan(plan) {
     if (cachedKey === plan.key) return;
-    releasePlan();
     cachedKey = plan.key;
-    const { nBins, nP, nZ, atmos, ocean } = plan;
-    aBoundsBuf = storageBuffer(device, atmos.bounds);
-    aCellsBuf = storageBuffer(device, atmos.cells);
-    const pArr = new Float32Array(nP + 1);
-    pArr.set(ATMOS_PRESSURES);
-    pArr[nP] = nBins;
-    pLevBuf = storageBuffer(device, pArr);
-    aOutBuf = emptyBuffer(device, 4 * (7 * nBins * nP + 2 * nBins));
-
-    if (oceanKernel && ocean) {
-      oBoundsBuf = storageBuffer(device, ocean.bounds);
-      oCellsBuf = storageBuffer(device, ocean.cells);
-      const zArr = new Float32Array(nZ + 1);
-      zArr.set(OCEAN_DEPTHS);
-      zArr[nZ] = nBins;
-      zLevBuf = storageBuffer(device, zArr);
-      oOutBuf = emptyBuffer(device, 4 * (4 * nBins * nZ + nBins));
+    const { nBins, atmos, ocean } = plan;
+    writeInPieces(device, aIdxBuf, 0, packIdx(nBins, atmos.bounds, atmos.cells));
+    if (oceanKernel && ocean && oIdxBuf) {
+      writeInPieces(device, oIdxBuf, 0, packIdx(nBins, ocean.bounds, ocean.cells));
     }
   }
 
@@ -293,9 +288,9 @@ export function createGpuCrossSection(gpu, gpuOcean = null) {
     const hasOcean = Boolean(oceanKernel && ocean && oOutBuf);
     const encoder = device.createCommandEncoder();
     const pass = encoder.beginComputePass();
-    atmosKernel.run(pass, [gpu.buffers.MI, gpu.buffers.MF, gpu.buffers.LV, gpu.buffers.S, aBoundsBuf, aCellsBuf, basisBuf, pLevBuf, aOutBuf], nBins * nP);
+    atmosKernel.run(pass, [gpu.buffers.MI, gpu.buffers.MF, gpu.buffers.LV, gpu.buffers.S, aIdxBuf, basisBuf, aOutBuf], nBins * nP);
     if (hasOcean) {
-      oceanKernel.run(pass, [gpuOcean.buffers.MI, gpuOcean.buffers.MF, gpuOcean.buffers.S, oBoundsBuf, oCellsBuf, oceanBasisBuf, zLevBuf, oOutBuf], nBins * nZ);
+      oceanKernel.run(pass, [gpuOcean.buffers.MI, gpuOcean.buffers.MF, gpuOcean.buffers.S, oIdxBuf, oceanBasisBuf, oOutBuf], nBins * nZ);
     }
     pass.end();
     device.queue.submit([encoder.finish()]);
@@ -365,9 +360,10 @@ export function createGpuCrossSection(gpu, gpuOcean = null) {
   }
 
   function destroy() {
-    releasePlan();
-    basisBuf.destroy();
-    if (oceanBasisBuf) oceanBasisBuf.destroy();
+    for (const buf of [basisBuf, aIdxBuf, aOutBuf, oceanBasisBuf, oIdxBuf, oOutBuf]) {
+      if (buf) buf.destroy();
+    }
+    cachedKey = null;
   }
 
   return { sample, destroy };

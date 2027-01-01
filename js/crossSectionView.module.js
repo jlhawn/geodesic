@@ -16,6 +16,13 @@ const WALKER_LANDMARKS = [
   { lon: 22, label: 'Africa' },
 ];
 
+const MINI_MODES = [
+  { key: 'hadley', label: 'Hadley' },
+  { key: 'walker', label: 'Walker' },
+  { key: 'meridian', label: '↕ N–S' },
+  { key: 'latitude', label: '↔ W–E' },
+];
+
 const PALETTES = {
   psi: [
     [0.00, 16, 56, 136],
@@ -96,6 +103,11 @@ function normToP(ny) {
 function lonToWalkerNorm(lonDeg, origin = 60) {
   const l = ((lonDeg % 360) + 360) % 360;
   return (((l - origin) % 360) + 360) % 360 / 360;
+}
+
+function walkerNormToLon(nx, origin = 60) {
+  const deg = (origin + nx * 360) % 360;
+  return deg > 180 ? deg - 360 : deg;
 }
 
 function formatLat(deg) {
@@ -199,7 +211,7 @@ function drawContours(ctx, data, nBins, nRows, xAt, yAt, levels, styleFn, period
   }
 }
 
-export function createCrossSectionView(container, { onHover = null } = {}) {
+export function createCrossSectionView(container, { onHover = null, onSelectSlice = null } = {}) {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;';
   container.append(canvas);
@@ -207,8 +219,8 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
   const bgCanvas = document.createElement('canvas');
   const bgCtx = bgCanvas.getContext('2d');
   const miniCanvas = document.createElement('canvas');
-  miniCanvas.width = 160;
-  miniCanvas.height = 80;
+  miniCanvas.width = 192;
+  miniCanvas.height = 96;
   const miniCtx = miniCanvas.getContext('2d');
   let hasMiniMap = false;
 
@@ -219,19 +231,21 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
   let layout = null;
   let bgDirty = true;
   let hoverPt = null;
+  let miniHover = null;
+  let miniDrag = null;
   let animId = null;
   let lastAnim = 0;
 
-  const ATMOS_PARTICLES = 640;
+  const ATMOS_PARTICLES = 680;
   const OCEAN_PARTICLES = 220;
   const aParts = [];
   const oParts = [];
 
   function spawnAtmos(p = {}) {
-    p.nx = Math.random();
-    p.ny = 0.08 + Math.random() * 0.9;
+    p.nx = 0.01 + Math.random() * 0.98;
+    p.ny = 0.06 + Math.random() * 0.92;
     p.age = Math.random() * 90;
-    p.ttl = 55 + Math.random() * 75;
+    p.ttl = 60 + Math.random() * 80;
     p.px = p.nx;
     p.py = p.ny;
     return p;
@@ -249,6 +263,48 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
 
   for (let i = 0; i < ATMOS_PARTICLES; i++) aParts.push(spawnAtmos());
   for (let i = 0; i < OCEAN_PARTICLES; i++) oParts.push(spawnOcean());
+
+  function psiScale(sec) {
+    if (!sec) return 120;
+    let peak = 0;
+    for (let i = 0; i < sec.psi.length; i++) {
+      const a = Math.abs(sec.psi[i]);
+      if (Number.isFinite(a) && a > peak) peak = a;
+    }
+    if (sec.spec.kind === 'hadley') return Math.max(80, Math.min(240, peak * 1.05 || 150));
+    return Math.max(15, Math.min(120, peak * 1.05 || 35));
+  }
+
+  function psiAtNorm(sec, nx, ny, periodicX) {
+    if (ny < 0.005 || ny > 0.995) return NaN;
+    const bx = nx * (periodicX ? sec.nBins : sec.nBins - 1);
+    const p = normToP(ny);
+    const psBin = sampleGrid(sec.ps, sec.nBins, 1, bx, 0, periodicX) / 100;
+    if (Number.isFinite(psBin) && p > psBin) return NaN;
+    const ry = rowIndexForPressure(sec.pressures, p);
+    return sampleGrid(sec.psi, sec.nBins, sec.nP, bx, ry, periodicX);
+  }
+
+  function contourTangent(sec, nx, ny, periodicX, scalePsi) {
+    const epsX = 0.75 / sec.nBins;
+    const epsY = 0.016;
+    const xL = periodicX ? (nx - epsX + 1) % 1 : Math.max(0, nx - epsX);
+    const xR = periodicX ? (nx + epsX) % 1 : Math.min(1, nx + epsX);
+    const yU = Math.max(0.01, ny - epsY);
+    const yD = Math.min(0.99, ny + epsY);
+    const pL = psiAtNorm(sec, xL, ny, periodicX);
+    const pR = psiAtNorm(sec, xR, ny, periodicX);
+    const pU = psiAtNorm(sec, nx, yU, periodicX);
+    const pD = psiAtNorm(sec, nx, yD, periodicX);
+    if (!Number.isFinite(pL) || !Number.isFinite(pR) || !Number.isFinite(pU) || !Number.isFinite(pD)) return null;
+    const spanX = periodicX ? 2 * epsX : Math.max(1e-4, xR - xL);
+    const spanY = Math.max(1e-4, yD - yU);
+    const dPsiDx = (pR - pL) / spanX;
+    const dPsiDy = (pD - pU) / spanY;
+    const vx = dPsiDy / scalePsi;
+    const vy = -dPsiDx / scalePsi;
+    return [vx, vy];
+  }
 
   function computeLayout() {
     const phone = document.documentElement.classList.contains('phone');
@@ -270,9 +326,10 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     const oceanH = showOcean ? Math.max(60, availH - gap - atmosH) : 0;
     const atmos = { x: plotX, y: topPad, w: plotW, h: atmosH };
     const ocean = showOcean ? { x: plotX, y: topPad + atmosH + gap, w: plotW, h: oceanH } : null;
-    const miniW = phone ? 116 : 156;
+    const miniW = phone ? 140 : 192;
     const miniH = Math.round(miniW / 2);
-    const mini = { x: plotX + plotW - miniW - 8, y: topPad + 8, w: miniW, h: miniH };
+    const barH = 20;
+    const mini = { x: plotX + plotW - miniW - 8, y: topPad + 8, w: miniW, h: miniH, barY: topPad + 8 + miniH + 2, barH };
     return { atmos, ocean, mini, phone };
   }
 
@@ -288,17 +345,6 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     bgCanvas.height = canvas.height;
     layout = computeLayout();
     bgDirty = true;
-  }
-
-  function psiScale(sec) {
-    if (!sec) return 120;
-    let peak = 0;
-    for (let i = 0; i < sec.psi.length; i++) {
-      const a = Math.abs(sec.psi[i]);
-      if (Number.isFinite(a) && a > peak) peak = a;
-    }
-    if (sec.spec.kind === 'hadley') return Math.max(80, Math.min(240, peak * 1.05 || 150));
-    return Math.max(15, Math.min(120, peak * 1.05 || 35));
   }
 
   function buildMiniMap(centres, land) {
@@ -320,10 +366,10 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     }
     for (let idx = 0; idx < w * h; idx++) {
       const isLand = cnt[idx] > 0 && landSum[idx] / cnt[idx] >= 0.5;
-      d[4 * idx] = isLand ? 86 : 22;
-      d[4 * idx + 1] = isLand ? 92 : 34;
-      d[4 * idx + 2] = isLand ? 82 : 52;
-      d[4 * idx + 3] = 220;
+      d[4 * idx] = isLand ? 92 : 20;
+      d[4 * idx + 1] = isLand ? 98 : 34;
+      d[4 * idx + 2] = isLand ? 86 : 54;
+      d[4 * idx + 3] = 235;
     }
     miniCtx.putImageData(img, 0, 0);
     hasMiniMap = true;
@@ -412,14 +458,14 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     }
 
     if (options.flow === 'arrows') {
-      drawArrows(targetCtx, rect, sec, periodicX);
+      drawArrows(targetCtx, rect, sec, periodicX, scalePsi);
     }
 
-    drawTerrainProfile(targetCtx, rect, sec, periodicX);
+    drawTerrainProfile(targetCtx, rect, sec);
     drawCellAnnotations(targetCtx, rect, sec);
   }
 
-  function drawTerrainProfile(targetCtx, rect, sec, periodicX) {
+  function drawTerrainProfile(targetCtx, rect, sec) {
     const { nBins, ps } = sec;
     targetCtx.save();
     targetCtx.beginPath();
@@ -445,29 +491,22 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     targetCtx.restore();
   }
 
-  function drawArrows(targetCtx, rect, sec, periodicX) {
-    const { nBins, nP, pressures, flowX, flowP } = sec;
+  function drawArrows(targetCtx, rect, sec, periodicX, scalePsi) {
     const cols = 18, rows = 9;
     targetCtx.save();
-    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
-    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.8)';
     targetCtx.lineWidth = 1.2;
     let maxMag = 1e-4;
     const samples = [];
     for (let r = 0; r < rows; r++) {
       const ny = 0.09 + (r / (rows - 1)) * 0.85;
-      const p = normToP(ny);
-      const ry = rowIndexForPressure(pressures, p);
       for (let c = 0; c < cols; c++) {
         const nx = (c + 0.5) / cols;
-        const bx = nx * (periodicX ? nBins : nBins - 1);
-        const vx = sampleGrid(flowX, nBins, nP, bx, ry, periodicX);
-        const vp = sampleGrid(flowP, nBins, nP, bx, ry, periodicX);
-        if (!Number.isFinite(vx) || !Number.isFinite(vp)) continue;
-        const dpNorm = (vp / (p * 100)) / (LN_P_MAX - LN_P_MIN);
-        const dxNorm = vx / (sec.spec.kind === 'hadley' || sec.spec.kind === 'meridian' ? Math.PI : 2 * Math.PI) / 6.371e6;
-        const sx = dxNorm * rect.w;
-        const sy = dpNorm * rect.h;
+        const t = contourTangent(sec, nx, ny, periodicX, scalePsi);
+        if (!t) continue;
+        const sx = t[0] * rect.w;
+        const sy = t[1] * rect.h;
         const mag = Math.hypot(sx, sy);
         if (mag > maxMag) maxMag = mag;
         samples.push([rect.x + nx * rect.w, rect.y + ny * rect.h, sx, sy, mag]);
@@ -476,7 +515,7 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     const maxLen = Math.min(rect.w / cols, rect.h / rows) * 0.65;
     for (const [x, y, sx, sy, mag] of samples) {
       if (mag < maxMag * 0.04) continue;
-      const len = maxLen * Math.pow(mag / maxMag, 0.55);
+      const len = maxLen * Math.pow(mag / maxMag, 0.5);
       const ang = Math.atan2(sy, sx);
       const ex = x + Math.cos(ang) * len;
       const ey = y + Math.sin(ang) * len;
@@ -495,7 +534,7 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
   }
 
   function drawCellAnnotations(targetCtx, rect, sec) {
-    const { nBins, nP, pressures, psi, xCenters } = sec;
+    const { nBins, nP, pressures, psi } = sec;
     targetCtx.save();
     targetCtx.font = '600 11px system-ui, sans-serif';
     targetCtx.textAlign = 'center';
@@ -608,8 +647,81 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     targetCtx.restore();
   }
 
+  function drawMiniOverlay(targetCtx, sec) {
+    if (!hasMiniMap || !layout || !sec) return;
+    const { mini } = layout;
+    targetCtx.save();
+    targetCtx.fillStyle = 'rgba(10, 12, 16, 0.86)';
+    targetCtx.fillRect(mini.x - 3, mini.y - 3, mini.w + 6, mini.h + mini.barH + 8);
+    targetCtx.drawImage(miniCanvas, mini.x, mini.y, mini.w, mini.h);
+    targetCtx.strokeStyle = miniHover ? 'rgba(255, 232, 160, 0.8)' : 'rgba(255, 255, 255, 0.35)';
+    targetCtx.lineWidth = 1;
+    targetCtx.strokeRect(mini.x, mini.y, mini.w, mini.h);
+
+    targetCtx.fillStyle = 'rgba(255, 232, 160, 0.28)';
+    targetCtx.strokeStyle = '#ffe8a0';
+    targetCtx.lineWidth = 1.5;
+    if (sec.spec.kind === 'hadley') {
+      targetCtx.fillRect(mini.x, mini.y, mini.w, mini.h);
+      targetCtx.beginPath();
+      targetCtx.moveTo(mini.x + mini.w * 0.5, mini.y + 4);
+      targetCtx.lineTo(mini.x + mini.w * 0.5, mini.y + mini.h - 4);
+      targetCtx.stroke();
+    } else if (sec.spec.kind === 'walker' || sec.spec.kind === 'latitude') {
+      const latCenter = sec.spec.kind === 'walker' ? 0 : sec.spec.lat;
+      const half = sec.spec.kind === 'walker' ? 10 : 6;
+      const y0 = mini.y + ((90 - (latCenter + half)) / 180) * mini.h;
+      const y1 = mini.y + ((90 - (latCenter - half)) / 180) * mini.h;
+      targetCtx.fillRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
+      targetCtx.strokeRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
+    } else if (sec.spec.kind === 'meridian') {
+      const nx = lonToWalkerNorm(sec.spec.lon, 60);
+      const bw = Math.max(4, (15 / 360) * mini.w);
+      targetCtx.fillRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
+      targetCtx.strokeRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
+    }
+
+    if (miniHover) {
+      targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+      targetCtx.lineWidth = 1;
+      targetCtx.setLineDash([2, 2]);
+      targetCtx.beginPath();
+      targetCtx.moveTo(miniHover.x, mini.y);
+      targetCtx.lineTo(miniHover.x, mini.y + mini.h);
+      targetCtx.moveTo(mini.x, miniHover.y);
+      targetCtx.lineTo(mini.x + mini.w, miniHover.y);
+      targetCtx.stroke();
+      targetCtx.setLineDash([]);
+      const badge = `${formatLat(miniHover.lat)} ${formatLon(miniHover.lon)}`;
+      targetCtx.font = '10px ui-monospace, Menlo, Consolas, monospace';
+      const tw = targetCtx.measureText(badge).width + 8;
+      targetCtx.fillStyle = 'rgba(10, 12, 16, 0.85)';
+      targetCtx.fillRect(mini.x + 3, mini.y + 3, tw, 15);
+      targetCtx.fillStyle = '#ffe8a0';
+      targetCtx.textAlign = 'left';
+      targetCtx.textBaseline = 'middle';
+      targetCtx.fillText(badge, mini.x + 7, mini.y + 10.5);
+    }
+
+    const bw = mini.w / MINI_MODES.length;
+    targetCtx.font = '600 9.5px system-ui, sans-serif';
+    targetCtx.textAlign = 'center';
+    targetCtx.textBaseline = 'middle';
+    MINI_MODES.forEach((m, idx) => {
+      const bx = mini.x + idx * bw;
+      const active = sec.spec.kind === m.key;
+      targetCtx.fillStyle = active ? '#4a4a4a' : 'rgba(255, 255, 255, 0.06)';
+      targetCtx.fillRect(bx, mini.barY, bw - 1, mini.barH);
+      targetCtx.strokeStyle = active ? '#ffe8a0' : 'rgba(255, 255, 255, 0.16)';
+      targetCtx.strokeRect(bx + 0.5, mini.barY + 0.5, bw - 2, mini.barH - 1);
+      targetCtx.fillStyle = active ? '#ffe8a0' : '#bbb';
+      targetCtx.fillText(m.label, bx + bw / 2, mini.barY + mini.barH / 2 + 0.5);
+    });
+    targetCtx.restore();
+  }
+
   function drawAxesAndChrome(targetCtx, sec) {
-    const { atmos, ocean, mini, phone } = layout;
+    const { atmos, ocean, phone } = layout;
     const isMeridional = sec.spec.kind === 'hadley' || sec.spec.kind === 'meridian';
     targetCtx.save();
     targetCtx.font = `${phone ? 10 : 11}px ui-monospace, Menlo, Consolas, monospace`;
@@ -712,39 +824,6 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     targetCtx.textBaseline = 'bottom';
     targetCtx.fillStyle = '#eee';
     targetCtx.fillText(`${titleMap[sec.spec.kind] ?? 'Cross-section'}${meanTag}`, atmos.x, atmos.y - 6);
-
-    if (hasMiniMap) {
-      targetCtx.save();
-      targetCtx.fillStyle = 'rgba(10, 12, 16, 0.78)';
-      targetCtx.fillRect(mini.x - 2, mini.y - 2, mini.w + 4, mini.h + 4);
-      targetCtx.drawImage(miniCanvas, mini.x, mini.y, mini.w, mini.h);
-      targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      targetCtx.strokeRect(mini.x, mini.y, mini.w, mini.h);
-      targetCtx.fillStyle = 'rgba(255, 232, 160, 0.28)';
-      targetCtx.strokeStyle = '#ffe8a0';
-      targetCtx.lineWidth = 1.5;
-      if (sec.spec.kind === 'hadley') {
-        targetCtx.fillRect(mini.x, mini.y, mini.w, mini.h);
-        targetCtx.beginPath();
-        targetCtx.moveTo(mini.x + mini.w * 0.5, mini.y + 4);
-        targetCtx.lineTo(mini.x + mini.w * 0.5, mini.y + mini.h - 4);
-        targetCtx.stroke();
-      } else if (sec.spec.kind === 'walker' || sec.spec.kind === 'latitude') {
-        const latCenter = sec.spec.kind === 'walker' ? 0 : sec.spec.lat;
-        const half = sec.spec.kind === 'walker' ? 10 : 6;
-        const y0 = mini.y + ((90 - (latCenter + half)) / 180) * mini.h;
-        const y1 = mini.y + ((90 - (latCenter - half)) / 180) * mini.h;
-        targetCtx.fillRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
-        targetCtx.strokeRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
-      } else if (sec.spec.kind === 'meridian') {
-        const nx = lonToWalkerNorm(sec.spec.lon, 60);
-        const bw = Math.max(4, (15 / 360) * mini.w);
-        targetCtx.fillRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
-        targetCtx.strokeRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
-      }
-      targetCtx.restore();
-    }
-
     targetCtx.restore();
   }
 
@@ -771,29 +850,29 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
 
   function stepParticles(dtSec) {
     if (!section || !layout || options.flow !== 'particles') return;
-    const { nBins, nP, nZ, pressures, flowX, flowP, ps } = section;
+    const { nBins, nZ } = section;
     const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
-    const xSpanM = (periodicX ? 2 * Math.PI : Math.PI) * 6.371e6;
-    const speedScale = section.spec.kind === 'hadley' ? 1.8e5 : 3.2e5;
+    const scalePsi = psiScale(section);
+    const baseRate = 0.035;
 
     for (const p of aParts) {
       p.px = p.nx;
       p.py = p.ny;
-      p.age += dtSec * 30;
+      p.age += dtSec * 28;
       if (p.age > p.ttl) { spawnAtmos(p); continue; }
-      const bx = p.nx * (periodicX ? nBins : nBins - 1);
-      const pres = normToP(p.ny);
-      const ry = rowIndexForPressure(pressures, pres);
-      const psBin = sampleGrid(ps, nBins, 1, bx, 0, periodicX) / 100;
-      if (Number.isFinite(psBin) && pres > psBin) { spawnAtmos(p); continue; }
-      const vx = sampleGrid(flowX, nBins, nP, bx, ry, periodicX);
-      const vp = sampleGrid(flowP, nBins, nP, bx, ry, periodicX);
-      if (!Number.isFinite(vx) || !Number.isFinite(vp)) { spawnAtmos(p); continue; }
-      const dnx = (vx / xSpanM) * speedScale * dtSec;
-      const dny = ((vp / (pres * 100)) / (LN_P_MAX - LN_P_MIN)) * speedScale * dtSec;
-      if (Math.hypot(dnx, dny) < 1e-5) { spawnAtmos(p); continue; }
-      p.nx += dnx;
-      p.ny += dny;
+      const v1 = contourTangent(section, p.nx, p.ny, periodicX, scalePsi);
+      if (!v1) { spawnAtmos(p); continue; }
+      const mag1 = Math.hypot(v1[0], v1[1]);
+      if (mag1 < 0.04) { spawnAtmos(p); continue; }
+      const gain1 = (baseRate * Math.min(2.6, Math.pow(mag1, 0.55))) / mag1;
+      const midX = periodicX ? (p.nx + 0.5 * v1[0] * gain1 * dtSec + 1) % 1 : p.nx + 0.5 * v1[0] * gain1 * dtSec;
+      const midY = p.ny + 0.5 * v1[1] * gain1 * dtSec;
+      const v2 = contourTangent(section, midX, midY, periodicX, scalePsi) ?? v1;
+      const mag2 = Math.hypot(v2[0], v2[1]);
+      if (mag2 < 0.04) { spawnAtmos(p); continue; }
+      const gain2 = (baseRate * Math.min(2.6, Math.pow(mag2, 0.55))) / mag2;
+      p.nx += v2[0] * gain2 * dtSec;
+      p.ny += v2[1] * gain2 * dtSec;
       if (periodicX) {
         if (p.nx < 0) { p.nx += 1; p.px = p.nx; }
         if (p.nx >= 1) { p.nx -= 1; p.px = p.nx; }
@@ -801,11 +880,12 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
         spawnAtmos(p);
         continue;
       }
-      if (p.ny < 0.04 || p.ny > 0.99) spawnAtmos(p);
+      if (p.ny < 0.02 || p.ny > 0.99 || !Number.isFinite(psiAtNorm(section, p.nx, p.ny, periodicX))) spawnAtmos(p);
     }
 
     if (layout.ocean && section.ocean) {
       const oc = section.ocean;
+      const xSpanM = (periodicX ? 2 * Math.PI : Math.PI) * 6.371e6;
       const oScale = 2.8e5;
       for (const p of oParts) {
         p.px = p.nx;
@@ -855,9 +935,9 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
         const x1 = atmos.x + p.nx * atmos.w, y1 = atmos.y + p.ny * atmos.h;
         const dx = x1 - x0, dy = y1 - y0;
         const d = Math.hypot(dx, dy);
-        if (d < 0.1) continue;
-        const stretch = Math.min(16, Math.max(4, d * 5.5)) / d;
-        ctx.strokeStyle = `rgba(255, 250, 232, ${(0.18 + 0.65 * life).toFixed(2)})`;
+        if (d < 0.08) continue;
+        const stretch = Math.min(18, Math.max(4, d * 6)) / d;
+        ctx.strokeStyle = `rgba(255, 250, 232, ${(0.22 + 0.68 * life).toFixed(2)})`;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(x1 - dx * stretch, y1 - dy * stretch);
@@ -893,6 +973,8 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
       }
     }
 
+    drawMiniOverlay(ctx, section);
+
     if (hoverPt && section && layout) {
       ctx.save();
       ctx.strokeStyle = 'rgba(255, 232, 160, 0.5)';
@@ -909,10 +991,44 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     }
   }
 
+  function miniHit(x, y) {
+    if (!hasMiniMap || !layout) return null;
+    const { mini } = layout;
+    if (x >= mini.x && x <= mini.x + mini.w && y >= mini.barY && y <= mini.barY + mini.barH) {
+      const idx = Math.max(0, Math.min(MINI_MODES.length - 1, Math.floor(((x - mini.x) / mini.w) * MINI_MODES.length)));
+      return { part: 'bar', key: MINI_MODES[idx].key };
+    }
+    if (x >= mini.x && x <= mini.x + mini.w && y >= mini.y && y <= mini.y + mini.h) {
+      const nx = Math.max(0, Math.min(1, (x - mini.x) / mini.w));
+      const ny = Math.max(0, Math.min(1, (y - mini.y) / mini.h));
+      const lon = Math.round(walkerNormToLon(nx, 60) / 5) * 5;
+      const lat = Math.max(-75, Math.min(75, Math.round((90 - ny * 180) / 5) * 5));
+      return { part: 'map', x, y, lon, lat };
+    }
+    return null;
+  }
+
+  function applyMiniSlice(mode, lon, lat) {
+    if (mode === 'meridian') onSelectSlice?.({ sectionSlice: 'meridian', sectionLon: lon });
+    else if (mode === 'latitude') onSelectSlice?.({ sectionSlice: 'latitude', sectionLat: lat });
+  }
+
   function inspectPoint(clientX, clientY) {
     if (!visible || !section || !layout) return null;
     const rect = canvas.getBoundingClientRect();
     const x = clientX - rect.left, y = clientY - rect.top;
+    const hit = miniHit(x, y);
+    if (hit) {
+      hoverPt = null;
+      miniHover = hit.part === 'map' ? hit : null;
+      canvas.style.cursor = hit.part === 'bar' ? 'pointer' : 'crosshair';
+      return hit.part === 'map'
+        ? `<span class="value">${formatLat(hit.lat)} · ${formatLon(hit.lon)}</span><br>Click or drag to position slice`
+        : null;
+    }
+    miniHover = null;
+    canvas.style.cursor = '';
+
     const { atmos, ocean } = layout;
     const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
     const isMeridional = !periodicX;
@@ -958,16 +1074,68 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
     return null;
   }
 
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!visible || !layout) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left, y = e.clientY - rect.top;
+    const hit = miniHit(x, y);
+    if (hit) {
+      if (hit.part === 'bar') {
+        onSelectSlice?.({ sectionSlice: hit.key });
+        return;
+      }
+      const cur = section?.spec?.kind;
+      const mode = cur === 'meridian' || cur === 'latitude' ? cur : (cur === 'walker' ? 'latitude' : 'meridian');
+      miniDrag = { id: e.pointerId, startX: x, startY: y, mode, locked: cur === 'meridian' || cur === 'latitude', lastLon: hit.lon, lastLat: hit.lat };
+      canvas.setPointerCapture(e.pointerId);
+      applyMiniSlice(mode, hit.lon, hit.lat);
+      return;
+    }
+    onHover?.(inspectPoint(e.clientX, e.clientY));
+  });
+
   canvas.addEventListener('pointermove', (e) => {
+    if (miniDrag && e.pointerId === miniDrag.id && layout) {
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.max(layout.mini.x, Math.min(layout.mini.x + layout.mini.w, e.clientX - rect.left));
+      const y = Math.max(layout.mini.y, Math.min(layout.mini.y + layout.mini.h, e.clientY - rect.top));
+      const hit = miniHit(x, y);
+      if (hit && hit.part === 'map') {
+        miniHover = hit;
+        if (!miniDrag.locked) {
+          const dx = Math.abs(x - miniDrag.startX), dy = Math.abs(y - miniDrag.startY);
+          if (Math.max(dx, dy) > 6) {
+            miniDrag.mode = dy > dx ? 'meridian' : 'latitude';
+            miniDrag.locked = true;
+          }
+        }
+        if (hit.lon !== miniDrag.lastLon || hit.lat !== miniDrag.lastLat) {
+          miniDrag.lastLon = hit.lon;
+          miniDrag.lastLat = hit.lat;
+          applyMiniSlice(miniDrag.mode, hit.lon, hit.lat);
+        }
+      }
+      return;
+    }
     if (e.pointerType === 'touch') return;
     onHover?.(inspectPoint(e.clientX, e.clientY));
   });
-  canvas.addEventListener('pointerdown', (e) => {
-    onHover?.(inspectPoint(e.clientX, e.clientY));
-  });
+
+  const endDrag = (e) => {
+    if (miniDrag && e.pointerId === miniDrag.id) {
+      miniDrag = null;
+      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    }
+  };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
   canvas.addEventListener('pointerleave', () => {
-    hoverPt = null;
-    onHover?.(null);
+    if (!miniDrag) {
+      hoverPt = null;
+      miniHover = null;
+      canvas.style.cursor = '';
+      onHover?.(null);
+    }
   });
 
   const ro = new ResizeObserver(resize);
@@ -983,6 +1151,8 @@ export function createCrossSectionView(container, { onHover = null } = {}) {
       if (!animId) animId = requestAnimationFrame(drawFrame);
     } else {
       hoverPt = null;
+      miniHover = null;
+      miniDrag = null;
       if (animId) { cancelAnimationFrame(animId); animId = null; }
     }
   }
