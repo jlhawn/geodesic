@@ -35,6 +35,7 @@ export const FIELDS = {
   cloudTop: 'height above sea level where light from above first meets the column\'s cloud, averaged over where it does, 0 where the column is less than 1% opaque, m',
   cloudBase: 'height above sea level where light from below first meets the column\'s cloud, averaged over where it does, 0 where the column is less than 1% opaque, m',
   rain: 'recent rain, mm, with a three-hour exponential memory',
+  precipType: 'precipitation phase diagnosed from the column temperature profile: 0 rain, 1 wintry mix, 2 ice, 3 snow',
   ice: 'sea-ice thickness over the part of the cell the ice covers, m',
   concentration: 'sea-ice concentration, the fraction of the cell the ice covers, 0 to 1',
   albedo: 'surface albedo for diffuse light',

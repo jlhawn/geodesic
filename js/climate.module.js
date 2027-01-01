@@ -75,7 +75,7 @@ const OVERLAYS = {
   mi: { label: 'Misery index', short: 'MI', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'misery', scale: 1, offset: CELSIUS, range: () => [-40, 45] },
   wbt: { label: 'Wet-bulb temperature', short: 'WBT', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'wetBulb', scale: 1, offset: CELSIUS, range: () => [-40, 35] },
   dp: { label: 'Dew point', short: 'DP', unit: '°C', kind: 'sequential', palette: 'spectrum', field: 'dewPoint', scale: 1, offset: CELSIUS, range: () => [-40, 30] },
-  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'sequential', palette: 'moisture', field: 'rain', scale: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true },
+  rain: { label: 'Recent rain', short: 'RAIN', unit: 'mm', kind: 'radar', field: 'rain', fields: ['rain', 'precipType'], scale: 1, range: () => [0, 20], logRange: () => [0.2, 30], log: true },
   tpw: { label: 'Total precipitable water', short: 'TPW', unit: 'kg/m²', kind: 'sequential', palette: 'moisture', field: 'water', scale: 1, range: () => [0, 60] },
   tcw: { label: 'Total cloud water', short: 'TCW', unit: 'g/m²', kind: 'sequential', palette: 'inferno', field: 'cloud', scale: 1000, range: () => [0, 500], logRange: () => [5, 500] },
   cloudcover: { label: 'All clouds', short: 'CLOUD', unit: 'g/m²', kind: 'clouds', field: 'cloud', scale: 1000, range: () => [0, COVER_RANGE] },
@@ -150,6 +150,13 @@ const DRY_LAND = [0.45, 0.36, 0.22], WET_LAND = [0.16, 0.30, 0.12], SNOW_COLOR =
 const COVER_BASE = [0.22, 0.22, 0.22];
 const PLUME_SEA = [0.06, 0.09, 0.14], PLUME_DUST = [0.96, 0.64, 0.18], PLUME_SALT = [0.24, 0.82, 0.96], PLUME_BIO = [0.34, 0.78, 0.46], PLUME_DMS = [0.56, 0.46, 0.96], PLUME_SMOKE = [0.92, 0.34, 0.42];
 const PLUME_STOPS = [PLUME_SALT, [0.15, 0.45, 0.55], PLUME_SEA, PLUME_DUST, PLUME_SMOKE];
+const RADAR_RAMPS = [
+  [[0.27, 0.84, 0.31], [0.09, 0.61, 0.17], [0.96, 0.88, 0.09], [0.95, 0.49, 0.06], [0.85, 0.08, 0.08], [0.55, 0.00, 0.13]],
+  [[0.96, 0.64, 0.80], [0.85, 0.29, 0.57], [0.61, 0.08, 0.37]],
+  [[0.74, 0.63, 0.98], [0.53, 0.33, 0.88], [0.33, 0.16, 0.62]],
+  [[0.47, 0.93, 1.00], [0.22, 0.68, 0.92], [0.12, 0.45, 0.84], [0.10, 0.31, 0.72]],
+];
+const PRECIP_TYPE_NAMES = ['rain', 'mix', 'ice', 'snow'];
 const cloudOpacity = (grams) => 1 - Math.exp(-Math.max(0, grams) / CLOUD_OPACITY_SCALE);
 const CLOUD_OPTICAL_DEPTH = 0.15, CLOUD_ALBEDO_SCALE = 7.7;
 const cloudAlbedo = (grams) => { const tau = CLOUD_OPTICAL_DEPTH * Math.max(0, grams); return tau / (tau + CLOUD_ALBEDO_SCALE); };
@@ -293,6 +300,14 @@ const LINEAR = Uint8Array.from({ length: 256 }, (_, v) => {
   return Math.round(255 * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
 });
 
+function setScaleTicks(labels, radar = false) {
+  const box = document.getElementById('scaleTicks');
+  box.classList.toggle('radar', radar);
+  while (box.children.length < labels.length) box.appendChild(document.createElement('span'));
+  while (box.children.length > labels.length) box.lastChild.remove();
+  for (let i = 0; i < labels.length; i++) box.children[i].textContent = labels[i];
+}
+
 function renderScale(stops, min, max, unit, log = false, split = false) {
   const canvas = document.getElementById('scale');
   const context = canvas.getContext('2d');
@@ -303,12 +318,9 @@ function renderScale(stops, min, max, unit, log = false, split = false) {
     image.data.set([rgb[0], rgb[1], rgb[2], 255], 4 * x);
   }
   context.putImageData(image, 0, 0);
-  const ticks = document.querySelectorAll('#scaleTicks span');
   const tick = (v) => (Math.abs(v) < 0.05 ? String(Math.round(1000 * v) / 1000) : Math.abs(v) >= 10 ? String(Math.round(v)) : String(Math.round(100 * v) / 100));
   const mid = log ? Math.sqrt(min * max) : (min + max) / 2;
-  ticks[0].textContent = `≤ ${tick(min)} ${unit}`.trim();
-  ticks[1].textContent = tick(mid);
-  ticks[2].textContent = `≥ ${tick(max)} ${unit}`.trim();
+  setScaleTicks([`≤ ${tick(min)} ${unit}`.trim(), tick(mid), `≥ ${tick(max)} ${unit}`.trim()]);
 }
 
 function renderPlumeScale() {
@@ -321,10 +333,27 @@ function renderPlumeScale() {
     image.data.set([swatch[0], swatch[1], swatch[2], 255], 4 * x);
   }
   context.putImageData(image, 0, 0);
-  const ticks = document.querySelectorAll('#scaleTicks span');
-  ticks[0].textContent = 'Salt (cyan)';
-  ticks[1].textContent = 'Bio (green)';
-  ticks[2].textContent = 'Dust / Smoke';
+  setScaleTicks(['Salt (cyan)', 'Bio (green)', 'Dust / Smoke']);
+}
+
+function renderRadarScale() {
+  const canvas = document.getElementById('scale');
+  const context = canvas.getContext('2d');
+  const image = context.createImageData(canvas.width, 1);
+  const swatch = new Uint8Array(3);
+  const bands = [[0, 59, 3], [63, 121, 1], [125, 183, 2], [187, 255, 0]];
+  for (let x = 0; x < canvas.width; x++) {
+    image.data.set([22, 22, 22, 255], 4 * x);
+    for (const [x0, x1, type] of bands) {
+      if (x >= x0 && x <= x1) {
+        color((x - x0) / (x1 - x0), RADAR_RAMPS[type], swatch, 0);
+        image.data.set([swatch[0], swatch[1], swatch[2], 255], 4 * x);
+        break;
+      }
+    }
+  }
+  context.putImageData(image, 0, 0);
+  setScaleTicks(['Snow', 'Mix', 'Ice', 'Rain'], true);
 }
 
 function levelLabel(level) { return level === 'surface' ? 'Surface' : `${level} hPa`; }
@@ -386,6 +415,7 @@ const VIEW_NOTES = [
   ['Wind speed', 'Speed at the chosen height.'],
   ['Temperature', 'Air temperature at the chosen height. Uses a fixed −85 to +45 °C thermal spectrum across all vertical layers by default so cooling aloft is immediately visible; switch Temperature scale to Per level to stretch contrast at a single altitude.'],
   ['Relative humidity', 'At the chosen height.'],
+  ['Recent rain', 'Precipitation accumulated over a three-hour exponential memory, painted like weather radar from each column\'s temperature profile: green through yellow and red for rain, pink for wintry mix near freezing, purple for freezing rain or ice pellets (a warm layer aloft over sub-freezing surface air), and cyan to deep blue for snow.'],
   ['Surface pressure', 'The pressure at the ground itself, about 1000 hPa at the coast and 550 hPa on the Tibetan plateau; the weather signal is the small variation on top of the elevation.'],
   ['All clouds', 'The column\'s whole cloud water, every type together, drawn as white over gray and more opaque where the water is thicker; each type below shows on its own, its legend stretched to the type\'s range.'],
   ['Low cloud', 'The resolved condensate of the layers below 800 hPa, stratus, fog and the low cloud of fronts, without the cumulus plumes, which are counted apart. A layer clouds where its water, spread evenly about its mean, passes saturation, which it does once its humidity passes a critical value of 97.5 % at the ground falling to about 89 % at 800 hPa.'],
@@ -731,6 +761,45 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     uploaded = null;
   }
 
+  function paintPrecipRadar(overlay) {
+    const rain = latest.rain, ptype = latest.precipType;
+    if (!rain || !ptype) return;
+    const land = latest.land, elevation = latest.elevation;
+    const isLog = useLogScale(overlay);
+    const [min, max] = (isLog ? overlay.logRange : overlay.range)(shownLevel(), settings);
+    const logMin = Math.log(min), logSpan = Math.log(max / min);
+    const fadeLo = 0.04, fadeHi = isLog ? 0.35 : 0.6;
+    const swatch = new Uint8Array(3);
+    for (let i = 0; i < grid.size; i++) {
+      const onLand = land && land[i];
+      const elev = onLand && elevation ? Math.min(1, Math.max(0, elevation[i] / 4000)) : 0;
+      const landShade = 0.14 + 0.10 * elev;
+      const br = onLand ? landShade * 1.03 : PLUME_SEA[0];
+      const bg = onLand ? landShade * 0.99 : PLUME_SEA[1];
+      const bb = onLand ? landShade * 0.93 : PLUME_SEA[2];
+      const v = rain[i] * overlay.scale;
+      let r = br, g = bg, b = bb;
+      if (v > fadeLo) {
+        const a = Math.min(1, (v - fadeLo) / (fadeHi - fadeLo));
+        const alpha = a * a * (3 - 2 * a);
+        const t = isLog ? (Math.log(Math.max(min, v)) - logMin) / logSpan : (v - min) / (max - min);
+        const kind = Math.max(0, Math.min(3, Math.round(ptype[i])));
+        color(t, RADAR_RAMPS[kind], swatch, 0);
+        r = br + alpha * (swatch[0] / 255 - br);
+        g = bg + alpha * (swatch[1] / 255 - bg);
+        b = bb + alpha * (swatch[2] / 255 - bb);
+      }
+      rgb[3 * i] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, r)))];
+      rgb[3 * i + 1] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, g)))];
+      rgb[3 * i + 2] = LINEAR[Math.round(255 * Math.min(1, Math.max(0, b)))];
+    }
+    viewer.updateColors(rgb);
+    renderRadarScale();
+    overlayLabel = `${OVERLAY_NAMES[settings.overlay]} (${min}–${max} ${overlay.unit}) · wind @ ${levelLabel(shownLevel())}`;
+    document.querySelector('.scaleRow').classList.remove('hidden');
+    uploaded = null;
+  }
+
   /*
    * The overlay is coloured on the GPU: the page sets the colour map and
    * uploads the field only when a new one arrives. Until the frame
@@ -774,7 +843,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   }
   function defaultPaletteFor(overlay) {
     if (overlay.field === 'temperature' && settings.tempScale === 'level') return 'spectrum';
-    return overlay.palette ?? (overlay.kind === 'clouds' ? 'cloud white' : overlay.kind === 'plumes' ? 'RGB plumes' : 'viridis');
+    return overlay.palette ?? (overlay.kind === 'clouds' ? 'cloud white' : overlay.kind === 'plumes' ? 'RGB plumes' : overlay.kind === 'radar' ? 'weather radar' : 'viridis');
   }
   const defaultScaleFor = (overlay) => (overlay.log ? 'log' : 'linear');
   const useLogScale = (overlay) => !!overlay.logRange && (settings.colorScale === 'log' || (settings.colorScale === 'auto' && !!overlay.log));
@@ -789,6 +858,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       return;
     }
     if (overlay.kind === 'plumes' && settings.palette === 'auto') { paintAerosolPlumes(); return; }
+    if (overlay.kind === 'radar' && settings.palette === 'auto') { paintPrecipRadar(overlay); return; }
     const values = overlayValues(overlay);
     if (!values) return;
     const contextArg = settings.view === 'ocean' ? shownDepth() : shownLevel();
@@ -938,10 +1008,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       image.data[4 * x + 3] = 255;
     }
     c.putImageData(image, 0, 0);
-    const ticks = document.getElementById('scaleTicks').children;
-    ticks[0].textContent = meta.ticks[0];
-    ticks[1].textContent = meta.ticks[1];
-    ticks[2].textContent = meta.ticks[2];
+    setScaleTicks(meta.ticks);
     const sliceNames = { hadley: 'Hadley / Ferrel / Polar', walker: 'Walker circulation', meridian: `Meridian ${Math.abs(settings.sectionLon)}°${settings.sectionLon >= 0 ? 'E' : 'W'}`, latitude: `Latitude ${Math.abs(settings.sectionLat)}°${settings.sectionLat >= 0 ? 'N' : 'S'}` };
     document.getElementById('data').textContent = `${sliceNames[settings.sectionSlice] ?? 'Cross-section'} · ${meta.title}`;
   }
@@ -1209,6 +1276,10 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     const overlay = settings.view === 'space' ? null : OVERLAYS[settings.overlay];
     const value = overlay ? valueAt(overlay, selected) : null;
     let text = value === null ? 'no overlay' : Number.isNaN(value) ? `${overlay.label}: —` : `${overlay.label}: ${value.toFixed(overlay.decimals ?? DECIMALS[overlay.unit] ?? 1)} ${overlay.unit}`.trim();
+    if (overlay && overlay.kind === 'radar' && value !== null && !Number.isNaN(value) && value >= 0.04 && latest.precipType && latest.precipType.length > selected) {
+      const kind = PRECIP_TYPE_NAMES[Math.max(0, Math.min(3, Math.round(latest.precipType[selected])))] ?? 'rain';
+      text = `${text} (${kind})`;
+    }
     if (overlay && overlay.kind === 'plumes' && value !== null && !Number.isNaN(value)) {
       const d = latest.dust && latest.dust.length > selected ? latest.dust[selected] : NaN;
       const s = latest.seaSalt && latest.seaSalt.length > selected ? latest.seaSalt[selected] : NaN;

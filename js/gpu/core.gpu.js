@@ -61,7 +61,7 @@ export function layoutFor(mesh, K, cumulusLayers = 0, momentumLayers = 0, orogra
   const stage = seq([['FLUX', KE], ['QV', KV], ['QE', KE], ['PHI', KC]]), closure = seq([['LAPA', KE], ['DIVS', KC], ['CURLS', KV], ['LAP1', 3 * KC]]);
   const D = { ...stage, ...closure, ...seq([['SCRATCH', Math.max(stage.total, closure.total)], ['PSD', (K + 1) * C], ['EXL', KC], ['EXM', KC], ['THV', KC], ['GEO', KC], ['PIV', V], ['DRAG', C], ['WIND', C], ['LNPI', C], ['DISS', KE], ['SPM', 2 * SPK * SPB], ['OMG', storeOmega ? KC : 0]]) };
   const PH = seq([['SFLUX', C], ['OFLUX', C], ['CAP', C], ['ADIF', C], ['MIX', KC], ['DEPTH', C], ['RAIN', C], ['ABS', C], ['OLR', C], ['SH', C], ['EVAP', C], ['INS', C], ['REFL', C], ['TAU', C], ['CONV', C], ['COND', C], ['SWDN', C], ['LAND', C], ['DRAG', C], ['SOIL', C], ['SNOW', C], ['CONC', C], ['RUNOFF', C], ['DISCHARGE', C], ['ICELOSS', C], ['VEG', C], ['SURF', C], ['DECK', C], ['DECKF', C], ['MLMSUB', C], ['MLMCOVER', C], ['MLMWATER', C], ['MLMENT', C], ['MLMH', C], ['MLMGATE', C], ['MLMTOP', C], ['ATMSW', C], ['CONVMEAN', C], ['CONDMEAN', C], ['STEPRAIN', C], ['ENTRAIN', C], ['BUOY', C], ['USTAR', C], ['STRAT', C], ['REGIME', C], ['MIXTOP', C], ['VRAD', C], ['CTCOOL', C], ['CLOUDK', C], ['LWH', KC], ['CUMF', C], ['CUTOP', C], ['CUCOVER', cumulusLayers * C], ['CUWATER', cumulusLayers * C], ['CUFALL', KC], ['CURESERVE', KC], ['CUFROZEN', KC], ['CURAIN', C], ['CUDEEP', C], ['CUBASE', C], ['CUSHALLOW', C], ['CUSNOW', C], ['MOMU', (momentumLayers + 1) * C], ['MOMK', momentumLayers * C], ['MOMD', (momentumLayers + 1) * C], ['MOMKD', momentumLayers * C], ['MOMS', C], ['ABSSUM', C], ['ATMSUM', C], ['OLRSUM', C], ['INSSUM', C], ['REFLSUM', C], ['ASRMEAN', C], ['OLRMEAN', C], ['ALBMEAN', C], ['ABSCLRSUM', C], ['OLRCLRSUM', C], ['SWCREMEAN', C], ['LWCREMEAN', C], ['SNOWALB', C], ['CANOPY', C], ['SEASONL', C], ['SEASONW', C], ['RAINMEAN', C], ['DEMAND', C], ['SOILC', C], ['LITTERM', C], ['DECAYM', C], ['SNOWFREEV', C], ['LWSFCSUM', C], ['HEATX', C], ['REFX', C], ['SDRAG', C], ['STRESS', E], ['STRESSOK', 1], ['GWE', K * waveCells], ['GWN', K * waveCells], ['XWIND', C], ['OSTD', C], ['OANI', C], ['OORI', C], ['OSLP', C], ['OBETA', orographyLayers * C], ['OWAVE', orographyLayers * C], ['ODIR', 3 * C], ['OBLOCK', C], ['OLAUNCH', C], ['OSTRESS', E], ['OFLT', C], ['TOFD', formLayers * C], ['FSTRESS', E], ['FOG', C], ['FOGMEAN', C], ['SUBTV', subcloudLayers * C], ['PEN', C], ['TRANS', C], ['MLMK', C], ['MLMM', C], ['DECKK', C], ['DECKFROM', C],...(countergradient ? [['CG', KC], ['CGH', C], ['CGW', C]] : []), ...(scalarMixing ? [['MIXH', KC]] : []), ...(heldRadiation ? HELD_RADIATION.map((name) => [name, name === 'RADP' ? 8 : name === 'RADSW' || name === 'RADDF' ? KC : C]) : []), ...(skin ? [['WARM', C], ['COOL', C]] : []), ...(lake ? [['LAKE', LAKE_SLOTS.length * C]] : []), ...(layered ? [['LYR', LAYERED_SLOTS * C]] : []), ...Array.from({ length: soilDeep }, (_, k) => [`SOILT${k + 2}`, C]), ...(aerosol ? [['AER', AEROSOL_FIELDS * C]] : []), ...(prognosticAerosol ? [['DUST', KC], ['SALT', KC], ['BIO', KC], ['SMOKE', KC]] : []), ...(cover ? [['COVERT', C], ['COVERG', C]] : []), ...(deep ? [['DEEP', C]] : []), ...(seaFlow ? [['UO', E]] : []), ...(brine ? [['BRINE', C]] : []), ...(soilGoal ? [['GOALFILL', 12 * C], ['GOALADD', C], ['GOALREM', C], ['GOALVEG', C], ['GOALTREE', C]] : []), ...(cloudIce ? [['CICE', KC]] : []), ['T2M', C], ...(iceWater ? [['WHEAT', C], ['CONDUCT', C], ['WET', C]] : []), ...(canopyInterception ? [['CANOPYW', C]] : []), ...(meltPonds ? [['PONDV', C], ['PONDL', C]] : []), ...(iceCategories > 1 ? [['CATA', iceCategories * C], ['CATV', iceCategories * C], ['CATS', iceCategories * C], ['CATT', iceCategories * C]] : []), ...(oceanBiology ? [['CHL', C]] : []), ...(marineDms ? [['DMS', KC], ['DMSTAU', C]] : [])]);
-  const FR = seq([['T', C], ['Z', C], ['RH', C], ['SPD', C], ['WIND', 3 * C], ['DP', C], ['WB', C], ['MI', C], ['W', C], ['WM', C], ['TPW', C], ['TCW', C], ['CLOW', C], ['CMID', C], ['CHIGH', C], ['CCU', C], ['CDECK', C], ['CTOP', C], ['CBASE', C], ['MSLP', C], ['TAU', 3 * C], ['RAIN', C], ['RUNOFF', C], ['RDONE', C], ['PART', REDUCED.length * groupsOf(C)]]);
+  const FR = seq([['T', C], ['Z', C], ['RH', C], ['SPD', C], ['WIND', 3 * C], ['DP', C], ['WB', C], ['MI', C], ['W', C], ['WM', C], ['TPW', C], ['TCW', C], ['CLOW', C], ['CMID', C], ['CHIGH', C], ['CCU', C], ['CDECK', C], ['CTOP', C], ['CBASE', C], ['MSLP', C], ['TAU', 3 * C], ['RAIN', C], ['PTYPE', C], ['RUNOFF', C], ['RDONE', C], ['PART', REDUCED.length * groupsOf(C)]]);
   return { C, E, V, K, KC, KE, KV, SPK, SPB, MI, MF, LV, S, D, PH, FR };
 }
 
@@ -391,6 +391,25 @@ const CLOUD_PATH: f32 = ${CLOUD_OPACITY_PATH}; const CLOUD_SEEN_OPACITY: f32 = $
   }
   let tb = IN[S_TH + (K - 1) * C + i] * exner0 * LV[L_CM + K - 1];
   OUT[FR_MSLP + i] = pi * exp(phis / (RGAS * (tb + 0.00325 * phis / GRAV)));
+  let qBot = IN[S_Q + (K - 1) * C + i];
+  let rhBot = min(1.5, qBot / qsat(tb, lowest));
+  let t2mVal = PH[PH_T2M + i];
+  let hasT2m = t2mVal > 100.0 && t2mVal < 400.0;
+  let tSfc = select(tb, t2mVal, hasT2m) - 273.15;
+  let twSfc = wetBulbC(tSfc, rhBot);
+  var tWarmAloft = select(-999.0, tb - 273.15, hasT2m);
+  for (var j = K - 2; j >= 0; j--) {
+    if (LV[L_SM + j] < 0.55) { break; }
+    let tj = IN[S_TH + j * C + i] * exner0 * LV[L_CM + j] - 273.15;
+    if (tj > tWarmAloft) { tWarmAloft = tj; }
+  }
+  var ptype = 0.0;
+  if (twSfc < 1.5) {
+    if (twSfc <= 0.0 && tWarmAloft >= 1.5) { ptype = 2.0; }
+    else if (twSfc > -0.5 || tWarmAloft >= 0.5) { ptype = 1.0; }
+    else { ptype = 3.0; }
+  }
+  OUT[FR_PTYPE + i] = ptype;
   if (P[3] > 0.5) {
     var massDivergence: array<f32, K>; var divergence: array<f32, K>;
     for (var j = 0; j < K; j++) { massDivergence[j] = 0.0; divergence[j] = 0.0; }
@@ -1519,7 +1538,7 @@ export async function createGpuCore(mesh, {
     temperature: ['FR', 'T', 1], height: ['FR', 'Z', 1], humidity: ['FR', 'RH', 1], speed: ['FR', 'SPD', 1], wind: ['FR', 'WIND', 3],
     dewPoint: ['FR', 'DP', 1], wetBulb: ['FR', 'WB', 1], misery: ['FR', 'MI', 1], vertical: ['FR', 'WM', 1],
     water: ['FR', 'TPW', 1], cloud: ['FR', 'TCW', 1], cloudLow: ['FR', 'CLOW', 1], cloudMid: ['FR', 'CMID', 1], cloudHigh: ['FR', 'CHIGH', 1], cloudCumulus: ['FR', 'CCU', 1], cloudDeck: ['FR', 'CDECK', 1], cloudTop: ['FR', 'CTOP', 1], cloudBase: ['FR', 'CBASE', 1],
-    mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
+    mslp: ['FR', 'MSLP', 1], rain: ['FR', 'RAIN', 1], precipType: ['FR', 'PTYPE', 1], ps: ['S', 'PI', 1], ice: ['S', 'ICE', 1],
     albedo: ['PH', 'ADIF', 1], shortwave: ['PH', 'SWDN', 1], longwave: ['PH', 'OLR', 1], soil: ['PH', 'SOIL', 1], snow: ['PH', 'SNOW', 1], vegetation: ['PH', 'VEG', 1],
     concentration: ['PH', 'CONC', 1], surfaceT: ['S', 'TS', 1], precipitation: ['PH', 'STEPRAIN', 1], latentHeat: ['PH', 'EVAP', 1], sensibleHeat: ['PH', 'SH', 1], t2m: ['PH', 'T2M', 1],
     dust: ['PH', 'AER', 1], seaSalt: ['PH', 'AER', 1], smoke: ['PH', 'AER', 1], dms: ['PH', 'AER', 1], aerosol: ['PH', 'AER', 1], inp: ['PH', 'AER', 1], ccn: ['PH', 'AER', 1], dropletRadius: ['PH', 'AER', 1],

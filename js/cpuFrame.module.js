@@ -1,7 +1,7 @@
 import { cellVector } from './dynamics/operators.module.js';
 import { levelFields, dewPoint, wetBulb, miseryIndex, verticalVelocity, smoothCells } from './levels.module.js';
 import { LEVEL_FIELDS, OCEAN_FIELDS, CLOUD_TYPES, VERTICAL_MEMORY, SURFACE_UPWELLING_DEPTH } from './frames.module.js';
-import { LATENT_HEAT } from './physics/moist.module.js';
+import { LATENT_HEAT, saturationHumidity } from './physics/moist.module.js';
 import { MELT_PONDS, MELT_PONDS_V2 } from './physics/ice.module.js';
 import { AEROSOL_FIELD, AEROSOL_PHASE_SCALE, PROGNOSTIC_PHASE_SCALE, aerosolComponents } from './aerosol.module.js';
 
@@ -62,6 +62,35 @@ export function cpuFrameFields(model, { level = 'surface', depth = 'surface', fi
     if (want.has('cloudBase')) out.cloudBase = heights.base;
   }
   if (rain && want.has('rain')) out.rain = Float32Array.from(rain);
+  if (want.has('precipType')) {
+    const { K, sigmaMid, exnerLayer } = core.diagnostics;
+    const t2m = model.exchange && model.exchange.temperature2m ? model.exchange.temperature2m : null;
+    const outType = new Float32Array(C);
+    const bot = (K - 1) * C;
+    for (let i = 0; i < C; i++) {
+      const tb = theta[bot + i] * exnerLayer[bot + i];
+      const lowest = pi[i] * sigmaMid[K - 1];
+      const rhBot = Math.min(1.5, q[bot + i] / saturationHumidity(tb, lowest));
+      const t2mVal = t2m ? t2m[i] : NaN;
+      const hasT2m = t2mVal > 100 && t2mVal < 400;
+      const tSfc = (hasT2m ? t2mVal : tb) - FREEZING;
+      const twSfc = wetBulb(tSfc, rhBot);
+      let tWarmAloft = hasT2m ? tb - FREEZING : -999;
+      for (let j = K - 2; j >= 0; j--) {
+        if (sigmaMid[j] < 0.55) break;
+        const tj = theta[j * C + i] * exnerLayer[j * C + i] - FREEZING;
+        if (tj > tWarmAloft) tWarmAloft = tj;
+      }
+      let ptype = 0;
+      if (twSfc < 1.5) {
+        if (twSfc <= 0 && tWarmAloft >= 1.5) ptype = 2;
+        else if (twSfc > -0.5 || tWarmAloft >= 0.5) ptype = 1;
+        else ptype = 3;
+      }
+      outType[i] = ptype;
+    }
+    out.precipType = outType;
+  }
   if (want.has('ice')) out.ice = Float32Array.from(iceField);
   if (want.has('concentration')) out.concentration = Float32Array.from(model.seaIce.concentration);
   if (want.has('meltPond')) {
