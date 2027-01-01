@@ -434,6 +434,8 @@ const NOTES = new Map(VIEW_NOTES);
 export default function runClimate({ N = null, from = null, levels = null, workers = 1, engine = 'cpu', paused = false, land = true, topography = null, climatology = null, terrain = true, settings: overrides = {}, view = null, pace = true, auto = false, defaults = {}, seasonal = [] } = {}) {
   const settings = loadSettings();
   applyOverrides(settings, overrides);
+  const isMobile = isMobileBrowser(navigator);
+  const maxN = isMobile ? MOBILE_MAX_N : DESKTOP_MAX_N;
   const panel = document.getElementById('panel');
   const overlayNote = document.createElement('div');
   overlayNote.className = 'overlayNote';
@@ -1291,7 +1293,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
         riverNet = riverFlow = riverCellArea = null;
       }
       slopesUploaded = false;
-      if (settings.view !== 'space' && !overlayAvailable(settings.overlay)) {
+      if (settings.view !== 'space' && settings.view !== 'section' && !overlayAvailable(settings.overlay)) {
         settings.overlay = MODE_DEFAULT_OVERLAY[settings.view];
         saveSettings(settings);
         subscribe();
@@ -1316,8 +1318,6 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   subscribed = JSON.stringify(subscription());
   const topographyUrl = topography ? new URL(topography, location.href).href : null, threads = crossOriginIsolated ? workers : 1;
   const climatologyUrl = climatology === 'off' ? false : climatology ? new URL(climatology, location.href).href : null;
-  const isMobile = isMobileBrowser(navigator);
-  const maxN = isMobile ? MOBILE_MAX_N : DESKTOP_MAX_N;
   let currentRunUrl = from ? new URL(from, location.href).href : null;
   const begin = (choice = auto ? { N: maxN } : {}) => {
     const run = (auto && choice.N && Object.keys(defaults).length && defaultRunFor(choice.N, defaults)) || from;
