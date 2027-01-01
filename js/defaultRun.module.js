@@ -3,13 +3,13 @@
  * resolution. A chosen or given resolution starts from defaultRunFor(N),
  * regridded when no run is saved at that resolution.
  */
-export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day18615.parts.json', 64: 'runs/w464_day3285.parts.json' };
+export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day19345.parts.json', 64: 'runs/w464_day3285.parts.json' };
 export const SEASONAL_RUNS = {
   128: [
-    { season: 'Spring', label: 'Northern spring equinox (Y28)', file: 'runs/w4128_day18615.parts.json' },
-    { season: 'Summer', label: 'Northern summer solstice (Y28)', file: 'runs/w4128_day18706.parts.json' },
-    { season: 'Autumn', label: 'Northern autumn equinox (Y28)', file: 'runs/w4128_day18798.parts.json' },
-    { season: 'Winter', label: 'Northern winter solstice (Y28)', file: 'runs/w4128_day18889.parts.json' },
+    { season: 'Spring', label: 'Northern spring equinox (Y29 · GW)', file: 'runs/w4128_day19345.parts.json' },
+    { season: 'Summer', label: 'Northern summer solstice (Y29 · GW)', file: 'runs/w4128_day19071.parts.json' },
+    { season: 'Autumn', label: 'Northern autumn equinox (Y29 · GW)', file: 'runs/w4128_day19163.parts.json' },
+    { season: 'Winter', label: 'Northern winter solstice (Y29 · GW)', file: 'runs/w4128_day19254.parts.json' },
   ],
   64: [
     { season: 'Spring', label: 'Northern spring equinox (Y9 · GW)', file: 'runs/w464_day3285.parts.json' },
