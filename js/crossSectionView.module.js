@@ -211,6 +211,203 @@ function drawContours(ctx, data, nBins, nRows, xAt, yAt, levels, styleFn, period
   }
 }
 
+function createDensityParticles({ density = 0.014, size = 1.65, opacity = 0.72, fadeIn = 0.5, fadeOut = 0.5, bin = 28, fine = 7, sparse = 0.45, crowded = 1.35, crowding = 4, maximum = 12000, rgb = [255, 255, 255] } = {}) {
+  const px = new Float32Array(maximum);
+  const py = new Float32Array(maximum);
+  const born = new Float64Array(maximum);
+  const dying = new Float64Array(maximum);
+  const active = new Int32Array(maximum);
+  const slotOf = new Int32Array(maximum);
+  const free = new Int32Array(maximum);
+  const per = Math.round(bin / fine);
+  const crowd = Math.max(3, Math.ceil(crowding * density * fine * fine));
+  const buckets = 8;
+  const alphas = Array.from({ length: buckets }, (_, b) => `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${(opacity * (b + 1) / buckets).toFixed(3)})`);
+  const retiring = [];
+  const cells = [];
+
+  let count = 0, freeCount = 0;
+  let rectW = 0, rectH = 0;
+  let cols = 0, rows = 0, fcols = 0, frows = 0;
+  let counts = null, coverage = null, fineCounts = null, fineSeen = null;
+  let coverageDirty = true;
+
+  function reset() {
+    count = 0;
+    freeCount = maximum;
+    for (let i = 0; i < maximum; i++) free[i] = maximum - 1 - i;
+    coverageDirty = true;
+  }
+  reset();
+
+  function add(nx, ny, now) {
+    if (freeCount === 0) return;
+    const n = free[--freeCount];
+    px[n] = nx;
+    py[n] = ny;
+    born[n] = now;
+    dying[n] = 0;
+    slotOf[n] = count;
+    active[count++] = n;
+  }
+
+  function remove(n) {
+    const a = slotOf[n], last = active[--count];
+    active[a] = last;
+    slotOf[last] = a;
+    free[freeCount++] = n;
+  }
+
+  function retire(n, now) {
+    if (!dying[n]) dying[n] = now;
+  }
+
+  function ensureGrid(w, h) {
+    const rw = Math.max(1, Math.round(w)), rh = Math.max(1, Math.round(h));
+    if (rw === rectW && rh === rectH && counts) return;
+    rectW = rw;
+    rectH = rh;
+    cols = Math.max(1, Math.ceil(rw / bin));
+    rows = Math.max(1, Math.ceil(rh / bin));
+    fcols = cols * per;
+    frows = rows * per;
+    counts = new Int32Array(cols * rows);
+    coverage = new Float32Array(cols * rows);
+    fineCounts = new Int32Array(fcols * frows);
+    fineSeen = new Int32Array(fcols * frows);
+    coverageDirty = true;
+  }
+
+  function measureCoverage(admit) {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        let hits = 0;
+        for (let k = 0; k < 4; k++) {
+          const sx = Math.min(rectW - 0.5, (c + (k & 1 ? 0.85 : 0.15)) * bin);
+          const sy = Math.min(rectH - 0.5, (r + (k & 2 ? 0.85 : 0.15)) * bin);
+          if (admit(sx / rectW, sy / rectH)) hits++;
+        }
+        coverage[r * cols + c] = hits / 4;
+      }
+    }
+    coverageDirty = false;
+  }
+
+  function markCoverageDirty() { coverageDirty = true; }
+
+  function stepAndDraw(ctx, rect, now, dtSec, { velocity, admit, periodicX }) {
+    if (!(rect.w > 1 && rect.h > 1)) return;
+    ensureGrid(rect.w, rect.h);
+    if (coverageDirty) measureCoverage(admit);
+
+    const paths = Array.from({ length: buckets }, () => new Path2D());
+    counts.fill(0);
+    fineCounts.fill(0);
+    retiring.length = 0;
+
+    for (let a = 0; a < count; a++) {
+      const n = active[a];
+      const fading = dying[n] ? 1 - (now - dying[n]) / (1000 * fadeOut) : 1;
+      if (fading <= 0) { retiring.push(n); continue; }
+
+      let nx = px[n], ny = py[n];
+      const v1 = velocity(nx, ny);
+      if (!v1) {
+        retire(n, now);
+      } else {
+        const midX = periodicX ? (nx + 0.5 * v1[0] * dtSec + 1) % 1 : nx + 0.5 * v1[0] * dtSec;
+        const midY = ny + 0.5 * v1[1] * dtSec;
+        const v2 = velocity(midX, midY) ?? v1;
+        nx += v2[0] * dtSec;
+        ny += v2[1] * dtSec;
+        if (periodicX) {
+          if (nx < 0) nx += 1;
+          if (nx >= 1) nx -= 1;
+        }
+        if (nx < 0 || nx >= 1 || ny < 0 || ny >= 1 || !admit(nx, ny)) {
+          retire(n, now);
+          nx = Math.max(0.001, Math.min(0.999, nx));
+          ny = Math.max(0.001, Math.min(0.999, ny));
+        }
+      }
+      px[n] = nx;
+      py[n] = ny;
+
+      const sx = nx * rect.w, sy = ny * rect.h;
+      const c = Math.min(cols - 1, Math.max(0, (sx / bin) | 0));
+      const r = Math.min(rows - 1, Math.max(0, (sy / bin) | 0));
+      if (!dying[n]) {
+        counts[r * cols + c]++;
+        const fc = Math.min(fcols - 1, Math.max(0, (sx / fine) | 0));
+        const fr = Math.min(frows - 1, Math.max(0, (sy / fine) | 0));
+        const f = fr * fcols + fc;
+        fineCounts[f]++;
+        fineSeen[f] = n;
+      }
+
+      const ageAlpha = Math.min(1, (now - born[n]) / (1000 * fadeIn));
+      const bucket = Math.min(buckets - 1, Math.max(0, Math.floor(buckets * fading * ageAlpha)));
+      paths[bucket].rect(rect.x + sx - size * 0.5, rect.y + sy - size * 0.5, size, size);
+    }
+
+    for (const n of retiring) remove(n);
+    for (let f = 0; f < fineCounts.length; f++) if (fineCounts[f] >= crowd) retire(fineSeen[f], now);
+
+    let budget = 600;
+    const area = bin * bin;
+    for (let b = 0; b < counts.length && budget > 0; b++) {
+      const target = density * area * coverage[b];
+      if (target < 0.4) continue;
+      const c = b % cols, r = (b - c) / cols;
+      if (counts[b] > target * crowded) {
+        let densest = -1, most = 0;
+        for (let j = 0; j < per; j++) {
+          for (let i = 0; i < per; i++) {
+            const f = (r * per + j) * fcols + c * per + i;
+            if (fineCounts[f] > most) { most = fineCounts[f]; densest = f; }
+          }
+        }
+        if (densest >= 0) retire(fineSeen[densest], now);
+        continue;
+      }
+      if (counts[b] >= target * sparse) continue;
+      cells.length = 0;
+      let fewest = Infinity;
+      for (let j = 0; j < per; j++) {
+        for (let i = 0; i < per; i++) {
+          const f = (r * per + j) * fcols + c * per + i;
+          if (fineCounts[f] < fewest) { fewest = fineCounts[f]; cells.length = 0; }
+          if (fineCounts[f] === fewest) cells.push(f);
+        }
+      }
+      for (let wanted = Math.min(4, Math.ceil(target * sparse - counts[b])); wanted > 0 && budget > 0 && cells.length; wanted--) {
+        const pick = Math.floor(Math.random() * cells.length), f = cells[pick];
+        cells[pick] = cells[cells.length - 1];
+        cells.length--;
+        const sx = ((f % fcols) + Math.random()) * fine;
+        const sy = (Math.floor(f / fcols) + Math.random()) * fine;
+        if (sx >= rect.w || sy >= rect.h) continue;
+        const nx = sx / rect.w, ny = sy / rect.h;
+        if (!admit(nx, ny)) continue;
+        add(nx, ny, now);
+        budget--;
+      }
+    }
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rect.x, rect.y, rect.w, rect.h);
+    ctx.clip();
+    for (let b = 0; b < buckets; b++) {
+      ctx.fillStyle = alphas[b];
+      ctx.fill(paths[b]);
+    }
+    ctx.restore();
+  }
+
+  return { stepAndDraw, reset, markCoverageDirty };
+}
+
 export function createCrossSectionView(container, { onHover = null, onSelectSlice = null } = {}) {
   const canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;';
@@ -227,6 +424,7 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
   let width = 1, height = 1, dpr = 1;
   let visible = false;
   let section = null;
+  let oceanW = null;
   let options = { field: 'psi', oceanField: 'temp', flow: 'particles', contours: true, ocean: true };
   let layout = null;
   let bgDirty = true;
@@ -235,34 +433,10 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
   let miniDrag = null;
   let animId = null;
   let lastAnim = 0;
+  let lastSliceKey = '';
 
-  const ATMOS_PARTICLES = 680;
-  const OCEAN_PARTICLES = 220;
-  const aParts = [];
-  const oParts = [];
-
-  function spawnAtmos(p = {}) {
-    p.nx = 0.01 + Math.random() * 0.98;
-    p.ny = 0.06 + Math.random() * 0.92;
-    p.age = Math.random() * 90;
-    p.ttl = 60 + Math.random() * 80;
-    p.px = p.nx;
-    p.py = p.ny;
-    return p;
-  }
-
-  function spawnOcean(p = {}) {
-    p.nx = Math.random();
-    p.nz = 0.03 + Math.random() * 0.92;
-    p.age = Math.random() * 70;
-    p.ttl = 45 + Math.random() * 65;
-    p.px = p.nx;
-    p.pz = p.nz;
-    return p;
-  }
-
-  for (let i = 0; i < ATMOS_PARTICLES; i++) aParts.push(spawnAtmos());
-  for (let i = 0; i < OCEAN_PARTICLES; i++) oParts.push(spawnOcean());
+  const atmosParticles = createDensityParticles({ density: 0.014, size: 1.7, opacity: 0.72, rgb: [255, 252, 240] });
+  const oceanParticles = createDensityParticles({ density: 0.016, size: 1.85, opacity: 0.78, rgb: [230, 248, 255] });
 
   function psiScale(sec) {
     if (!sec) return 120;
@@ -301,9 +475,38 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
     const spanY = Math.max(1e-4, yD - yU);
     const dPsiDx = (pR - pL) / spanX;
     const dPsiDy = (pD - pU) / spanY;
-    const vx = dPsiDy / scalePsi;
-    const vy = -dPsiDx / scalePsi;
-    return [vx, vy];
+    return [dPsiDy / scalePsi, -dPsiDx / scalePsi];
+  }
+
+  function buildOceanVertical(sec) {
+    const oc = sec?.ocean;
+    if (!oc) return null;
+    const { nBins, nZ } = sec;
+    const periodicX = sec.spec.kind === 'walker' || sec.spec.kind === 'latitude';
+    const velArr = periodicX ? oc.u : oc.v;
+    const wGrid = new Float32Array(nBins * nZ);
+    const depths = oc.depths;
+    for (let b = 0; b < nBins; b++) {
+      const bL = b > 0 ? b - 1 : (periodicX ? nBins - 1 : 0);
+      const bR = b < nBins - 1 ? b + 1 : (periodicX ? 0 : nBins - 1);
+      const spanB = (bR === bL ? 1 : (b === 0 || b === nBins - 1) && !periodicX ? 1 : 2);
+      let wAcc = 0;
+      for (let z = 0; z < nZ; z++) {
+        const uL = velArr[z * nBins + bL];
+        const uR = velArr[z * nBins + bR];
+        const dz = z === 0 ? depths[0] : depths[z] - depths[z - 1];
+        if (Number.isFinite(uL) && Number.isFinite(uR)) {
+          const duDx = (uR - uL) / spanB;
+          wAcc -= duDx * (dz / Z_MAX);
+        }
+        wGrid[z * nBins + b] = wAcc;
+      }
+      const taper = wGrid[(nZ - 1) * nBins + b];
+      for (let z = 0; z < nZ; z++) {
+        wGrid[z * nBins + b] -= taper * (depths[z] / Z_MAX);
+      }
+    }
+    return wGrid;
   }
 
   function computeLayout() {
@@ -344,6 +547,8 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
     bgCanvas.width = canvas.width;
     bgCanvas.height = canvas.height;
     layout = computeLayout();
+    atmosParticles.markCoverageDirty();
+    oceanParticles.markCoverageDirty();
     bgDirty = true;
   }
 
@@ -848,68 +1053,6 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
     bgCtx.restore();
   }
 
-  function stepParticles(dtSec) {
-    if (!section || !layout || options.flow !== 'particles') return;
-    const { nBins, nZ } = section;
-    const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
-    const scalePsi = psiScale(section);
-    const baseRate = 0.035;
-
-    for (const p of aParts) {
-      p.px = p.nx;
-      p.py = p.ny;
-      p.age += dtSec * 28;
-      if (p.age > p.ttl) { spawnAtmos(p); continue; }
-      const v1 = contourTangent(section, p.nx, p.ny, periodicX, scalePsi);
-      if (!v1) { spawnAtmos(p); continue; }
-      const mag1 = Math.hypot(v1[0], v1[1]);
-      if (mag1 < 0.04) { spawnAtmos(p); continue; }
-      const gain1 = (baseRate * Math.min(2.6, Math.pow(mag1, 0.55))) / mag1;
-      const midX = periodicX ? (p.nx + 0.5 * v1[0] * gain1 * dtSec + 1) % 1 : p.nx + 0.5 * v1[0] * gain1 * dtSec;
-      const midY = p.ny + 0.5 * v1[1] * gain1 * dtSec;
-      const v2 = contourTangent(section, midX, midY, periodicX, scalePsi) ?? v1;
-      const mag2 = Math.hypot(v2[0], v2[1]);
-      if (mag2 < 0.04) { spawnAtmos(p); continue; }
-      const gain2 = (baseRate * Math.min(2.6, Math.pow(mag2, 0.55))) / mag2;
-      p.nx += v2[0] * gain2 * dtSec;
-      p.ny += v2[1] * gain2 * dtSec;
-      if (periodicX) {
-        if (p.nx < 0) { p.nx += 1; p.px = p.nx; }
-        if (p.nx >= 1) { p.nx -= 1; p.px = p.nx; }
-      } else if (p.nx < 0.005 || p.nx > 0.995) {
-        spawnAtmos(p);
-        continue;
-      }
-      if (p.ny < 0.02 || p.ny > 0.99 || !Number.isFinite(psiAtNorm(section, p.nx, p.ny, periodicX))) spawnAtmos(p);
-    }
-
-    if (layout.ocean && section.ocean) {
-      const oc = section.ocean;
-      const xSpanM = (periodicX ? 2 * Math.PI : Math.PI) * 6.371e6;
-      const oScale = 2.8e5;
-      for (const p of oParts) {
-        p.px = p.nx;
-        p.pz = p.nz;
-        p.age += dtSec * 30;
-        if (p.age > p.ttl) { spawnOcean(p); continue; }
-        const bx = p.nx * (periodicX ? nBins : nBins - 1);
-        const frac = sampleGrid(oc.oceanFraction, nBins, 1, bx, 0, periodicX);
-        if (!Number.isFinite(frac) || frac < 0.08) { spawnOcean(p); continue; }
-        const z = p.nz * Z_MAX;
-        const ry = rowIndexForDepth(oc.depths, z);
-        const vel = periodicX ? sampleGrid(oc.u, nBins, nZ, bx, ry, periodicX) : sampleGrid(oc.v, nBins, nZ, bx, ry, periodicX);
-        if (!Number.isFinite(vel) || Math.abs(vel) < 0.005) { spawnOcean(p); continue; }
-        p.nx += (vel / xSpanM) * oScale * dtSec;
-        if (periodicX) {
-          if (p.nx < 0) { p.nx += 1; p.px = p.nx; }
-          if (p.nx >= 1) { p.nx -= 1; p.px = p.nx; }
-        } else if (p.nx < 0.005 || p.nx > 0.995) {
-          spawnOcean(p);
-        }
-      }
-    }
-  }
-
   function drawFrame(now) {
     if (!visible) { animId = null; return; }
     animId = requestAnimationFrame(drawFrame);
@@ -921,55 +1064,55 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     if (section && layout && options.flow === 'particles') {
-      stepParticles(dtSec);
       const { atmos, ocean } = layout;
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(atmos.x, atmos.y, atmos.w, atmos.h);
-      ctx.clip();
-      ctx.lineCap = 'round';
-      for (const p of aParts) {
-        if (Math.abs(p.nx - p.px) > 0.25) continue;
-        const life = Math.sin(Math.PI * Math.min(1, p.age / p.ttl));
-        const x0 = atmos.x + p.px * atmos.w, y0 = atmos.y + p.py * atmos.h;
-        const x1 = atmos.x + p.nx * atmos.w, y1 = atmos.y + p.ny * atmos.h;
-        const dx = x1 - x0, dy = y1 - y0;
-        const d = Math.hypot(dx, dy);
-        if (d < 0.08) continue;
-        const stretch = Math.min(18, Math.max(4, d * 6)) / d;
-        ctx.strokeStyle = `rgba(255, 250, 232, ${(0.22 + 0.68 * life).toFixed(2)})`;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(x1 - dx * stretch, y1 - dy * stretch);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-      }
-      ctx.restore();
+      const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
+      const scalePsi = psiScale(section);
+      const aSpeed = 0.028;
+
+      atmosParticles.stepAndDraw(ctx, atmos, now, dtSec, {
+        periodicX,
+        admit: (nx, ny) => ny >= 0.02 && ny <= 0.99 && Number.isFinite(psiAtNorm(section, nx, ny, periodicX)),
+        velocity: (nx, ny) => {
+          const t = contourTangent(section, nx, ny, periodicX, scalePsi);
+          if (!t) return null;
+          const mag = Math.hypot(t[0], t[1]);
+          if (mag < 1e-4) return [0, 0];
+          const gain = (aSpeed * Math.min(2.6, Math.pow(mag, 0.55))) / mag;
+          return [t[0] * gain, t[1] * gain];
+        },
+      });
 
       if (ocean && section.ocean) {
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(ocean.x, ocean.y, ocean.w, ocean.h);
-        ctx.clip();
-        ctx.lineCap = 'round';
-        for (const p of oParts) {
-          if (Math.abs(p.nx - p.px) > 0.25) continue;
-          const life = Math.sin(Math.PI * Math.min(1, p.age / p.ttl));
-          const x0 = ocean.x + p.px * ocean.w, y = ocean.y + p.pz * ocean.h;
-          const x1 = ocean.x + p.nx * ocean.w;
-          const dx = x1 - x0;
-          if (Math.abs(dx) < 0.05) continue;
-          const stretch = Math.min(14, Math.max(4, Math.abs(dx) * 6)) / Math.abs(dx);
-          ctx.strokeStyle = dx > 0
-            ? `rgba(255, 224, 150, ${(0.22 + 0.68 * life).toFixed(2)})`
-            : `rgba(170, 232, 255, ${(0.22 + 0.68 * life).toFixed(2)})`;
-          ctx.lineWidth = 1.7;
-          ctx.beginPath();
-          ctx.moveTo(x1 - dx * stretch, y);
-          ctx.lineTo(x1, y);
-          ctx.stroke();
-        }
-        ctx.restore();
+        const oc = section.ocean;
+        const { nBins, nZ } = section;
+        const velArr = periodicX ? oc.u : oc.v;
+        const pxPerSecPerMs = 75;
+        const vxScale = pxPerSecPerMs / Math.max(120, ocean.w);
+        const vzScale = 0.22;
+
+        oceanParticles.stepAndDraw(ctx, ocean, now, dtSec, {
+          periodicX,
+          admit: (nx, nz) => {
+            if (nz < 0.01 || nz > 0.99) return false;
+            const bx = nx * (periodicX ? nBins : nBins - 1);
+            const frac = sampleGrid(oc.oceanFraction, nBins, 1, bx, 0, periodicX);
+            if (!Number.isFinite(frac) || frac < 0.08) return false;
+            const bedD = sampleGrid(oc.bed, nBins, 1, bx, 0, periodicX);
+            if (Number.isFinite(bedD) && nz * Z_MAX > bedD) return false;
+            const ry = rowIndexForDepth(oc.depths, nz * Z_MAX);
+            return Number.isFinite(sampleGrid(velArr, nBins, nZ, bx, ry, periodicX));
+          },
+          velocity: (nx, nz) => {
+            const bx = nx * (periodicX ? nBins : nBins - 1);
+            const ry = rowIndexForDepth(oc.depths, nz * Z_MAX);
+            const uVal = sampleGrid(velArr, nBins, nZ, bx, ry, periodicX);
+            if (!Number.isFinite(uVal)) return null;
+            const wVal = oceanW ? sampleGrid(oceanW, nBins, nZ, bx, ry, periodicX) : 0;
+            const vx = Math.max(-0.18, Math.min(0.18, uVal * vxScale));
+            const vz = Number.isFinite(wVal) ? Math.max(-0.14, Math.min(0.14, wVal * vzScale)) : 0;
+            return [vx, vz];
+          },
+        });
       }
     }
 
@@ -1159,11 +1302,27 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
 
   function setData(next) {
     section = next;
+    oceanW = buildOceanVertical(next);
+    const key = next ? `${next.spec.kind}:${next.spec.lon}:${next.spec.lat}:${next.ocean ? 1 : 0}` : '';
+    if (key !== lastSliceKey) {
+      lastSliceKey = key;
+      atmosParticles.reset();
+      oceanParticles.reset();
+    } else {
+      atmosParticles.markCoverageDirty();
+      oceanParticles.markCoverageDirty();
+    }
     bgDirty = true;
   }
 
   function setOptions(next) {
+    const prevFlow = options.flow;
+    const prevOcean = options.ocean;
     options = { ...options, ...next };
+    if (prevFlow !== options.flow || prevOcean !== options.ocean) {
+      atmosParticles.reset();
+      oceanParticles.reset();
+    }
     layout = computeLayout();
     bgDirty = true;
   }
