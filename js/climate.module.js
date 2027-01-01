@@ -1,13 +1,13 @@
 import { Grid } from "./grid.module.js";
 import { initUnifiedViewer } from "./unifiedViewer.module.js";
 import { createWindParticles } from "./windParticles.module.js";
-import { fetchState, stateName, decodeState, encodeState, listedStates, stateDay, groupArrays } from './stateFile.module.js';
+import { stateName, decodeState, encodeState, listedStates, stateDay, groupArrays } from './stateFile.module.js';
 import { seasonPhrase } from "./levels.module.js";
 import { sigmaInterfaces } from "./dynamics/sigmaCore.module.js";
 import { HYBRID_LAYERS } from "./ocean/column.module.js";
 import { sunDirection, orbitOf, DAY, YEAR } from "./physics/radiation.module.js";
 import { createDisplayClock } from "./displayClock.module.js";
-import { listSnapshots, saveSnapshot, getSnapshot, renameSnapshot, deleteSnapshot, cloneSnapshot, listRuns, deleteRun, runStore, messageState, toSnapshot, restoreMessage, exportState } from "./snapshots.module.js";
+import { listSnapshots, saveSnapshot, getSnapshot, renameSnapshot, deleteSnapshot, cloneSnapshot, listRuns, deleteRun, messageState, toSnapshot, restoreMessage, exportState } from "./snapshots.module.js";
 import { Stats } from "./stats.module.js";
 import { pickDevice, isMobileBrowser, probeN, PROBE_VERSION, DESKTOP_MAX_N, MOBILE_MAX_N } from "./deviceChoice.module.js";
 import { defaultRunFor } from "./defaultRun.module.js";
@@ -1223,10 +1223,13 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   subscribed = JSON.stringify(subscription());
   const topographyUrl = topography ? new URL(topography, location.href).href : null, threads = crossOriginIsolated ? workers : 1;
   const climatologyUrl = climatology === 'off' ? false : climatology ? new URL(climatology, location.href).href : null;
-  const maxN = isMobileBrowser(navigator) ? MOBILE_MAX_N : DESKTOP_MAX_N;
+  const isMobile = isMobileBrowser(navigator);
+  const maxN = isMobile ? MOBILE_MAX_N : DESKTOP_MAX_N;
+  let currentRunUrl = from ? new URL(from, location.href).href : null;
   const begin = (choice = auto ? { N: maxN } : {}) => {
     const run = (auto && choice.N && Object.keys(defaults).length && defaultRunFor(choice.N, defaults)) || from;
-    worker.postMessage({ type: 'start', N: choice.N ?? N, from: run ? new URL(run, location.href).href : null, levels, workers: threads, engine: choice.engine ?? engine, paused: !running, subscription: JSON.parse(subscribed), land, terrain, topography: topographyUrl, climatology: climatologyUrl });
+    currentRunUrl = run ? new URL(run, location.href).href : null;
+    worker.postMessage({ type: 'start', N: choice.N ?? N, from: currentRunUrl, levels, workers: threads, engine: choice.engine ?? engine, paused: !running, mobile: isMobile, subscription: JSON.parse(subscribed), land, terrain, topography: topographyUrl, climatology: climatologyUrl });
   };
   const PROBE_TIMEOUT = 120000;
   let deviceChoice = null, probed = null;
@@ -1277,8 +1280,60 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     for (const [text, handler] of buttons) { const b = document.createElement('button'); b.className = 'flat'; b.textContent = text; b.addEventListener('click', handler); li.append(b); }
     return li;
   };
-  async function refreshSnapshots() {
-    const list = await listSnapshots();
+  function selectSnapshotTab(name) {
+    for (const button of document.querySelectorAll('#snapshotModal .tabs button[data-tab]')) button.classList.toggle('selected', button.dataset.tab === name);
+    for (const section of document.querySelectorAll('#snapshotModal .tab[data-tab]')) section.classList.toggle('hidden', section.dataset.tab !== name);
+  }
+  function runResolution(name) {
+    const m = name.match(/(\d+)_day\d+/);
+    return m ? Number(m[1]) : null;
+  }
+  function loadBuiltin(entry) {
+    running = false;
+    haltedAt = haltedReason = null;
+    clock.length = 0;
+    currentRunUrl = entry.url;
+    closeModals();
+    scheduleUrl();
+    render();
+    document.getElementById('date').textContent = `loading ${entry.name}…`;
+    const progress = document.getElementById('progress');
+    progress.classList.add('visible');
+    document.getElementById('progressBar').style.width = '0%';
+    document.getElementById('progressText').textContent = `loading ${entry.name}…`;
+    worker.postMessage({ type: 'load', from: entry.url, paused: true, mobile: isMobile });
+  }
+  function renderSeasonButtons() {
+    const href = (file) => new URL(file, location.href).href;
+    const activeSeasons = Array.isArray(seasonal) ? seasonal : (seasonal?.[maxN] ?? seasonal?.[String(maxN)] ?? seasonal?.[128] ?? seasonal?.['128'] ?? Object.values(seasonal ?? {})[0] ?? []);
+    const seasonBox = document.getElementById('seasonActions');
+    if (!seasonBox) return activeSeasons;
+    if (activeSeasons.length) {
+      const seg = document.createElement('div');
+      seg.className = 'segmented';
+      for (const s of activeSeasons) {
+        const url = href(s.file);
+        const entry = { file: s.file, url, name: stateName(s.file.replace(/.*\//, '')) };
+        const btn = document.createElement('button');
+        btn.textContent = s.season;
+        btn.title = `${s.label} (N=${maxN})`;
+        if (currentRunUrl && currentRunUrl === url) btn.classList.add('selected');
+        btn.addEventListener('click', () => loadBuiltin(entry));
+        seg.append(btn);
+      }
+      seasonBox.replaceChildren(seg);
+      seasonBox.style.display = '';
+    } else {
+      seasonBox.replaceChildren();
+      seasonBox.style.display = 'none';
+    }
+    return activeSeasons;
+  }
+  async function refreshSnapshots({ pickTab = false } = {}) {
+    renderSeasonButtons();
+    if (pickTab) selectSnapshotTab('builtin');
+    const list = await listSnapshots().catch(() => []);
+    if (pickTab && list.length) selectSnapshotTab('local');
     localList.replaceChildren(...list.map((meta) => item(meta.name, `day ${meta.day.toFixed(0)} · N=${meta.N} · ${(meta.bytes / 1048576).toFixed(0)} MB`, meta.source ? 'built in' : '', [
       ['Restore', () => restoreSnapshot(meta.id)],
       ['Rename', async () => { const name = prompt('Snapshot name', meta.name); if (name && name !== meta.name) { await renameSnapshot(meta.id, name); refreshSnapshots(); } }],
@@ -1289,7 +1344,6 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('localEmpty').style.display = list.length ? 'none' : '';
     for (const button of document.querySelectorAll('[data-snapshot="latest"]')) button.disabled = list.length === 0;
     const href = (file) => new URL(file, location.href).href;
-    const activeSeasons = Array.isArray(seasonal) ? seasonal : (seasonal?.[maxN] ?? seasonal?.[String(maxN)] ?? seasonal?.[128] ?? seasonal?.['128'] ?? Object.values(seasonal ?? {})[0] ?? []);
     const allSeasons = Array.isArray(seasonal) ? seasonal.map((entry, idx) => ({ ...entry, res: null, idx })) : Object.entries(seasonal ?? {}).flatMap(([res, list]) => (Array.isArray(list) ? list.map((entry, idx) => ({ ...entry, res: Number(res), idx })) : []));
     const seasonByUrl = new Map(allSeasons.map((entry) => [href(entry.file), entry]));
     const roles = new Map(Object.entries(defaults).map(([n, file]) => [href(file), Number(n) === MOBILE_MAX_N ? 'the default on phones and tablets' : Number(n) === DESKTOP_MAX_N ? 'the default on desktops' : `the default at N=${n}`]));
@@ -1302,56 +1356,26 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       return roles.has(entry.url) ? 1 : 0;
     };
     const kept = await listRuns().catch(() => []);
-    const builtin = (await builtinSnapshots([...Object.values(defaults), ...allSeasons.map((s) => s.file), ...(from ? [from] : [])])).sort((a, b) => rank(b) - rank(a));
-    for (const run of kept) if (!builtin.some((entry) => entry.url === run.url)) builtin.push({ file: run.url.replace(/.*\//, ''), url: run.url, name: run.name });
-    const seasonBox = document.getElementById('seasonActions');
-    if (seasonBox) {
-      if (activeSeasons.length) {
-        const seg = document.createElement('div');
-        seg.className = 'segmented';
-        for (const s of activeSeasons) {
-          const url = href(s.file);
-          const entry = builtin.find((b) => b.url === url) ?? { file: s.file, url, name: stateName(s.file.replace(/.*\//, '')) };
-          const local = list.find((meta) => meta.source === url);
-          const btn = document.createElement('button');
-          btn.textContent = s.season;
-          btn.title = `${s.label} (N=${maxN})`;
-          if (from && href(from) === url) btn.classList.add('selected');
-          btn.addEventListener('click', async () => { const id = local ? local.id : await download(entry); if (id) restoreSnapshot(id); });
-          seg.append(btn);
-        }
-        seasonBox.replaceChildren(seg);
-        seasonBox.style.display = '';
-      } else {
-        seasonBox.replaceChildren();
-        seasonBox.style.display = 'none';
-      }
-    }
+    const allBuiltin = (await builtinSnapshots([...Object.values(defaults), ...allSeasons.map((s) => s.file), ...(from ? [from] : [])])).sort((a, b) => rank(b) - rank(a));
+    for (const run of kept) if (!allBuiltin.some((entry) => entry.url === run.url)) allBuiltin.push({ file: run.url.replace(/.*\//, ''), url: run.url, name: run.name });
+    const builtin = isMobile ? allBuiltin.filter((entry) => {
+      const s = seasonByUrl.get(entry.url);
+      const res = s?.res ?? runResolution(entry.name);
+      return res === null || res <= maxN || entry.url === currentRunUrl;
+    }) : allBuiltin;
     builtinList.replaceChildren(...builtin.map((entry) => {
-      const local = list.find((meta) => meta.source === entry.url), run = kept.find((run) => run.url === entry.url);
+      const run = kept.find((run) => run.url === entry.url);
       const day = stateDay(entry.file);
       const seasonInfo = seasonByUrl.get(entry.url);
-      const tags = [...(local ? ['downloaded'] : []), ...(run ? [`kept in this browser · ${(run.bytes / 1048576).toFixed(0)} MB`] : [])];
+      const tags = [...(currentRunUrl === entry.url ? ['active'] : []), ...(run ? [`cached · ${(run.bytes / 1048576).toFixed(0)} MB`] : [])];
       const metaParts = [seasonInfo ? seasonInfo.label : null, day !== null ? `day ${day}` : null, roles.has(entry.url) ? roles.get(entry.url) : null].filter(Boolean);
       return item(entry.name, metaParts.join(' · '), tags.join(' · '), [
-        [local ? 'Restore' : 'Download and restore', async () => { const id = local ? local.id : await download(entry); if (id) restoreSnapshot(id); }],
-        ...(local ? [] : [['Download', async () => { await download(entry); }]]),
+        ['Load', () => loadBuiltin(entry)],
         ...(run ? [['Forget', async () => { await deleteRun(run.id); refreshSnapshots(); }]] : []),
       ]);
     }));
     document.getElementById('builtinNote').style.display = builtin.length ? '' : 'none';
     return list;
-  }
-  async function download(entry) {
-    try {
-      document.getElementById('date').textContent = `downloading ${entry.name}…`;
-      const saved = await fetchState(entry.url, null, { store: runStore });
-      const { meta, data } = toSnapshot(saved, entry.url);
-      const id = await saveSnapshot({ name: entry.name, created: Date.now(), ...meta }, data);
-      await refreshSnapshots();
-      render();
-      return id;
-    } catch (error) { document.getElementById('date').textContent = `download failed: ${error.message}`; return null; }
   }
   async function storeSnapshot(message) {
     const { meta, data } = toSnapshot(messageState(message));
@@ -1366,6 +1390,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     running = false;
     haltedAt = haltedReason = null;
     clock.length = 0;
+    currentRunUrl = null;
     closeModals();
     scheduleUrl();
     render();
@@ -1460,7 +1485,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     profileOut.textContent = profileText;
     profileCopy.disabled = false;
   }
-  for (const id of ['snapshotsButton', 'snapshotsIcon']) document.getElementById(id).addEventListener('click', () => { refreshSnapshots(); document.getElementById('snapshotModal').classList.remove('hidden'); });
+  for (const id of ['snapshotsButton', 'snapshotsIcon']) document.getElementById(id).addEventListener('click', () => { document.getElementById('snapshotModal').classList.remove('hidden'); refreshSnapshots({ pickTab: true }); });
   for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', closeModals);
   for (const modal of document.querySelectorAll('.modal')) modal.addEventListener('click', (event) => { if (event.target === modal) closeModals(); });
   window.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModals(); });

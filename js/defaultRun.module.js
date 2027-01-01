@@ -4,7 +4,20 @@
  * regridded when no run is saved at that resolution.
  */
 export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day18615.parts.json', 64: 'runs/w464_day3285.parts.json' };
-export const SEASONAL_RUNS = {};
+export const SEASONAL_RUNS = {
+  128: [
+    { season: 'Spring', label: 'Northern spring equinox (Y28)', file: 'runs/w4128_day18615.parts.json' },
+    { season: 'Summer', label: 'Northern summer solstice (Y28)', file: 'runs/w4128_day18706.parts.json' },
+    { season: 'Autumn', label: 'Northern autumn equinox (Y28)', file: 'runs/w4128_day18798.parts.json' },
+    { season: 'Winter', label: 'Northern winter solstice (Y28)', file: 'runs/w4128_day18889.parts.json' },
+  ],
+  64: [
+    { season: 'Spring', label: 'Northern spring equinox (Y9 · GW)', file: 'runs/w464_day3285.parts.json' },
+    { season: 'Summer', label: 'Northern summer solstice (Y9 · GW)', file: 'runs/w464_day3011.parts.json' },
+    { season: 'Autumn', label: 'Northern autumn equinox (Y9 · GW)', file: 'runs/w464_day3103.parts.json' },
+    { season: 'Winter', label: 'Northern winter solstice (Y9 · GW)', file: 'runs/w464_day3194.parts.json' },
+  ],
+};
 export const DEFAULT_RUN = DEFAULT_RUNS[128];
 
 export async function loadRunCatalog(fallbackDefaults = DEFAULT_RUNS, fallbackSeasonal = SEASONAL_RUNS) {

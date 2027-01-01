@@ -135,7 +135,7 @@ async function runFrame(steps) {
  * afterwards unless told otherwise. A restore that comes before the first
  * start waits in `pendingRestore` and follows it.
  */
-let held = null, pendingRestore = null;
+let held = null, pendingRestore = null, pendingLoad = null;
 async function hold(work, { resume = false } = {}) {
   while (held) await held.done;
   let release;
@@ -167,6 +167,8 @@ async function hold(work, { resume = false } = {}) {
  * reports (the page hidden) there is no pause.
  */
 const QUEUE_DEPTH = 2;
+const MOBILE_RUN_STORE_LIMIT = 256 * 1048576;
+let maxQueueDepth = QUEUE_DEPTH, mobileMode = false;
 const pacer = createPacer(), inFlight = [];
 const pace = { pause: 0, heard: -Infinity };
 function adjustPace({ late }) {
@@ -177,7 +179,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function yieldToPage() {
   inFlight.push(model.settle());
   if (pace.pause > 0 && performance.now() - pace.heard < 3000) { await Promise.all(inFlight.splice(0)); await sleep(pace.pause); }
-  else if (inFlight.length >= QUEUE_DEPTH) await inFlight.shift();
+  else if (inFlight.length >= maxQueueDepth) await inFlight.shift();
 }
 
 /*
@@ -213,16 +215,17 @@ const status = (text, fraction = null) => self.postMessage({ type: 'status', tex
  * Fetches a saved state while reporting the bytes received against the
  * total, which is most of the wait for a large snapshot.
  */
-async function fetchWithProgress(url, from, to) {
+async function fetchWithProgress(url, from, to, { mobile = mobileMode } = {}) {
   const name = stateName(url.replace(/.*\//, '').replace(/[?#].*/, ''));
   let reported = null;
   status(`loading ${name}…`, from);
+  const store = mobile ? { ...runStore, trimRuns: () => runStore.trimRuns(MOBILE_RUN_STORE_LIMIT) } : runStore;
   return fetchState(url, (received, total, source) => {
     if (!total) return;
     if (received >= total) { status(`parsing ${name}…`, to); return; }
     const percent = Math.floor(100 * received / total), step = `${source} ${percent}`;
     if (step !== reported) { reported = step; status(`${source === 'store' ? `loading ${name} from this browser` : `downloading ${name}`}: ${(received / 1048576).toFixed(0)} of ${(total / 1048576).toFixed(0)} MB`, from + (to - from) * received / total); }
-  }, { store: runStore });
+  }, { store, concurrency: mobile ? 1 : 3 });
 }
 
 /*
@@ -503,6 +506,11 @@ self.onmessage = async (event) => {
   const message = event.data;
   if (message.type === 'start') {
     await hold(() => start(message), { resume: !message.paused }).catch(report);
+    if (pendingLoad) {
+      const next = pendingLoad;
+      pendingLoad = null;
+      await hold(() => loadRun(next), { resume: !next.paused }).catch(report);
+    }
     if (pendingRestore) {
       const saved = pendingRestore;
       pendingRestore = null;
@@ -526,6 +534,9 @@ self.onmessage = async (event) => {
   } else if (message.type === 'restore') {
     if (lastStart) await hold(() => restore(message.snapshot)).catch(report);
     else pendingRestore = message.snapshot;
+  } else if (message.type === 'load') {
+    if (lastStart) await hold(() => loadRun(message), { resume: !message.paused }).catch(report);
+    else pendingLoad = message;
   } else if (message.type === 'profile') {
     if (serving) await hold(profile, { resume: running }).catch((error) => self.postMessage({ type: 'profile', error: String(error && error.stack ? error.stack : error) }));
     else self.postMessage({ type: 'profile', error: 'the model is not ready yet' });
@@ -692,18 +703,27 @@ export async function snapshotArrays(model) {
  * starting over with the snapshot as the saved state. The model stays
  * paused afterwards unless the page asked meanwhile for it to run.
  */
-async function restore(snapshot) {
-  const saved = { N: snapshot.N, K: snapshot.K, day: snapshot.day, time: snapshot.time, terrain: !!snapshot.terrain, ...(snapshot.terrainOptions ? { terrainOptions: snapshot.terrainOptions } : {}), ...(snapshot.grid ? { grid: snapshot.grid } : {}), ...geographyHeader(savedGeography(snapshot)) };
-  for (const [name, buffer] of Object.entries(snapshot.arrays)) saved[name] = new Float64Array(buffer);
-  if (snapshot.ocean) saved.ocean = { ...groupHeader(snapshot.ocean), ...Object.fromEntries(Object.entries(groupArrays(snapshot.ocean)).map(([k, buffer]) => [k, new Float64Array(buffer)])) };
-  if (snapshot.land) saved.land = Object.fromEntries(Object.entries(snapshot.land).map(([k, buffer]) => [k, new Float64Array(buffer)]));
-  if (snapshot.options) saved.options = snapshot.options;
-  if (snapshot.soilSeed) saved.soilSeed = snapshot.soilSeed;
+function destroyModel() {
+  serving = false;
+  inFlight.length = 0;
+  sourceModel = sourceGround = null;
+  if (model) {
+    try { model.destroy?.(); } catch {}
+    model = null;
+  }
+}
+
+async function placeOrRestart(saved, { from = null, paused = true, mobile = mobileMode } = {}) {
   const sameGeography = JSON.stringify(savedGeography(saved)) === JSON.stringify(currentGeography);
   if (model && saved.N === currentN && sameGeography && savedRelax(saved) === null) saved.grid = { relax: stateRelax(saved, currentTopography).relax };
-  if (!model || saved.N !== currentN || !sameGeography || savedRelax(saved) !== model.mesh.relax || !sameLevels(savedLevels(saved), model.core.levels) || terrainKey(startTerrain(lastStart, saved)) !== terrainKey(currentTerrain) || !sameOptions(withIceRecords(startOptions(saved.options, lastStart.options), saved), currentOptions)) { await start({ ...lastStart, saved, paused: true }); return; }
+  const lakeGiven = savedLakeOptions(saved);
+  const nextOptions = withIceRecords(startOptions({ ...saved.options, ...(Object.keys(lakeGiven).length ? { lake: lakeGiven } : {}) }, lastStart?.options), saved);
+  if (!model || saved.N !== currentN || !sameGeography || savedRelax(saved) !== model.mesh.relax || !sameLevels(savedLevels(saved), model.core.levels) || terrainKey(startTerrain(lastStart, saved)) !== terrainKey(currentTerrain) || !sameOptions(nextOptions, currentOptions)) {
+    await start({ ...lastStart, from: from ?? lastStart?.from ?? null, saved, paused, mobile });
+    return;
+  }
   serving = false;
-  status('restoring the snapshot…', 0.8);
+  status('restoring the snapshot…', 0.85);
   await placeSaved(model, saved, currentN);
   currentSoilSeed = saved.soilSeed ?? null;
   restartRain();
@@ -713,11 +733,31 @@ async function restore(snapshot) {
   sourceModel = sourceGround = null;
 }
 
+async function loadRun(message) {
+  const mobile = Boolean(message.mobile ?? mobileMode);
+  let saved = await fetchWithProgress(message.from, 0, 0.75, { mobile });
+  await placeOrRestart(saved, { from: message.from, paused: message.paused ?? true, mobile });
+  saved = null;
+}
+
+async function restore(snapshot) {
+  const saved = { N: snapshot.N, K: snapshot.K, day: snapshot.day, time: snapshot.time, terrain: !!snapshot.terrain, ...(snapshot.terrainOptions ? { terrainOptions: snapshot.terrainOptions } : {}), ...(snapshot.grid ? { grid: snapshot.grid } : {}), ...geographyHeader(savedGeography(snapshot)) };
+  for (const [name, buffer] of Object.entries(snapshot.arrays)) saved[name] = new Float64Array(buffer);
+  if (snapshot.ocean) saved.ocean = { ...groupHeader(snapshot.ocean), ...Object.fromEntries(Object.entries(groupArrays(snapshot.ocean)).map(([k, buffer]) => [k, new Float64Array(buffer)])) };
+  if (snapshot.land) saved.land = Object.fromEntries(Object.entries(snapshot.land).map(([k, buffer]) => [k, new Float64Array(buffer)]));
+  if (snapshot.options) saved.options = snapshot.options;
+  if (snapshot.soilSeed) saved.soilSeed = snapshot.soilSeed;
+  await placeOrRestart(saved, { paused: true });
+}
+
 async function start(message) {
+  mobileMode = Boolean(message.mobile ?? mobileMode);
+  maxQueueDepth = mobileMode ? 1 : QUEUE_DEPTH;
   lastStart = { ...message, saved: null };
+  destroyModel();
   let saved = message.saved ?? null;
   if (!saved && message.from) {
-    saved = await fetchWithProgress(message.from, 0, 0.5);
+    saved = await fetchWithProgress(message.from, 0, 0.5, { mobile: mobileMode });
   }
   const N = message.N ?? saved?.N ?? 16;
   const gpuWanted = message.engine === 'gpu' && typeof navigator !== 'undefined' && navigator.gpu;
@@ -767,7 +807,7 @@ async function start(message) {
   currentTopography = options.topography ?? null;
   currentGeography = geography;
   dt = step;
-  stepsPerFrame = message.stepsPerFrame ?? Math.max(2, Math.round((gpuWanted ? 24 : 8) * 16 / N));
+  stepsPerFrame = message.stepsPerFrame ?? Math.max(2, Math.round((gpuWanted ? (mobileMode ? 12 : 24) : (mobileMode ? 6 : 8)) * 16 / N));
   status(saved ? 'placing the saved state…' : 'building the initial state…', 0.8);
   const init = initialState(model, saved, N);
   for (let a = 0; a < init.length; a++) model.state[a].set(init[a]);
@@ -786,6 +826,7 @@ async function start(message) {
   await model.settle?.();
   placeEnergy(model, saved);
   if (saved && saved.N === N && model.writeFreshwater) model.writeFreshwater(lakeWater(saved, lakePlaced));
+  saved = null;
   if (message.subscription) subscription = { ...subscription, ...message.subscription };
   restartRain();
   serving = true;
