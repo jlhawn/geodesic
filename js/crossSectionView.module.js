@@ -1071,7 +1071,15 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
       meridian: `Meridional Slice · ${formatLon(sec.spec.lon)} (±7.5°)`,
       latitude: `Zonal Slice · ${formatLat(sec.spec.lat)} (±6°)`,
     };
-    const meanTag = sec.smooth ? ` · running mean (${sec.samples})` : ' · instantaneous';
+    const tau = sec.tauDays || 90;
+    const span = sec.spanDays || 0;
+    const meanTag = !sec.smooth
+      ? ' · instantaneous'
+      : span >= tau
+        ? ` · ${tau}d seasonal mean`
+        : span >= 1
+          ? ` · ${tau}d mean (${span.toFixed(1)}d / ${tau}d)`
+          : ` · ${tau}d mean (${(span * 24).toFixed(1)}h / ${tau}d)`;
     targetCtx.font = `600 ${phone ? 11.5 : 13}px system-ui, sans-serif`;
     targetCtx.textAlign = 'left';
     targetCtx.textBaseline = 'bottom';

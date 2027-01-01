@@ -406,7 +406,7 @@ const VIEW_NOTES = [
   ['Atmosphere shading', 'In Slice mode, chooses the background color field: Ψ Cells shades overturning mass streamfunction (warm red/orange rotates clockwise ↻, cool blue rotates counter-clockwise ↺, in ×10⁹ kg/s); Jets shades east-west zonal wind (warm orange/red eastward jet streams, blue westward trade winds); Temp shades air temperature (°C) with dashed potential-temperature θ contours; Clouds shades relative humidity from dry brown to saturated teal with bright white cloud water plumes.'],
   ['Overturning flow', 'In Slice mode, draws the circulation within the cut plane: Particles are density-balanced dots that glide along the overturning loops (and upper-ocean currents below); Vectors draw local flow arrows; Off hides flow motion.'],
   ['Streamfunction contours', 'In Slice mode, draws lines of constant overturning mass flow Ψ (×10⁹ kg/s). Air circulates directly along these closed loops: solid warm contours surround clockwise (↻) cells, dashed blue contours surround counter-clockwise (↺) cells, and tighter spacing indicates stronger overturning.'],
-  ['Time averaging', 'In Slice mode, Instant shows the current model step, including transient midlatitude Rossby waves and mountain gravity waves that can break the Ferrel cell into vertical stripes. Running mean averages exponentially over simulated days so temporary weather ripples smooth out into the classic mean cells.'],
+  ['Time averaging', 'In Slice mode, Instant shows the current model step, including transient midlatitude Rossby waves and mountain gravity waves that can break the Ferrel cell into vertical stripes. 90-day mean builds an equal-weight cumulative average as the model runs and settles into a 90-day seasonal exponential running mean (e-folding time τ = 90 simulated days, with ~63% of the weight in the most recent 90 days) so temporary storms smooth out into the seasonal Hadley, Ferrel, Polar, and Walker cells.'],
   ['Subsurface ocean', 'In Walker, Meridian and Latitude slices, pairs the atmosphere above a 0 to 500 m ocean cross-section showing either sea temperature (°C) or current speed, the bright 20 °C thermocline contour separating warm surface water from the cold deep ocean, continental/sea-floor bathymetry, and animated subsurface currents including the eastward Equatorial Undercurrent.'],
   ['Wind animation', 'Particles trace the wind at the chosen height as fading trails, brighter where it blows faster; Vectors draw one arrow per cell; None hides the motion.'],
   ['Height', 'The pressure level shown by the wind, temperature, humidity and vertical-motion views and followed by the animation: Surface is the lowest layer, 20 to 60 m up depending on the model\'s layers, except for vertical motion, which there is taken at nine-tenths of the surface pressure, and the slider climbs from 1000 to 10 hPa giving each of the model\'s layers the same width, so the thin layers near the ground get as much room as the deep ones aloft. Where the ground rises above the level the map shows its relief in gray and the particles stop. Column views hide it and use the surface wind.'],
@@ -488,7 +488,7 @@ const SECTION_NOTES = {
   },
   smooth: {
     off: 'Shows the current step, including transient midlatitude Rossby waves and mountain gravity waves that can split the Northern Ferrel cell into vertical stripes.',
-    on: 'Exponential running mean over simulated days — lets temporary weather ripples cancel out into textbook Hadley, Ferrel, Polar, and Walker cells as the model runs.',
+    on: 'Builds an equal-weight cumulative average up to 90 simulated days, then tracks a 90-day seasonal exponential mean (e-folding time τ = 90 days; ~63% of weight from the most recent 90 days) so temporary storms smooth into seasonal cells.',
   },
   ocean: {
     temp: 'Upper-ocean temperature (0–500 m) with the bright 20 °C thermocline contour separating the warm surface layer from deep cold water.',
@@ -1227,7 +1227,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
           nBins: isMobile ? 60 : 72,
           ocean: settings.sectionSlice !== 'hadley' && settings.sectionOcean !== 'off',
           smooth: settings.sectionSmooth === 'on',
-          tauDays: 5,
+          tauDays: 90,
         },
       };
     }

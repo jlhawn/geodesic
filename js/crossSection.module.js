@@ -443,15 +443,17 @@ export function deriveCrossSection(raw, plan, time = 0) {
 
 export function createSectionAverager() {
   let key = null;
+  let startTime = -Infinity;
   let lastTime = -Infinity;
   let samples = 0;
   let acc = null;
 
-  function reset() { key = null; lastTime = -Infinity; samples = 0; acc = null; }
+  function reset() { key = null; startTime = -Infinity; lastTime = -Infinity; samples = 0; acc = null; }
 
-  function fold(raw, plan, time, tauDays = 5) {
+  function fold(raw, plan, time, tauDays = 90) {
     if (plan.key !== key || time < lastTime) {
       key = plan.key;
+      startTime = time;
       lastTime = time;
       samples = 1;
       acc = {
@@ -477,10 +479,10 @@ export function createSectionAverager() {
           depths: raw.ocean.depths,
         } : null,
       };
-      return { raw: acc, samples };
+      return { raw: acc, samples, spanDays: 0, tauDays };
     }
     const dt = Math.max(0, time - lastTime);
-    if (dt <= 0) return { raw: acc, samples };
+    if (dt <= 0) return { raw: acc, samples, spanDays: Math.max(0, lastTime - startTime) / 86400, tauDays };
     lastTime = time;
     samples++;
     const tau = Math.max(86400, tauDays * 86400);
@@ -497,7 +499,7 @@ export function createSectionAverager() {
     if (acc.ocean && raw.ocean) {
       for (const k of ['T', 'u', 'v', 'weight', 'bed', 'oceanFraction']) blend(acc.ocean[k], raw.ocean[k]);
     }
-    return { raw: acc, samples };
+    return { raw: acc, samples, spanDays: Math.max(0, lastTime - startTime) / 86400, tauDays };
   }
 
   return { fold, reset, get samples() { return samples; } };

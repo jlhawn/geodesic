@@ -74,10 +74,10 @@ async function sampleSection() {
     }
     const raw = model.sampleCrossSection ? await model.sampleCrossSection(sectionPlan) : sampleCrossSectionCpu(model, sectionPlan);
     const smooth = Boolean(subscription.section.smooth);
-    const tauDays = Number(subscription.section.tauDays) || 5;
-    const chosen = smooth ? sectionAverager.fold(raw, sectionPlan, model.time, tauDays) : { raw, samples: 1 };
+    const tauDays = Number(subscription.section.tauDays) || 90;
+    const chosen = smooth ? sectionAverager.fold(raw, sectionPlan, model.time, tauDays) : { raw, samples: 1, spanDays: 0, tauDays };
     const derived = deriveCrossSection(chosen.raw, sectionPlan, model.time);
-    return { ...derived, smooth, samples: chosen.samples };
+    return { ...derived, smooth, samples: chosen.samples, spanDays: chosen.spanDays, tauDays: chosen.tauDays };
   } catch (error) {
     console.error('cross-section sample failed:', error);
     return null;
