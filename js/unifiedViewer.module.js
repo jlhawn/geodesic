@@ -462,7 +462,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
   const MISSING = 1e30, MAX_STOPS = 16;
   const colorMap = {
     uColorMode: { value: 0 }, uCellColors: { value: cellColors }, uCellSurface: { value: cellSurface }, uCellValues: { value: cellValues }, uCellTerrain: { value: cellTerrain }, uTerrain: { value: 0 },
-    uStops: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) }, uStopCount: { value: 2 }, uValueMap: { value: new THREE.Vector2(1, 0) }, uLogScale: { value: 0 }, uLogRange: { value: new THREE.Vector2(1, 1) },
+    uStops: { value: Array.from({ length: MAX_STOPS }, () => new THREE.Vector3()) }, uStopCount: { value: 2 }, uPaletteSplit: { value: 0 }, uValueMap: { value: new THREE.Vector2(1, 0) }, uLogScale: { value: 0 }, uLogRange: { value: new THREE.Vector2(1, 1) },
     uMissing: { value: new THREE.Vector3() }, uFlat: { value: new THREE.Vector3() }, uCoverBase: { value: new THREE.Vector3() },
   };
 
@@ -545,7 +545,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
    * 1 − exp(−value·a); 'flat' paints every cell the linear `color`.
    * updateColors switches back to per-cell colours.
    */
-  function setColorMap({ kind, stops = null, a = 1, b = 0, log = false, logScale = 1, logMin = 1, missing = null, color = null, base = null, terrain = false }) {
+  function setColorMap({ kind, stops = null, a = 1, b = 0, log = false, logScale = 1, logMin = 1, split = false, missing = null, color = null, base = null, terrain = false }) {
     colorMap.uColorMode.value = { palette: 2, cover: 3, flat: 4 }[kind];
     colorMap.uTerrain.value = terrain ? 1 : 0;
     if (stops) {
@@ -553,6 +553,7 @@ export function initUnifiedViewer(container, grid, config = {}) {
       stops.forEach((stop, k) => colorMap.uStops.value[k].set(stop[0], stop[1], stop[2]));
       colorMap.uStopCount.value = stops.length;
     }
+    colorMap.uPaletteSplit.value = split ? 1 : 0;
     colorMap.uValueMap.value.set(a, b);
     colorMap.uLogScale.value = log ? 1 : 0;
     colorMap.uLogRange.value.set(logScale, logMin);
@@ -1071,6 +1072,7 @@ uniform sampler2D uCellSurface;
 uniform sampler2D uCellValues;
 uniform vec3 uStops[${MAX_STOPS}];
 uniform float uStopCount;
+uniform float uPaletteSplit;
 uniform vec2 uValueMap;
 uniform float uLogScale;
 uniform vec2 uLogRange;
@@ -1090,7 +1092,18 @@ vec3 terrainGrey(float z) {
 ${atmosphere}
 vec3 srgbToLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 vec3 paletteColor(float t) {
-  float x = clamp(t, 0.0, 1.0) * (uStopCount - 1.0);
+  float tc = clamp(t, 0.0, 1.0);
+  if (uPaletteSplit > 0.5) {
+    float halfCount = floor(uStopCount * 0.5);
+    float base = tc < 0.5 ? 0.0 : halfCount;
+    float span = tc < 0.5 ? halfCount : uStopCount - halfCount;
+    float u = clamp(tc < 0.5 ? tc * 2.0 : (tc - 0.5) * 2.0, 0.0, 1.0);
+    float x = u * (span - 1.0);
+    float ki = min(span - 2.0, floor(x));
+    int k = int(base + ki);
+    return mix(uStops[k], uStops[k + 1], x - ki);
+  }
+  float x = tc * (uStopCount - 1.0);
   int k = int(min(uStopCount - 2.0, floor(x)));
   return mix(uStops[k], uStops[k + 1], x - float(k));
 }
@@ -1926,19 +1939,33 @@ uniform float uReferenceSpeed;
     };
   }
 
-  function addRiverLayer({ opacity = 0.92, minDischarge = 400 } = {}) {
+  function addRiverLayer({ opacity = 0.92, minDischarge = 100 } = {}) {
     const dischargeData = new Float32Array(width * height);
     const dischargeTexture = cellTexture(dischargeData, THREE.RedFormat, THREE.FloatType);
     const uniforms = {
+      ...lighting,
+      uCellColors: colorMap.uCellColors,
+      uCellSurface: colorMap.uCellSurface,
+      uCellTerrain: colorMap.uCellTerrain,
+      uCellLight: { value: lightTarget.texture },
       uRiverDischarge: { value: dischargeTexture },
       uRiverMin: { value: minDischarge },
       uRiverWidth: { value: 0.005 },
       uRiverTime: { value: 0 },
     };
-    const riverMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+    const riverMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     projectMaterial(riverMaterial, 0.009, {
       uniforms,
       head: `
+uniform vec3 uSunDirection;
+uniform vec3 uCameraPosition;
+uniform float uLighting;
+uniform float uAmbient;
+uniform float uSun;
+uniform sampler2D uCellColors;
+uniform sampler2D uCellSurface;
+uniform sampler2D uCellTerrain;
+uniform sampler2D uCellLight;
 uniform sampler2D uRiverDischarge;
 uniform float uRiverMin;
 uniform float uRiverWidth;
@@ -1949,6 +1976,12 @@ varying float vRiverAcross;
 varying float vRiverAlong;
 varying float vRiverStrength;
 varying float vRiverVis;
+varying vec3 vRiverSatColor;
+varying float vRiverCloud;
+varying float vRiverSnow;
+${atmosphere}
+vec3 srgbToLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+vec3 linearToSrgb(vec3 c) { return mix(12.92 * c, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
 `,
       source: `
   vec2 uvOwn = (vec2(mod(cellIndex, uTexSize.x), floor(cellIndex / uTexSize.x)) + 0.5) / uTexSize;
@@ -1956,37 +1989,105 @@ varying float vRiverVis;
   float qOwn = texture2D(uRiverDischarge, uvOwn).r;
   float qEnd = texture2D(uRiverDischarge, uvEnd).r;
   float qDraw = max(qOwn, qEnd);
-  float vis = smoothstep(uRiverMin, uRiverMin * 4.0, qOwn);
-  float w = vis * uRiverWidth * clamp(pow(max(qDraw, 1.0) / 15000.0, 0.34), 0.16, 2.2);
-  sourcePos = position + riverSide * w;
+  float vis = smoothstep(uRiverMin, uRiverMin * 3.0, qOwn);
+  float sat = step(0.5, uLighting);
+  float strength = clamp(log(max(qDraw, 1.0) / max(uRiverMin, 1.0)) / log(150000.0 / max(uRiverMin, 1.0)), 0.0, 1.0);
+  float w = vis * uRiverWidth * mix(1.0, 0.58, sat) * mix(0.14, 1.85, pow(strength, 1.5));
+  vec3 basePos = mix(position, normalize(position) * 1.0008, sat);
+  sourcePos = basePos + riverSide * w;
   vRiverAcross = riverUv.x;
   vRiverAlong = riverUv.y;
-  vRiverStrength = clamp(log(max(qDraw, 1.0) / max(uRiverMin, 1.0)) / log(150000.0 / max(uRiverMin, 1.0)), 0.0, 1.0);
+  vRiverStrength = strength;
   vRiverVis = vis;
+  vRiverCloud = 0.0;
+  vRiverSnow = 0.0;
+  vRiverSatColor = vec3(0.0);
+  if (uLighting > 0.0) {
+    vec4 surface = texture2D(uCellSurface, uvEnd);
+    vec4 cell = texture2D(uCellLight, uvEnd);
+    vec3 cellSrgb = linearToSrgb(texture2D(uCellColors, uvEnd).rgb);
+    vec3 groundSrgb = clamp((cellSrgb - vec3(surface.y)) / max(1.0 - surface.y, 0.05), 0.0, 1.0);
+    float snowiness = smoothstep(0.50, 0.85, min(groundSrgb.r, min(groundSrgb.g, groundSrgb.b)));
+    vec3 waterSrgb = mix(vec3(0.11, 0.23, 0.29), vec3(0.08, 0.24, 0.36), vRiverStrength);
+    waterSrgb = mix(waterSrgb, groundSrgb, 0.24);
+    vec3 iceRiverSrgb = mix(vec3(0.68, 0.76, 0.84), groundSrgb, 0.35);
+    vec3 riverSrgb = mix(waterSrgb, iceRiverSrgb, snowiness);
+    vec3 baseLinear = srgbToLinear(mix(riverSrgb, vec3(1.0), surface.y));
+    vec3 n = normalize(position);
+    float mu = dot(n, uSunDirection);
+    float lean = (cell.b * 255.0 - 128.0) / 127.0;
+    float groundUnblocked = cell.r * cell.r;
+    float ground = 1.0 + max(texture2D(uCellTerrain, uvEnd).r, 0.0) * METRE;
+    float day = daylight(mu);
+    float cloudFacet = (mu + lean * abs(lean)) * cell.a;
+    float cloudUnblocked = cell.g * cell.g;
+    mat3 spin = mat3(uModelRotation);
+    vec3 nView = spin * n;
+    vec3 toCamera = normalize(uCameraPosition - nView);
+    vec3 halfway = normalize(spin * uSunDirection + toCamera);
+    float glint = pow(max(0.0, dot(nView, halfway)), 90.0) * (1.0 - 0.85 * snowiness) * (1.0 - surface.y) * smoothstep(0.0, 0.025, mu) * groundUnblocked;
+    vec3 lit = baseLinear * uAmbient;
+    if (day < 1.0 && mu > ${glsl(NIGHT_DEEP)}) {
+      float top = max(ground, 1.0 + METRE * surface.z);
+      vec3 light = mix(illumination(ground, mu, mu, 0.0, groundUnblocked, 1.0, 1.0),
+                       illumination(top, mu, cloudFacet, CLOUD_ROUGHNESS, cloudUnblocked, CLOUD_TINT, CLOUD_WARMTH_RISE), surface.y);
+      float visible = mix(ground, top, surface.y);
+      vec3 view = normalize(mix(toCamera * spin, n, uBlend));
+      vec3 airDepth;
+      vec3 haze = max(airAlong(visible * n, view, uSunDirection, AIR_NODES, false, airDepth) - light * bakedAir(visible), 0.0);
+      lit = baseLinear * (uAmbient + uSun * light * viewLoss(visible, max(dot(n, view), 0.0)))
+        + uSun * (0.9 * glint * sunColour(ground, mu) + haze);
+    }
+    if (day > 0.0) {
+      vec3 beam = dayBeam(mu);
+      float diffuse = mix(max(0.0, mu) * groundUnblocked, max(0.0, cloudFacet) * cloudUnblocked, surface.y);
+      float slant = pow(1.0 - max(0.0, dot(nView, toCamera)), 2.0) * (1.0 - uBlend);
+      vec3 dayLit = baseLinear * (uAmbient + uSun * (diffuse * beam + DAY_SKY)) + uSun * (0.9 * glint * beam + 0.45 * slant * DAY_AIR);
+      lit = mix(lit, dayLit, day);
+    }
+    vec3 sunlit = max(lit - baseLinear * uAmbient, 0.0);
+    float luma = dot(sunlit, BRIGHTNESS);
+    vec3 toed = mix(sunlit * (luma / (luma + CAMERA_TOE)), sunlit * sunlit / (sunlit + CAMERA_TOE), TOE_SATURATION);
+    vRiverSatColor = baseLinear * uAmbient + toed;
+    vRiverCloud = surface.y;
+    vRiverSnow = snowiness;
+  }
 `,
     });
     const project = riverMaterial.onBeforeCompile;
     riverMaterial.onBeforeCompile = (shader) => {
       project(shader);
       shader.fragmentShader = `
+uniform float uLighting;
 uniform float uRiverTime;
 varying float vRiverAcross;
 varying float vRiverAlong;
 varying float vRiverStrength;
 varying float vRiverVis;
+varying vec3 vRiverSatColor;
+varying float vRiverCloud;
+varying float vRiverSnow;
 ` + shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
   if (vRiverVis < 0.01) discard;
   float across = abs(vRiverAcross);
-  float edge = 1.0 - smoothstep(0.50, 1.0, across);
-  float core = 1.0 - smoothstep(0.0, 0.55, across);
-  float shimmer = 0.88 + 0.14 * sin(vRiverAlong * 18.849556 - uRiverTime * 3.0);
-  vec3 bankColor = vec3(0.08, 0.44, 0.88);
-  vec3 midColor = vec3(0.24, 0.78, 1.0);
-  vec3 coreColor = vec3(0.74, 0.96, 1.0);
-  vec3 col = mix(bankColor, midColor, 0.35 + 0.65 * vRiverStrength);
-  col = mix(col, coreColor, core * (0.25 + 0.55 * vRiverStrength));
-  diffuseColor.rgb = col * shimmer;
-  diffuseColor.a *= vRiverVis * edge * (0.65 + 0.35 * vRiverStrength);
+  if (uLighting > 0.5) {
+    float edge = 1.0 - smoothstep(0.30, 1.0, across);
+    float cloudMask = 1.0 - smoothstep(0.82, 0.96, vRiverCloud);
+    float snowFade = mix(1.0, 0.55, vRiverSnow);
+    diffuseColor.rgb = vRiverSatColor;
+    diffuseColor.a = vRiverVis * edge * (0.26 + 0.56 * vRiverStrength) * snowFade * cloudMask;
+  } else {
+    float edge = 1.0 - smoothstep(0.50, 1.0, across);
+    float core = 1.0 - smoothstep(0.0, 0.55, across);
+    float shimmer = 0.88 + 0.14 * sin(vRiverAlong * 18.849556 - uRiverTime * 3.0);
+    vec3 bankColor = vec3(0.08, 0.44, 0.88);
+    vec3 midColor = vec3(0.24, 0.78, 1.0);
+    vec3 coreColor = vec3(0.74, 0.96, 1.0);
+    vec3 col = mix(bankColor, midColor, 0.35 + 0.65 * vRiverStrength);
+    col = mix(col, coreColor, core * (0.25 + 0.55 * vRiverStrength));
+    diffuseColor.rgb = col * shimmer;
+    diffuseColor.a *= vRiverVis * edge * (0.35 + 0.65 * vRiverStrength);
+  }
   if (diffuseColor.a < 0.01) discard;`);
     };
     const riverGeometry = new THREE.BufferGeometry();

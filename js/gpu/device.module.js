@@ -15,9 +15,10 @@ export async function getDevice() {
     if (globalThis.process.platform === 'darwin' && !globalThis.process.env.GPU_QUEUE_HELD) throw new Error('on this Mac a node process opens the GPU only under gpu_run, which runs the GPU jobs of every session one at a time: source scripts/gpuQueue.zsh, then gpu_run LOG command…');
     const { create, globals } = await import('webgpu');
     Object.assign(globalThis, globals);
-    gpu = create([]);
+    const backend = globalThis.process.env.WEBGPU_BACKEND ?? (globalThis.process.platform === 'win32' ? 'vulkan' : '');
+    gpu = create(backend ? [`backend=${backend}`] : []);
   }
-  const adapter = await gpu.requestAdapter();
+  const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
   if (!adapter) throw new Error('no WebGPU adapter');
   const wanted = ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupsPerDimension'];
   const requiredLimits = {};

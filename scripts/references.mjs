@@ -11,9 +11,10 @@
  */
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { decodeMonthlySst } from '../js/ocean/climatology.module.js';
 
-export const REFERENCES = new URL('../data/references/', import.meta.url).pathname;
+export const REFERENCES = fileURLToPath(new URL('../data/references/', import.meta.url));
 export const MONTH_DAYS = [31, 28 + 8 / 30, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 export const TAO_STATIONS = ['0n165e', '0n170w', '0n140w', '0n110w'];
 

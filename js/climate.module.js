@@ -113,7 +113,7 @@ const OVERLAYS = {
   sss: { label: 'Sea surface salinity', short: 'SSS', unit: 'psu', kind: 'sequential', palette: 'moisture', field: 'sss', scale: 1, range: () => [32, 38] },
   ssh: { label: 'Sea surface height', short: 'SSH', unit: 'm', kind: 'diverging', palette: 'blue-gray-red', field: 'ssh', scale: 1, decimals: 2, range: () => [-1.5, 1.5] },
   chlorophyll: { label: 'Chlorophyll', short: 'CHL', unit: 'mg/m³', kind: 'sequential', palette: 'viridis', field: 'chlorophyll', scale: 1, decimals: 2, range: () => [0, 1.5], logRange: () => [0.03, 3], log: true },
-  nutrients: { label: 'Surface nutrients', short: 'NUTR', unit: '', kind: 'sequential', palette: 'viridis', field: 'nutrients', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1] },
+  nutrients: { label: 'Surface nutrients', short: 'NUTR', unit: '', kind: 'sequential', palette: 'viridis', field: 'nutrients', scale: 1, decimals: 2, range: () => [0, 1], logRange: () => [0.01, 1], log: true },
   none: { label: 'None', short: 'None' },
 };
 const MODE_OVERLAYS = {
@@ -165,7 +165,10 @@ const PALETTES = {
   spectrum: [[0.12, 0.14, 0.56], [0.08, 0.40, 0.84], [0.08, 0.70, 0.88], [0.22, 0.84, 0.46], [0.84, 0.88, 0.16], [0.97, 0.54, 0.10], [0.88, 0.18, 0.12], [0.60, 0.04, 0.24]],
   moisture: [[0.05, 0.09, 0.20], [0.08, 0.22, 0.42], [0.09, 0.40, 0.60], [0.12, 0.60, 0.74], [0.30, 0.78, 0.82], [0.66, 0.90, 0.88], [0.95, 0.98, 0.92]],
   plasma: [[0.050, 0.030, 0.528], [0.295, 0.012, 0.631], [0.494, 0.012, 0.658], [0.660, 0.133, 0.590], [0.798, 0.280, 0.470], [0.903, 0.431, 0.357], [0.973, 0.586, 0.252], [0.993, 0.761, 0.163], [0.940, 0.975, 0.131]],
-  topo: [[0.05, 0.14, 0.36], [0.09, 0.28, 0.54], [0.16, 0.48, 0.68], [0.24, 0.58, 0.36], [0.48, 0.64, 0.30], [0.70, 0.58, 0.36], [0.56, 0.40, 0.28], [0.92, 0.94, 0.96]],
+  topo: [
+    [0.03, 0.09, 0.28], [0.05, 0.19, 0.44], [0.09, 0.33, 0.59], [0.18, 0.52, 0.75], [0.46, 0.75, 0.88],
+    [0.17, 0.48, 0.24], [0.54, 0.68, 0.28], [0.84, 0.76, 0.36], [0.52, 0.34, 0.20], [0.95, 0.96, 0.97],
+  ],
   viridis: [[0.267, 0.005, 0.329], [0.283, 0.141, 0.458], [0.254, 0.265, 0.530], [0.207, 0.372, 0.553], [0.164, 0.471, 0.558], [0.128, 0.567, 0.551], [0.135, 0.659, 0.518], [0.267, 0.749, 0.441], [0.478, 0.821, 0.318], [0.741, 0.873, 0.150], [0.993, 0.906, 0.144]],
   cividis: [[0.000, 0.135, 0.304], [0.127, 0.196, 0.416], [0.256, 0.263, 0.437], [0.367, 0.336, 0.446], [0.472, 0.409, 0.458], [0.578, 0.484, 0.463], [0.690, 0.562, 0.450], [0.807, 0.645, 0.411], [0.926, 0.734, 0.339], [0.994, 0.831, 0.243]],
   inferno: [[0.001, 0.000, 0.014], [0.087, 0.036, 0.209], [0.258, 0.039, 0.406], [0.416, 0.090, 0.433], [0.578, 0.148, 0.404], [0.735, 0.216, 0.330], [0.865, 0.317, 0.226], [0.954, 0.462, 0.109], [0.988, 0.645, 0.040], [0.965, 0.844, 0.146], [0.988, 0.998, 0.645]],
@@ -183,7 +186,7 @@ const PALETTES = {
  */
 const PHONE = matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
 
-const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, rivers: 'off', graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
+const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, rivers: 'off', clouds: 'on', graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
 
 /*
  * The contour row draws isobars of surface pressure at the surface and
@@ -203,6 +206,7 @@ function loadSettings() {
     if (settings.palette !== 'auto' && !PALETTES[settings.palette]) settings.palette = DEFAULTS.palette;
     if (!['auto', 'linear', 'log'].includes(settings.colorScale)) settings.colorScale = DEFAULTS.colorScale;
     if (settings.tempScale !== 'fixed' && settings.tempScale !== 'level') settings.tempScale = DEFAULTS.tempScale;
+    if (settings.clouds !== 'on' && settings.clouds !== 'off') settings.clouds = DEFAULTS.clouds;
     if (settings.overlay === 'clouds') { settings.overlay = 'none'; settings.view = 'space'; }
     reconcile(settings);
     return settings;
@@ -227,7 +231,7 @@ function applyOverrides(settings, overrides) {
     let value = overrides[key];
     if (typeof DEFAULTS[key] === 'number') { if (Number(value) >= 0 && (Number(value) > 0 || key === 'sun' || key === 'ambient' || key === 'frame')) settings[key] = Number(value); continue; }
     if (key === 'overlay') value = OVERLAY_ALIASES[value] ?? value;
-    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' || key === 'rivers' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
+    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' || key === 'rivers' || key === 'clouds' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
     if (known) settings[key] = value;
   }
   reconcile(settings);
@@ -253,10 +257,19 @@ function saveSettings(settings) {
   try { localStorage.setItem('climate.settings', JSON.stringify(settings)); } catch { /* storage unavailable */ }
 }
 
-function color(t, stops, out, at) {
-  const x = Math.max(0, Math.min(1, t)) * (stops.length - 1);
-  const k = Math.min(stops.length - 2, Math.floor(x)), f = x - k;
-  const a = stops[k], b = stops[k + 1];
+const SPLIT_PALETTES = new Set(['topo']);
+
+function color(t, stops, out, at, split = false) {
+  const tc = Math.max(0, Math.min(1, t));
+  let start = 0, len = stops.length, u = tc;
+  if (split) {
+    const half = stops.length >> 1;
+    if (tc < 0.5) { len = half; u = tc * 2; }
+    else { start = half; len = stops.length - half; u = (tc - 0.5) * 2; }
+  }
+  const x = Math.max(0, Math.min(1, u)) * (len - 1);
+  const k = Math.min(len - 2, Math.floor(x)), f = x - k;
+  const a = stops[start + k], b = stops[start + k + 1];
   out[at] = Math.round(255 * (a[0] + f * (b[0] - a[0])));
   out[at + 1] = Math.round(255 * (a[1] + f * (b[1] - a[1])));
   out[at + 2] = Math.round(255 * (a[2] + f * (b[2] - a[2])));
@@ -269,13 +282,13 @@ const LINEAR = Uint8Array.from({ length: 256 }, (_, v) => {
   return Math.round(255 * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4));
 });
 
-function renderScale(stops, min, max, unit, log = false) {
+function renderScale(stops, min, max, unit, log = false, split = false) {
   const canvas = document.getElementById('scale');
   const context = canvas.getContext('2d');
   const image = context.createImageData(canvas.width, 1);
   const rgb = new Uint8Array(3);
   for (let x = 0; x < canvas.width; x++) {
-    color(x / (canvas.width - 1), stops, rgb, 0);
+    color(x / (canvas.width - 1), stops, rgb, 0, split);
     image.data.set([rgb[0], rgb[1], rgb[2], 255], 4 * x);
   }
   context.putImageData(image, 0, 0);
@@ -337,12 +350,13 @@ const HEIGHT_OVERLAYS = new Set(['wind', 'temp', 'rh', 'vertical', 'mi', 'wbt', 
 const DEPTH_OVERLAYS = new Set(['seatemp', 'current', 'upwelling', 'none']);
 const CURRENT_REFERENCE = 0.2;
 // The light sliders run on a square law, position = √(value / max), for fine control near dark.
-const LIGHT_MAX = { sun: 2, ambient: 0.5 };
+const LIGHT_MAX = { sun: 2, ambient: 1.5 };
 
 const VIEW_NOTES = [
   ['Projection', 'The first row of the panel, shown as two icons: the globe, orthographic in the Atmosphere and Ocean modes and seen through a perspective camera that flies in as you zoom in the Satellite mode, or the outline of the Equal Earth map; both can be dragged to any orientation.'],
   ['Graticule', 'Parallels and meridians at the chosen spacing; the meridians stop at the outermost parallel.'],
   ['Camera', 'In the Satellite view, where the camera keeps station: at Geosynchronous it hangs over one point of the surface while the sun and the stars wheel past; at Stars it holds still against the star field while the planet turns beneath it once per sidereal day and the sun creeps along the ecliptic by about a degree a day; between, it circles at that share of the planet\'s rate.'],
+  ['Clouds', 'In the Satellite view, switches the cloud layer and its shadows on or off so ocean chlorophyll, sea ice, rivers, and terrain can be seen unobstructed.'],
   ['Lighting', 'In the Satellite view, the strength of the sunlight and of the ambient light that keeps the night side from going black; both sliders follow a square law, so the left half covers the faint end finely.'],
   ['Satellite', 'Renders the planet as it would look from space: ocean, ice and cloud lit by the sun in its true direction for the model date and time, a dark ambient on the night side, and the stars turning behind it once a sidereal day. Sunlight is reddened and dimmed by the air it crosses, so seen from above the terminator is a dim blue-gray twilight rather than a band of color, and the picture passes through a camera\'s toe that crushes that dim light as a photograph does. Cloud is white by its albedo, which rises more slowly with the water than the overlays\' opacity does, so thin cloud stays translucent and only thick cloud reads white. Clouds stand at their diagnosed heights, so near the terminator high cloud catches the last, reddening light after the ground below has gone dark (its reddening deepened so that it reads), then the twilight sky\'s orange, pink and purple as the planet\'s shadow climbs; its tops shade toward and away from the sun at every hour, and it casts long shadows on the cloud and ground beyond, as mountains do. Heights are drawn at their real size, the terrain\'s and the cloud tops\' slopes twenty times for their shading, so that they read at the globe\'s scale. Sunset colors appear only where you look through a long path of air: along the limb near the setting sun, a band layered red, yellow-white and blue with a haze glow around the sun, while the day side keeps a thin blue rim. The sun reddens as it sinks into the air at the limb, and when it is in the frame a faint camera flare follows it, a halo, a streak and rays on the sun with ghost discs across the view, tinted as the sun is and fading out as the globe hides it.'],
   ['Atmosphere', 'Paints the chosen atmosphere overlay on an evenly lit globe; the wind at the chosen height is what the animation follows, and this mode alone offers isobars and height lines.'],
@@ -378,7 +392,7 @@ const VIEW_NOTES = [
   ['Sea surface salinity', 'The salinity of the ocean\'s upper layer: saltier where evaporation outpaces rain, as under the subtropical highs, and fresher under heavy rain and where rivers reach the sea.'],
   ['Sea surface height', 'The free surface: high over the subtropical gyres and low around the poles, with the currents flowing along its contours.'],
   ['Chlorophyll', 'Surface ocean phytoplankton chlorophyll concentration (mg/m³): deep blue oligotrophic subtropical gyres contrast with bright spring and summer blooms across the Southern Ocean, subpolar North Atlantic, and upwelling zones.'],
-  ['Surface nutrients', 'Normalized surface ocean nutrient reservoir (0 to 1): recharged by winter deep mixing and cold subsurface upwelling, then drawn down during spring and summer phytoplankton blooms.'],
+  ['Surface nutrients', 'Relative surface-ocean nutrient concentration (0 = depleted, 1 = deep-ocean maximum; growth becomes nutrient-limited below 0.12): recharged by winter deep mixing, Ekman upwelling, continental shelves, and rivers, then drawn down during spring and summer phytoplankton blooms.'],
   ['Sea-level pressure', 'Surface pressure reduced to sea level through a standard-lapse-rate column below the terrain; the isobars use it too. Where a pressure level lies below the ground, wind, temperature and humidity show the lowest layer of that column, and only the height is extrapolated hydrostatically so its contours stay a pressure field.'],
   ['Soil water', 'The land\'s water, summed: a 15 kg/m² surface layer that dries within a day, the 300 kg/m² root zone the cover transpires from, and the 300 kg/m² deep store the trees reach; evaporation slows as the root zone dries, and rain beyond what the stores hold runs off.'],
   ['Canopy water', 'Rainwater intercepted and held on forest foliage (kg/m²), which evaporates directly back into the boundary layer before reaching the soil.'],
@@ -592,9 +606,10 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (!cloud || !ice || !cloudTop || !cloudBase || (land && (!soil || !snow))) return;
     document.querySelector('.scaleRow').classList.add('hidden');
     overlayLabel = 'Satellite view';
+    const showClouds = settings.clouds !== 'off';
     let highest = 0;
     for (let i = 0; i < grid.size; i++) {
-      const opacity = cloudAlbedo(cloud[i] * 1000);
+      const opacity = showClouds ? cloudAlbedo(cloud[i] * 1000) : 0;
       if (opacity > 0.01 && cloudTop[i] > highest) highest = cloudTop[i];
       const onLand = land && land[i];
       const frozen = onLand ? Math.min(1, snow[i] / 20) : (cover && cover[i] > 0 ? cover[i] : 1) * Math.min(1, ice[i] / 0.5);
@@ -609,8 +624,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       }
       surface[4 * i] = onLand ? 0.06 : 1 - 0.85 * frozen;
       surface[4 * i + 1] = opacity;
-      surface[4 * i + 2] = cloudTop[i];
-      surface[4 * i + 3] = cloudBase[i];
+      surface[4 * i + 2] = showClouds ? cloudTop[i] : 0;
+      surface[4 * i + 3] = showClouds ? cloudBase[i] : 0;
     }
     viewer.updateColors(rgb);
     viewer.updateSurface(surface, highest);
@@ -663,7 +678,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    * uploads the field only when a new one arrives. Until the frame
    * carries the chosen field, the globe and legend keep the last one.
    */
-  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, sea: null, values: null }, iceCoverCache = { cover: null, sea: null, values: null }, pondCache = { pond: null, cover: null, sea: null, values: null };
+  let overlayLabel = '', uploaded = null, iceCache = { ice: null, cover: null, sea: null, values: null }, iceCoverCache = { cover: null, sea: null, values: null }, pondCache = { pond: null, cover: null, sea: null, values: null }, elevCache = { elev: null, land: null, values: null };
   function overlayValues(overlay) {
     if (overlay.field === 'ice' && latest.ice && latest.concentration) {
       if (iceCache.ice !== latest.ice || iceCache.cover !== latest.concentration || iceCache.sea !== seaCells) {
@@ -688,6 +703,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
         pondCache = { pond, cover, sea: seaCells, values: out };
       }
       return pondCache.values;
+    }
+    if (overlay.field === 'elevation' && latest.elevation && latest.land) {
+      if (elevCache.elev !== latest.elevation || elevCache.land !== latest.land) {
+        const elev = latest.elevation, land = latest.land, out = new Float32Array(elev.length);
+        for (let i = 0; i < elev.length; i++) out[i] = land[i] ? Math.max(0, elev[i]) : Math.min(-1e-3, elev[i]);
+        elevCache = { elev, land, values: out };
+      }
+      return elevCache.values;
     }
     return aloft(latest[overlay.field]);
   }
@@ -720,13 +743,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     } else {
       const paletteName = settings.palette === 'auto' ? defaultPaletteFor(overlay) : settings.palette;
       const stops = PALETTES[paletteName] ?? PALETTES.viridis;
+      const split = SPLIT_PALETTES.has(paletteName);
       if (isLog) {
         const span = Math.log(max / min);
-        viewer.setColorMap({ kind: 'palette', stops, a: 1 / span, b: -Math.log(min) / span, log: true, logScale: overlay.scale, logMin: min, missing: NO_DATA, terrain: hasLand });
+        viewer.setColorMap({ kind: 'palette', stops, a: 1 / span, b: -Math.log(min) / span, log: true, logScale: overlay.scale, logMin: min, split, missing: NO_DATA, terrain: hasLand });
       } else {
-        viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), missing: NO_DATA, terrain: hasLand });
+        viewer.setColorMap({ kind: 'palette', stops, a: overlay.scale / (max - min), b: ((overlay.offset || 0) - min) / (max - min), split, missing: NO_DATA, terrain: hasLand });
       }
-      renderScale(stops, min, max, overlay.unit, isLog);
+      renderScale(stops, min, max, overlay.unit, isLog, split);
       const columnField = ['ps', 'mslp', 'rain', 'water', 'cloud', 'cloudLow', 'cloudMid', 'cloudHigh', 'cloudCumulus', 'cloudDeck', 'dust', 'seaSalt', 'dms', 'smoke', 'aerosol', 'inp', 'ccn', 'dropletRadius', 'ice', 'concentration', 'meltPond', 'albedo', 'shortwave', 'longwave', 'soil', 'canopyWater', 'snow', 'vegetation', 'elevation'].includes(overlay.field);
       overlayLabel = settings.view === 'ocean' ? (DEPTH_OVERLAYS.has(settings.overlay) ? `${OVERLAY_NAMES[settings.overlay]} @ ${depthLabel(shownDepth())}` : `${OVERLAY_NAMES[settings.overlay]} · current @ ${depthLabel(shownDepth())}`) : columnField ? `${OVERLAY_NAMES[settings.overlay]} · wind @ ${levelLabel(shownLevel())}` : `${OVERLAY_NAMES[settings.overlay]} @ ${levelLabel(shownLevel())}`;
     }
@@ -785,7 +809,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
 
   function paintRivers() {
     if (!rivers) return;
-    const on = settings.rivers === 'on' && hasLand && !!riverNet;
+    const on = (settings.view === 'space' || settings.rivers === 'on') && hasLand && !!riverNet;
     rivers.setVisible(on);
     if (!on || !latest) return;
     const raw = latest.riverDischarge;
@@ -880,7 +904,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('depthLabel').classList.toggle('hidden', !depths);
     document.getElementById('depthOptions').classList.toggle('hidden', !depths);
     for (const id of ['overlayLabel', 'overlayOptions', 'animateLabel', 'animateOptions']) document.getElementById(id).classList.toggle('hidden', space);
-    for (const id of ['lightLabel', 'lightOptions', 'frameLabel', 'frameOptions']) document.getElementById(id).classList.toggle('hidden', !space);
+    for (const id of ['cloudsLabel', 'cloudsOptions', 'lightLabel', 'lightOptions', 'frameLabel', 'frameOptions']) document.getElementById(id).classList.toggle('hidden', !space);
     const sphereButton = document.querySelector('[data-setting="projection"] [data-value="sphere"]');
     sphereButton.dataset.tip = space ? 'Perspective' : 'Orthographic';
     sphereButton.setAttribute('aria-label', sphereButton.dataset.tip);
@@ -894,11 +918,11 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('depthReadout').textContent = depthLabel(recent.depth);
     document.getElementById('depthSurface').classList.toggle('selected', settings.depth === 'surface');
     document.getElementById('depthRange').classList.toggle('selected', settings.depth !== 'surface');
-    document.getElementById('sunSlider').value = String(Math.sqrt(settings.sun / LIGHT_MAX.sun));
-    document.getElementById('ambientSlider').value = String(Math.sqrt(settings.ambient / LIGHT_MAX.ambient));
+    document.getElementById('sunSlider').value = String(Math.sqrt(Math.min(LIGHT_MAX.sun, settings.sun) / LIGHT_MAX.sun));
+    document.getElementById('ambientSlider').value = String(Math.sqrt(Math.min(LIGHT_MAX.ambient, settings.ambient) / LIGHT_MAX.ambient));
     document.getElementById('frameSlider').value = String(settings.frame);
     for (const id of ['isolineLabel', 'isolineOptions']) document.getElementById(id).classList.toggle('hidden', settings.view !== 'atmosphere');
-    for (const id of ['riversLabel', 'riversOptions']) document.getElementById(id).classList.toggle('hidden', !hasLand);
+    for (const id of ['riversLabel', 'riversOptions']) document.getElementById(id).classList.toggle('hidden', !hasLand || space);
     document.getElementById('animateLabel').textContent = settings.view === 'ocean' ? 'Current animation' : 'Wind animation';
     document.getElementById('isolineLabel').textContent = isolines.label;
     document.getElementById('isolineUnit').textContent = isolines.unit;
@@ -999,7 +1023,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       if (settings.isobars === 'on') fields.add(isolinesFor(activeLevel()).subscribe);
       if (settings.view === 'atmosphere' && HEIGHT_OVERLAYS.has(settings.overlay) && activeLevel() !== 'surface') fields.add('ps');
     }
-    if (settings.rivers === 'on') {
+    if (settings.view === 'space' || settings.rivers === 'on') {
       fields.add('riverDischarge');
       if (!ready?.options?.ocean?.riverRouting) { fields.add('soil'); fields.add('rain'); }
     }
@@ -1060,7 +1084,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (overlay && overlay.field === 'meltPond' && value !== null && !Number.isNaN(value) && latest.concentration && latest.concentration.length > selected) {
       text = `${overlay.label}: ${value.toFixed(0)}% (ice ${(100 * latest.concentration[selected]).toFixed(0)}%)`;
     }
-    if (settings.rivers === 'on' && riverFlow && riverFlow.length > selected && riverFlow[selected] >= 100) {
+    if ((settings.view === 'space' || settings.rivers === 'on') && riverFlow && riverFlow.length > selected && riverFlow[selected] >= 100) {
       const q = riverFlow[selected];
       const qText = q >= 1000 ? `${Math.round(q).toLocaleString()} m³/s` : `${q.toFixed(0)} m³/s`;
       text = text === 'no overlay' ? `River flow: ${qText}` : `${text} · river ${qText}`;
