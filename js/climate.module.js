@@ -1072,6 +1072,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     }
     if (stats) stats.dom.style.display = settings.stats === 'on' ? '' : 'none';
     if (viewer) viewer.setSpace({ enabled: space, frame: settings.frame, ambient: settings.ambient, intensity: settings.sun });
+    refreshTip();
     if (!latest) return;
     if (!sec) {
       paintOverlay();
@@ -1080,7 +1081,6 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       paintRivers();
       paintGraticule();
     }
-    refreshTip();
     if (coast) coast.setVisible(hasLand && settings.view !== 'space' && !sec);
     showDate(latest.time);
     const rate = secondsPerSimulatedDay();
@@ -1234,9 +1234,19 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     }
     return `<div class="value">${text}</div><div>${positionText(selected)}</div>`;
   }
+  const COARSE_POINTER = matchMedia('(pointer: coarse)');
+  let usingTouch = COARSE_POINTER.matches;
+  COARSE_POINTER.addEventListener('change', (event) => { usingTouch = event.matches; refreshTip(); });
+  const CONTROLS_HINT = {
+    mouse: '<span><b>Left-click &amp; drag</b> rotate</span> · <span><b>Right-click &amp; drag</b> translate</span> · <span><b>Alt+click &amp; drag</b> roll</span> · <span><b>Scroll</b> zoom</span>',
+    touch: '<span><b>1-finger drag</b> rotate</span> · <span><b>2-finger drag</b> translate</span> · <span><b>Pinch</b> zoom</span> · <span><b>2-finger twist</b> roll</span>',
+  };
   function refreshTip() {
     const tip = document.getElementById('tip');
-    const html = hoverTip !== null ? `<div class="value">${hoverTip}</div>` : settings.view === 'section' ? sectionTip : readoutHtml();
+    const primary = hoverTip !== null ? `<div class="value">${hoverTip}</div>` : settings.view === 'section' ? sectionTip : readoutHtml();
+    const isHint = primary === null && settings.view !== 'section';
+    const html = isHint ? (usingTouch ? CONTROLS_HINT.touch : CONTROLS_HINT.mouse) : primary;
+    tip.classList.toggle('hint', isHint);
     tip.classList.toggle('hidden', html === null);
     if (html !== null && tip.innerHTML !== html) tip.innerHTML = html;
   }
@@ -1273,6 +1283,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     let press = null;
     const down = new Set();
     globe.addEventListener('pointerdown', (event) => {
+      const touched = event.pointerType === 'touch';
+      if (touched !== usingTouch) { usingTouch = touched; refreshTip(); }
       down.add(event.pointerId);
       press = event.button === 0 && down.size === 1 ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), slack: event.pointerType === 'touch' ? 10 : 4 } : null;
     });
