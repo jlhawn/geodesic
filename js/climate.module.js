@@ -13,6 +13,7 @@ import { pickDevice, isMobileBrowser, probeN, PROBE_VERSION, DESKTOP_MAX_N, MOBI
 import { defaultRunFor } from "./defaultRun.module.js";
 import { CLOUD_RANGES, CLOUD_OPACITY_PATH } from "./frames.module.js";
 import { buildRiverNetworkFromGrid, accumulateDiagnosticDischarge } from "./ocean/river.module.js";
+import { createCrossSectionView } from "./crossSectionView.module.js";
 
 const WIND_MAX = { surface: 25, 1000: 30, 850: 40, 700: 40, 500: 50, 250: 70, 70: 100, 10: 150 };
 const VERTICAL_MAX = { surface: 10, 1000: 3, 850: 10, 700: 10, 500: 10, 250: 10, 70: 3, 10: 1 };
@@ -188,7 +189,7 @@ const PALETTES = {
  */
 const PHONE = matchMedia('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
 
-const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, rivers: 'off', clouds: 'on', graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off' };
+const DEFAULTS = { view: 'atmosphere', overlay: 'wind', level: 'surface', depth: 'surface', tempScale: 'fixed', animate: 'particles', isobars: 'off', isobarStep: 5, heightStep: 60, rivers: 'off', clouds: 'on', graticule: '15', projection: 'sphere', palette: 'auto', colorScale: 'auto', panel: PHONE.matches ? 'closed' : 'open', sun: 1, ambient: 0.004, frame: 0, stats: 'off', sectionSlice: 'hadley', sectionLon: -150, sectionLat: 0, sectionField: 'psi', sectionFlow: 'particles', sectionContours: 'on', sectionSmooth: 'off', sectionOcean: 'temp' };
 
 /*
  * The contour row draws isobars of surface pressure at the surface and
@@ -209,6 +210,14 @@ function loadSettings() {
     if (!['auto', 'linear', 'log'].includes(settings.colorScale)) settings.colorScale = DEFAULTS.colorScale;
     if (settings.tempScale !== 'fixed' && settings.tempScale !== 'level') settings.tempScale = DEFAULTS.tempScale;
     if (settings.clouds !== 'on' && settings.clouds !== 'off') settings.clouds = DEFAULTS.clouds;
+    if (!['hadley', 'walker', 'meridian', 'latitude'].includes(settings.sectionSlice)) settings.sectionSlice = DEFAULTS.sectionSlice;
+    if (!['psi', 'wind', 'temp', 'moisture'].includes(settings.sectionField)) settings.sectionField = DEFAULTS.sectionField;
+    if (!['particles', 'arrows', 'none'].includes(settings.sectionFlow)) settings.sectionFlow = DEFAULTS.sectionFlow;
+    if (settings.sectionContours !== 'on' && settings.sectionContours !== 'off') settings.sectionContours = DEFAULTS.sectionContours;
+    if (settings.sectionSmooth !== 'on' && settings.sectionSmooth !== 'off') settings.sectionSmooth = DEFAULTS.sectionSmooth;
+    if (!['temp', 'current', 'off'].includes(settings.sectionOcean)) settings.sectionOcean = DEFAULTS.sectionOcean;
+    if (!Number.isFinite(Number(settings.sectionLon))) settings.sectionLon = DEFAULTS.sectionLon;
+    if (!Number.isFinite(Number(settings.sectionLat))) settings.sectionLat = DEFAULTS.sectionLat;
     if (settings.overlay === 'clouds') { settings.overlay = 'none'; settings.view = 'space'; }
     reconcile(settings);
     return settings;
@@ -231,9 +240,9 @@ function applyOverrides(settings, overrides) {
   for (const key of Object.keys(DEFAULTS)) {
     if (!(key in overrides) || key === 'level' || key === 'depth') continue;
     let value = overrides[key];
-    if (typeof DEFAULTS[key] === 'number') { if (Number(value) >= 0 && (Number(value) > 0 || key === 'sun' || key === 'ambient' || key === 'frame')) settings[key] = Number(value); continue; }
+    if (typeof DEFAULTS[key] === 'number') { if (Number.isFinite(Number(value)) && (key === 'sectionLon' || key === 'sectionLat' || (Number(value) >= 0 && (Number(value) > 0 || key === 'sun' || key === 'ambient' || key === 'frame')))) settings[key] = Number(value); continue; }
     if (key === 'overlay') value = OVERLAY_ALIASES[value] ?? value;
-    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' || key === 'rivers' || key === 'clouds' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
+    const known = key === 'palette' ? (value === 'auto' || PALETTES[value]) : key === 'colorScale' ? ['auto', 'linear', 'log'].includes(value) : key === 'tempScale' ? ['fixed', 'level'].includes(value) : key === 'overlay' ? OVERLAYS[value] : key === 'view' ? ['space', 'atmosphere', 'ocean', 'section', 'data'].includes(value) : key === 'panel' ? ['open', 'closed'].includes(value) : key === 'isobars' || key === 'rivers' || key === 'clouds' || key === 'sectionContours' || key === 'sectionSmooth' ? ['on', 'off'].includes(value) : document.querySelector(`[data-setting="${key}"] [data-value="${CSS.escape(value)}"]`);
     if (known) settings[key] = value;
   }
   reconcile(settings);
@@ -252,8 +261,8 @@ function reconcile(settings) {
   settings.level = validLevel(settings.level) ?? DEFAULTS.level;
   settings.depth = validDepth(settings.depth) ?? DEFAULTS.depth;
   if (!OVERLAYS[settings.overlay]) settings.overlay = DEFAULTS.overlay;
-  if (!['space', 'atmosphere', 'ocean'].includes(settings.view)) settings.view = modeOf(settings.overlay);
-  if (settings.view !== 'space' && !MODE_OVERLAYS[settings.view].flat().includes(settings.overlay)) settings.overlay = MODE_DEFAULT_OVERLAY[settings.view];
+  if (!['space', 'atmosphere', 'ocean', 'section'].includes(settings.view)) settings.view = modeOf(settings.overlay);
+  if (settings.view !== 'space' && settings.view !== 'section' && !MODE_OVERLAYS[settings.view].flat().includes(settings.overlay)) settings.overlay = MODE_DEFAULT_OVERLAY[settings.view];
 }
 function saveSettings(settings) {
   try { localStorage.setItem('climate.settings', JSON.stringify(settings)); } catch { /* storage unavailable */ }
@@ -363,6 +372,7 @@ const VIEW_NOTES = [
   ['Satellite', 'Renders the planet as it would look from space: ocean, ice and cloud lit by the sun in its true direction for the model date and time, a dark ambient on the night side, and the stars turning behind it once a sidereal day. Sunlight is reddened and dimmed by the air it crosses, so seen from above the terminator is a dim blue-gray twilight rather than a band of color, and the picture passes through a camera\'s toe that crushes that dim light as a photograph does. Cloud is white by its albedo, which rises more slowly with the water than the overlays\' opacity does, so thin cloud stays translucent and only thick cloud reads white. Clouds stand at their diagnosed heights, so near the terminator high cloud catches the last, reddening light after the ground below has gone dark (its reddening deepened so that it reads), then the twilight sky\'s orange, pink and purple as the planet\'s shadow climbs; its tops shade toward and away from the sun at every hour, and it casts long shadows on the cloud and ground beyond, as mountains do. Heights are drawn at their real size, the terrain\'s and the cloud tops\' slopes twenty times for their shading, so that they read at the globe\'s scale. Sunset colors appear only where you look through a long path of air: along the limb near the setting sun, a band layered red, yellow-white and blue with a haze glow around the sun, while the day side keeps a thin blue rim. The sun reddens as it sinks into the air at the limb, and when it is in the frame a faint camera flare follows it, a halo, a streak and rays on the sun with ghost discs across the view, tinted as the sun is and fading out as the globe hides it.'],
   ['Atmosphere', 'Paints the chosen atmosphere overlay on an evenly lit globe; the wind at the chosen height is what the animation follows, and this mode alone offers isobars and height lines.'],
   ['Ocean', 'Paints the chosen ocean overlay on an evenly lit globe; the current at the chosen depth is what the animation follows.'],
+  ['Cross-section', 'Slices the atmosphere (1000 to 10 hPa) and upper ocean (0 to 500 m) vertically: global zonal-mean Hadley, Ferrel and Polar cells, the Pacific-centered equatorial Walker circulation with its coupled ocean thermocline and Equatorial Undercurrent, or any custom meridian or latitude slice.'],
   ['Wind animation', 'Particles trace the wind at the chosen height as fading trails, brighter where it blows faster; Vectors draw one arrow per cell; None hides the motion.'],
   ['Height', 'The pressure level shown by the wind, temperature, humidity and vertical-motion views and followed by the animation: Surface is the lowest layer, 20 to 60 m up depending on the model\'s layers, except for vertical motion, which there is taken at nine-tenths of the surface pressure, and the slider climbs from 1000 to 10 hPa giving each of the model\'s layers the same width, so the thin layers near the ground get as much room as the deep ones aloft. Where the ground rises above the level the map shows its relief in gray and the particles stop. Column views hide it and use the surface wind.'],
   ['Depth', 'The depth shown by the sea temperature, current and upwelling views and followed by the animation: Surface is the mixed layer (50 m for upwelling), and the slider descends to 5500 m giving each of the ocean\'s layers the same width by its subtropical depth, each cell showing the layer that holds the depth. Where the sea floor rises above the depth the map shows its relief in gray, as it shows the land. Column views hide it and use the surface current.'],
@@ -456,7 +466,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   const depthLabel = (depth) => (depth === 'surface' ? 'Surface' : `${depth} m`);
   const recent = { level: 850, depth: 200 };
   let latest = null, grid = null, viewer = null, particles = null, arrows = null, isobars = null, graticule = null, coast = null, highlight = null, rivers = null, riverNet = null, riverFlow = null, riverCellArea = null, rgb = null, running = !paused, animatedSource = null, seaCells = null;
-  let cells = null, centres = null, selected = -1, hoverTip = null, neighbours = null, surface = null;
+  let cells = null, centres = null, selected = -1, hoverTip = null, sectionTip = null, neighbours = null, surface = null;
+  const sectionView = createCrossSectionView(document.getElementById('section'), { onHover: (html) => { sectionTip = html; refreshTip(); } });
   let geographyFields = {}, hasLand = false;
   const clock = [];
   let haltedAt = null, haltedReason = null;
@@ -860,9 +871,41 @@ export default function runClimate({ N = null, from = null, levels = null, worke
 
   const overlayAvailable = (key) => { const guard = OVERLAY_GUARDS[key]; return !guard || !ready ? true : guard(ready.options); };
 
+  function renderSectionLegend() {
+    const meta = sectionView.legendMeta();
+    const scaleRow = document.querySelector('.scaleRow');
+    scaleRow.classList.remove('hidden');
+    const stops = meta.palette.map(([, r, g, b]) => [r / 255, g / 255, b / 255]);
+    const canvas = document.getElementById('scale'), c = canvas.getContext('2d'), image = c.createImageData(canvas.width, 1);
+    for (let x = 0; x < canvas.width; x++) {
+      const t = x / (canvas.width - 1);
+      let rgbAt = stops[stops.length - 1];
+      for (let i = 1; i < meta.palette.length; i++) {
+        if (t <= meta.palette[i][0]) {
+          const [t0, r0, g0, b0] = meta.palette[i - 1], [t1, r1, g1, b1] = meta.palette[i];
+          const f = (t - t0) / Math.max(1e-6, t1 - t0);
+          rgbAt = [(r0 + f * (r1 - r0)) / 255, (g0 + f * (g1 - g0)) / 255, (b0 + f * (b1 - b0)) / 255];
+          break;
+        }
+      }
+      image.data[4 * x] = Math.round(255 * rgbAt[0]);
+      image.data[4 * x + 1] = Math.round(255 * rgbAt[1]);
+      image.data[4 * x + 2] = Math.round(255 * rgbAt[2]);
+      image.data[4 * x + 3] = 255;
+    }
+    c.putImageData(image, 0, 0);
+    const ticks = document.getElementById('scaleTicks').children;
+    ticks[0].textContent = meta.ticks[0];
+    ticks[1].textContent = meta.ticks[1];
+    ticks[2].textContent = meta.ticks[2];
+    const sliceNames = { hadley: 'Hadley / Ferrel / Polar', walker: 'Walker circulation', meridian: `Meridian ${Math.abs(settings.sectionLon)}°${settings.sectionLon >= 0 ? 'E' : 'W'}`, latitude: `Latitude ${Math.abs(settings.sectionLat)}°${settings.sectionLat >= 0 ? 'N' : 'S'}` };
+    document.getElementById('data').textContent = `${sliceNames[settings.sectionSlice] ?? 'Cross-section'} · ${meta.title}`;
+  }
+
   function render() {
     const mode = settings.view === 'ocean' ? 'ocean' : 'atmosphere', overlayBox = document.getElementById('overlayOptions');
-    if (settings.view !== 'space' && !overlayAvailable(settings.overlay)) {
+    const sec = settings.view === 'section';
+    if (settings.view !== 'space' && !sec && !overlayAvailable(settings.overlay)) {
       settings.overlay = MODE_DEFAULT_OVERLAY[mode];
       saveSettings(settings);
     }
@@ -895,9 +938,10 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       for (const button of group.querySelectorAll('button[data-value]')) button.classList.toggle('selected', button.dataset.value === current);
     }
     const chosen = overlayBox.querySelector('button.selected'), note = NOTES.get(OVERLAYS[settings.overlay].note ?? OVERLAYS[settings.overlay].label);
-    if (chosen && note) { overlayNote.textContent = note; chosen.after(overlayNote); } else overlayNote.remove();
+    if (!sec && chosen && note) { overlayNote.textContent = note; chosen.after(overlayNote); } else overlayNote.remove();
     const space = settings.view === 'space';
     const heights = settings.view === 'atmosphere' && HEIGHT_OVERLAYS.has(settings.overlay);
+    document.getElementById('globeRow').classList.toggle('hidden', sec);
     document.getElementById('heightLabel').classList.toggle('hidden', !heights);
     document.getElementById('heightOptions').classList.toggle('hidden', !heights);
     const tempScale = settings.view === 'atmosphere' && settings.overlay === 'temp';
@@ -906,8 +950,25 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     const depths = settings.view === 'ocean' && DEPTH_OVERLAYS.has(settings.overlay);
     document.getElementById('depthLabel').classList.toggle('hidden', !depths);
     document.getElementById('depthOptions').classList.toggle('hidden', !depths);
-    for (const id of ['overlayLabel', 'overlayOptions', 'animateLabel', 'animateOptions']) document.getElementById(id).classList.toggle('hidden', space);
+    for (const id of ['overlayLabel', 'overlayOptions', 'animateLabel', 'animateOptions']) document.getElementById(id).classList.toggle('hidden', space || sec);
     for (const id of ['cloudsLabel', 'cloudsOptions', 'lightLabel', 'lightOptions', 'frameLabel', 'frameOptions']) document.getElementById(id).classList.toggle('hidden', !space);
+    for (const id of ['sectionSliceLabel', 'sectionSliceOptions', 'sectionFieldLabel', 'sectionFieldOptions', 'sectionFlowLabel', 'sectionFlowOptions', 'sectionContoursLabel', 'sectionContoursOptions', 'sectionSmoothLabel', 'sectionSmoothOptions']) document.getElementById(id).classList.toggle('hidden', !sec);
+    const customPos = sec && (settings.sectionSlice === 'meridian' || settings.sectionSlice === 'latitude');
+    document.getElementById('sectionPosLabel').classList.toggle('hidden', !customPos);
+    document.getElementById('sectionPosOptions').classList.toggle('hidden', !customPos);
+    if (customPos) {
+      const isLon = settings.sectionSlice === 'meridian';
+      const slider = document.getElementById('sectionPosSlider');
+      document.getElementById('sectionPosLabel').textContent = isLon ? 'Slice longitude' : 'Slice latitude';
+      slider.min = isLon ? '-180' : '-75';
+      slider.max = isLon ? '180' : '75';
+      const val = isLon ? settings.sectionLon : settings.sectionLat;
+      slider.value = String(val);
+      document.getElementById('sectionPosReadout').textContent = isLon ? (Math.abs(val) === 180 ? '180°' : val === 0 ? '0°' : `${Math.abs(val)}°${val > 0 ? 'E' : 'W'}`) : (val === 0 ? 'EQ' : `${Math.abs(val)}°${val > 0 ? 'N' : 'S'}`);
+    }
+    const showSecOcean = sec && settings.sectionSlice !== 'hadley' && (!ready || ready.ocean);
+    document.getElementById('sectionOceanLabel').classList.toggle('hidden', !showSecOcean);
+    document.getElementById('sectionOceanOptions').classList.toggle('hidden', !showSecOcean);
     const sphereButton = document.querySelector('[data-setting="projection"] [data-value="sphere"]');
     sphereButton.dataset.tip = space ? 'Perspective' : 'Orthographic';
     sphereButton.setAttribute('aria-label', sphereButton.dataset.tip);
@@ -925,14 +986,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('ambientSlider').value = String(Math.sqrt(Math.min(LIGHT_MAX.ambient, settings.ambient) / LIGHT_MAX.ambient));
     document.getElementById('frameSlider').value = String(settings.frame);
     for (const id of ['isolineLabel', 'isolineOptions']) document.getElementById(id).classList.toggle('hidden', settings.view !== 'atmosphere');
-    for (const id of ['riversLabel', 'riversOptions']) document.getElementById(id).classList.toggle('hidden', !hasLand || space);
+    for (const id of ['riversLabel', 'riversOptions']) document.getElementById(id).classList.toggle('hidden', !hasLand || space || sec);
     document.getElementById('animateLabel').textContent = settings.view === 'ocean' ? 'Current animation' : 'Wind animation';
     document.getElementById('isolineLabel').textContent = isolines.label;
     document.getElementById('isolineUnit').textContent = isolines.unit;
     const paletteSelect = document.getElementById('palette');
     const colorScaleSelect = document.getElementById('colorScale');
     const overlay = OVERLAYS[settings.overlay];
-    const palettes = !space && !!overlay.kind;
+    const palettes = !space && !sec && !!overlay.kind;
     const scalable = palettes && !!overlay.logRange && !(overlay.kind === 'clouds' && settings.palette === 'auto') && !(overlay.kind === 'plumes' && settings.palette === 'auto');
     paletteSelect.style.display = palettes ? '' : 'none';
     colorScaleSelect.style.display = scalable ? '' : 'none';
@@ -944,6 +1005,13 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     panel.inert = settings.panel !== 'open';
     document.documentElement.classList.toggle('panel-open', settings.panel === 'open');
     frameGlobe();
+    document.getElementById('globe').style.visibility = sec ? 'hidden' : '';
+    sectionView.setVisible(sec);
+    sectionView.setOptions({ field: settings.sectionField, oceanField: settings.sectionOcean === 'current' ? 'current' : 'temp', flow: settings.sectionFlow, contours: settings.sectionContours === 'on', ocean: showSecOcean && settings.sectionOcean !== 'off' });
+    if (sec) {
+      sectionView.resize();
+      renderSectionLegend();
+    }
     if (settings.stats === 'on' && !stats) {
       stats = new Stats();
       stats.dom.style.cssText = 'position:absolute;right:12px;top:calc(56px + env(safe-area-inset-top));cursor:pointer;opacity:0.9;z-index:11';
@@ -952,13 +1020,15 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (stats) stats.dom.style.display = settings.stats === 'on' ? '' : 'none';
     if (viewer) viewer.setSpace({ enabled: space, frame: settings.frame, ambient: settings.ambient, intensity: settings.sun });
     if (!latest) return;
-    paintOverlay();
-    paintWind();
-    paintIsobars();
-    paintRivers();
-    paintGraticule();
+    if (!sec) {
+      paintOverlay();
+      paintWind();
+      paintIsobars();
+      paintRivers();
+      paintGraticule();
+    }
     refreshTip();
-    if (coast) coast.setVisible(hasLand && settings.view !== 'space');
+    if (coast) coast.setVisible(hasLand && settings.view !== 'space' && !sec);
     showDate(latest.time);
     const rate = secondsPerSimulatedDay();
     document.getElementById('rate').textContent = !running ? (haltedAt !== null ? `halted at day ${Math.floor(haltedAt)}: ${haltedReason ?? "the model's state is no longer finite — restore a snapshot or reload"}` : 'paused') : rate === null ? 'measuring…' : `${rate.toFixed(1)} seconds per simulated day`;
@@ -1015,6 +1085,23 @@ export default function runClimate({ N = null, from = null, levels = null, worke
    */
   const modelShown = () => !document.getElementById('modelModal').classList.contains('hidden');
   function subscription() {
+    if (settings.view === 'section') {
+      return {
+        level: activeLevel(),
+        depth: activeDepth(),
+        fields: [],
+        diagnostics: modelShown(),
+        section: {
+          kind: settings.sectionSlice,
+          lon: settings.sectionLon,
+          lat: settings.sectionLat,
+          nBins: isMobile ? 60 : 72,
+          ocean: settings.sectionSlice !== 'hadley' && settings.sectionOcean !== 'off',
+          smooth: settings.sectionSmooth === 'on',
+          tauDays: 5,
+        },
+      };
+    }
     const fields = new Set();
     if (settings.view === 'space') for (const name of ['cloud', 'cloudTop', 'cloudBase', 'ice', 'concentration', 'meltPond', 'chlorophyll', 'soil', 'snow', 'vegetation']) fields.add(name);
     else {
@@ -1030,7 +1117,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       fields.add('riverDischarge');
       if (!ready?.options?.ocean?.riverRouting) { fields.add('soil'); fields.add('rain'); }
     }
-    return { level: activeLevel(), depth: activeDepth(), fields: [...fields].sort(), diagnostics: modelShown() };
+    return { level: activeLevel(), depth: activeDepth(), fields: [...fields].sort(), diagnostics: modelShown(), section: null };
   }
   let subscribed = '';
   function subscribe() {
@@ -1096,7 +1183,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   }
   function refreshTip() {
     const tip = document.getElementById('tip');
-    const html = hoverTip !== null ? `<div class="value">${hoverTip}</div>` : readoutHtml();
+    const html = hoverTip !== null ? `<div class="value">${hoverTip}</div>` : settings.view === 'section' ? sectionTip : readoutHtml();
     tip.classList.toggle('hidden', html === null);
     if (html !== null && tip.innerHTML !== html) tip.innerHTML = html;
   }
@@ -1161,6 +1248,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('sunSlider').addEventListener('input', (event) => update({ sun: Math.round(1e3 * LIGHT_MAX.sun * Number(event.target.value) ** 2) / 1e3 }));
     document.getElementById('ambientSlider').addEventListener('input', (event) => update({ ambient: Math.round(1e4 * LIGHT_MAX.ambient * Number(event.target.value) ** 2) / 1e4 }));
     document.getElementById('frameSlider').addEventListener('input', (event) => update({ frame: Number(event.target.value) }));
+    document.getElementById('sectionPosSlider').addEventListener('input', (event) => update(settings.sectionSlice === 'meridian' ? { sectionLon: Number(event.target.value) } : { sectionLat: Number(event.target.value) }));
   }
 
   let ready = null, slopesUploaded = false;
@@ -1191,6 +1279,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
       viewer.updateTerrain(hasLand ? message.elevation : null);
       if (hasLand) {
         coast.set(message.coast, message.coastCells);
+        if (centres) sectionView.buildMiniMap(centres, message.land);
         riverNet = buildRiverNetworkFromGrid(centres, neighbours, message.land, message.elevation, EARTH_RADIUS);
         riverCellArea = new Float64Array(cells.length).fill(4 * Math.PI * EARTH_RADIUS * EARTH_RADIUS / cells.length);
         riverFlow = null;
@@ -1213,6 +1302,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     if (message.type === 'frame') {
       document.getElementById('progress').classList.remove('visible');
       latest = { ...message.fields, ...geographyFields, time: message.time, level: message.level, depth: message.depth, diagnostics: message.diagnostics, engine: message.engine, pause: message.pause, N: ready.N, workers: ready.workers };
+      if (message.section) sectionView.setData(message.section);
       if (!slopesUploaded) { uploadSlopes(); slopesUploaded = true; }
       clock.push({ wall: performance.now(), time: message.time });
       while (clock.length > 2 && clock[clock.length - 1].wall - clock[0].wall > 30000) clock.shift();
@@ -1502,7 +1592,7 @@ export default function runClimate({ N = null, from = null, levels = null, worke
   document.getElementById('menu').addEventListener('click', () => update({ panel: settings.panel === 'open' ? 'closed' : 'open' }));
   const bottom = document.getElementById('bottom');
   new ResizeObserver(() => document.documentElement.style.setProperty('--legend-height', `${bottom.offsetHeight}px`)).observe(bottom);
-  new ResizeObserver(frameGlobe).observe(panel);
+  new ResizeObserver(() => { frameGlobe(); if (settings.view === 'section') sectionView.resize(); }).observe(panel);
   function arrange() {
     document.documentElement.classList.toggle('phone', PHONE.matches);
     (PHONE.matches ? document.getElementById('paletteOptions') : document.querySelector('.scaleRow')).append(document.getElementById('colorScale'), document.getElementById('palette'));

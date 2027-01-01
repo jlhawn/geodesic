@@ -22,9 +22,12 @@ import { profileGpu } from './gpu/profile.module.js';
 import { freshJumpDue } from './physics/land.module.js';
 import { lakeArrays, savedLake, savedLakeOptions, decodeLakeDepths, lakeDepthsUrl } from './physics/lake.module.js';
 import { AEROSOL_FILE, climatologyOn } from './aerosol.module.js';
+import { buildSlicePlan, sampleCrossSectionCpu, deriveCrossSection, createSectionAverager, sliceKey } from './crossSection.module.js';
 
 let model = null, serving = false, running = false, dt = 450, stepsPerFrame = 24, frame = 0;
-let subscription = { level: 'surface', depth: 'surface', fields: [], diagnostics: false };
+let subscription = { level: 'surface', depth: 'surface', fields: [], diagnostics: false, section: null };
+let sectionPlan = null;
+const sectionAverager = createSectionAverager();
 const rain = { total: null, time: 0 };
 const vertical = { values: null, level: null, time: 0 };
 
@@ -57,7 +60,26 @@ async function cpuFrame({ level, depth, fields, diagnostics: summarize }) {
   return { time, level, depth, fields: cpuFrameFields(model, { level, depth, fields }, { step: dt, memories: { rain: rain.total, vertical } }), diagnostics };
 }
 
-const captureFrame = () => (model.beginFrame ? model.beginFrame(subscription) : cpuFrame(subscription));
+async function sampleSection() {
+  if (!subscription.section || !model) return null;
+  const key = sliceKey(subscription.section);
+  if (!sectionPlan || sectionPlan.key !== key) {
+    sectionPlan = buildSlicePlan(model.mesh, subscription.section, model.oceanEngine ?? model.ocean);
+    sectionAverager.reset();
+  }
+  const raw = model.sampleCrossSection ? await model.sampleCrossSection(sectionPlan) : sampleCrossSectionCpu(model, sectionPlan);
+  const smooth = Boolean(subscription.section.smooth);
+  const tauDays = Number(subscription.section.tauDays) || 5;
+  const chosen = smooth ? sectionAverager.fold(raw, sectionPlan, model.time, tauDays) : { raw, samples: 1 };
+  const derived = deriveCrossSection(chosen.raw, sectionPlan, model.time);
+  return { ...derived, smooth, samples: chosen.samples };
+}
+
+function captureFrame() {
+  const basePromise = model.beginFrame ? model.beginFrame(subscription) : cpuFrame(subscription);
+  const secPromise = sampleSection();
+  return Promise.all([basePromise, secPromise]).then(([base, section]) => ({ ...base, section }));
+}
 
 /*
  * The energy record takes a day from the frames' diagnostics: each frame's
@@ -87,11 +109,21 @@ function placeEnergy(model, saved) {
 }
 
 // A frame that is no longer finite stops the loop and tells the page so, in place of the frame.
-function postFrame({ time, level, depth, fields, diagnostics }) {
+function postFrame({ time, level, depth, fields, diagnostics, section = null }) {
   if (!frameIsFinite(fields, diagnostics)) { running = false; self.postMessage({ type: 'halted', day: time / 86400 }); return; }
   if (diagnostics && model.energyRecord) { feedEnergy(diagnostics, time); diagnostics.energy = model.energyRecord.windows(); diagnostics.energyDay = model.energyRecord.newest; }
-  const transfer = [...new Set(Object.values(fields).map((values) => values.buffer))];
-  self.postMessage({ type: 'frame', frame: frame++, time, day: time / 86400, level, depth, engine: model.engine ?? 'cpu', pause: model.beginFrame ? pace.pause : 0, fields, diagnostics }, transfer);
+  const transferSet = new Set(Object.values(fields).map((values) => values.buffer));
+  if (section) {
+    for (const k of ['u', 'v', 'T', 'theta', 'rh', 'qc', 'ps', 'elev', 'psi', 'flowX', 'flowP']) {
+      if (section[k]?.buffer) transferSet.add(section[k].buffer);
+    }
+    if (section.ocean) {
+      for (const k of ['T', 'u', 'v', 'bed', 'oceanFraction', 'thermocline20']) {
+        if (section.ocean[k]?.buffer) transferSet.add(section.ocean[k].buffer);
+      }
+    }
+  }
+  self.postMessage({ type: 'frame', frame: frame++, time, day: time / 86400, level, depth, engine: model.engine ?? 'cpu', pause: model.beginFrame ? pace.pause : 0, fields, diagnostics, section }, [...transferSet]);
 }
 
 async function sendFrame() { postFrame(await captureFrame()); }
@@ -114,7 +146,7 @@ function refresh() {
 async function runFrame(steps) {
   const landAge = model.land ? model.land.record[0] : -1;
   if (model.beginFrame) {
-    const capturing = model.beginFrame(subscription);
+    const capturing = captureFrame();
     capturing.catch(() => {}); // when a step fails first, its error is the one reported
     await model.stepBatch(steps, dt, null, false);
     await yieldToPage();
@@ -526,7 +558,14 @@ self.onmessage = async (event) => {
   } else if (message.type === 'pace') {
     adjustPace(message);
   } else if (message.type === 'subscribe') {
-    subscription = { level: 'surface', depth: 'surface', fields: [], diagnostics: false, ...message.subscription };
+    const prevKey = subscription.section ? sliceKey(subscription.section) : null;
+    const prevSmooth = Boolean(subscription.section?.smooth);
+    subscription = { level: 'surface', depth: 'surface', fields: [], diagnostics: false, section: null, ...message.subscription };
+    const nextKey = subscription.section ? sliceKey(subscription.section) : null;
+    if (nextKey !== prevKey || Boolean(subscription.section?.smooth) !== prevSmooth) {
+      sectionPlan = null;
+      sectionAverager.reset();
+    }
     if (serving && !running) refresh();
   } else if (message.type === 'snapshot') {
     if (serving) await hold(snapshot).catch(report);
@@ -707,6 +746,8 @@ function destroyModel() {
   serving = false;
   inFlight.length = 0;
   sourceModel = sourceGround = null;
+  sectionPlan = null;
+  sectionAverager.reset();
   if (model) {
     try { model.destroy?.(); } catch {}
     model = null;
@@ -726,6 +767,7 @@ async function placeOrRestart(saved, { from = null, paused = true, mobile = mobi
   status('restoring the snapshot…', 0.85);
   await placeSaved(model, saved, currentN);
   currentSoilSeed = saved.soilSeed ?? null;
+  sectionAverager.reset();
   restartRain();
   serving = true;
   self.postMessage({ type: 'ready', N: currentN, relax: model.mesh.relax, cells: model.mesh.nCells, layers: model.core.K, levels: Array.from(model.core.levels), dt, day: model.time / 86400, workers: lastStart?.workers ?? 1, options: currentOptions, diagnoseFirst: model.boundaryLayer ? model.boundaryLayer.diagnoseFirst : null, ...oceanMessage(model), ...geographyMessage(model) });

@@ -1,0 +1,1019 @@
+const LN_P_MIN = Math.log(10);
+const LN_P_MAX = Math.log(1000);
+const Z_MAX = 500;
+
+const PRESSURE_TICKS = [10, 20, 50, 100, 200, 300, 500, 700, 850, 1000];
+const PRESSURE_ALT_KM = { 10: '31', 20: '26', 50: '21', 100: '16', 200: '12', 300: '9', 500: '5.5', 700: '3', 850: '1.5', 1000: '0' };
+const OCEAN_TICKS = [0, 100, 200, 300, 400, 500];
+
+const WALKER_LANDMARKS = [
+  { lon: 80, label: 'Indian Ocn' },
+  { lon: 125, label: 'Maritime' },
+  { lon: 165, label: 'W. Pacific' },
+  { lon: -135, label: 'E. Pacific' },
+  { lon: -65, label: 'S. America' },
+  { lon: -25, label: 'Atlantic' },
+  { lon: 22, label: 'Africa' },
+];
+
+const PALETTES = {
+  psi: [
+    [0.00, 16, 56, 136],
+    [0.25, 42, 128, 198],
+    [0.44, 70, 168, 210],
+    [0.50, 26, 30, 38],
+    [0.56, 208, 148, 72],
+    [0.75, 216, 92, 48],
+    [1.00, 150, 24, 34],
+  ],
+  wind: [
+    [0.00, 20, 42, 124],
+    [0.22, 34, 118, 192],
+    [0.36, 92, 178, 212],
+    [0.40, 28, 32, 40],
+    [0.50, 198, 164, 72],
+    [0.68, 224, 102, 40],
+    [0.85, 196, 32, 68],
+    [1.00, 252, 232, 246],
+  ],
+  temp: [
+    [0.00, 20, 20, 82],
+    [0.20, 40, 84, 168],
+    [0.40, 42, 152, 166],
+    [0.60, 102, 186, 106],
+    [0.78, 226, 176, 62],
+    [0.92, 216, 82, 42],
+    [1.00, 148, 22, 32],
+  ],
+  moisture: [
+    [0.00, 30, 25, 22],
+    [0.22, 74, 56, 36],
+    [0.45, 48, 86, 88],
+    [0.72, 38, 148, 164],
+    [0.92, 112, 206, 222],
+    [1.00, 210, 246, 255],
+  ],
+  oceanT: [
+    [0.00, 14, 24, 78],
+    [0.20, 22, 70, 148],
+    [0.42, 32, 138, 174],
+    [0.64, 90, 192, 144],
+    [0.80, 230, 190, 74],
+    [0.92, 226, 98, 44],
+    [1.00, 164, 24, 34],
+  ],
+  oceanU: [
+    [0.00, 18, 62, 158],
+    [0.28, 56, 144, 214],
+    [0.50, 24, 32, 44],
+    [0.72, 228, 140, 56],
+    [1.00, 188, 34, 44],
+  ],
+};
+
+function sampleStops(stops, t) {
+  const x = Math.max(0, Math.min(1, t));
+  for (let i = 1; i < stops.length; i++) {
+    if (x <= stops[i][0]) {
+      const [t0, r0, g0, b0] = stops[i - 1];
+      const [t1, r1, g1, b1] = stops[i];
+      const f = (x - t0) / Math.max(1e-6, t1 - t0);
+      return [r0 + f * (r1 - r0), g0 + f * (g1 - g0), b0 + f * (b1 - b0)];
+    }
+  }
+  const last = stops[stops.length - 1];
+  return [last[1], last[2], last[3]];
+}
+
+function pToNorm(p) {
+  return (Math.log(Math.max(10, Math.min(1000, p))) - LN_P_MIN) / (LN_P_MAX - LN_P_MIN);
+}
+
+function normToP(ny) {
+  return Math.exp(LN_P_MIN + ny * (LN_P_MAX - LN_P_MIN));
+}
+
+function lonToWalkerNorm(lonDeg, origin = 60) {
+  const l = ((lonDeg % 360) + 360) % 360;
+  return (((l - origin) % 360) + 360) % 360 / 360;
+}
+
+function formatLat(deg) {
+  if (Math.abs(deg) < 0.5) return 'EQ';
+  return `${Math.abs(Math.round(deg))}°${deg >= 0 ? 'N' : 'S'}`;
+}
+
+function formatLon(deg) {
+  const d = ((((deg + 180) % 360) + 360) % 360) - 180;
+  if (Math.abs(d) < 0.5) return '0°';
+  if (Math.abs(Math.abs(d) - 180) < 0.5) return '180°';
+  return `${Math.abs(Math.round(d))}°${d > 0 ? 'E' : 'W'}`;
+}
+
+function sampleGrid(arr, nBins, nRows, bx, ry, periodicX = false) {
+  if (ry < 0 || ry > nRows - 1) return NaN;
+  const r0 = Math.floor(ry), r1 = Math.min(nRows - 1, r0 + 1);
+  const fr = ry - r0;
+  let b0 = Math.floor(bx);
+  let b1 = b0 + 1;
+  const fb = bx - b0;
+  if (periodicX) {
+    b0 = ((b0 % nBins) + nBins) % nBins;
+    b1 = ((b1 % nBins) + nBins) % nBins;
+  } else {
+    b0 = Math.max(0, Math.min(nBins - 1, b0));
+    b1 = Math.max(0, Math.min(nBins - 1, b1));
+  }
+  const v00 = arr[r0 * nBins + b0];
+  const v10 = arr[r0 * nBins + b1];
+  const v01 = arr[r1 * nBins + b0];
+  const v11 = arr[r1 * nBins + b1];
+  let sum = 0, w = 0;
+  const w00 = (1 - fb) * (1 - fr), w10 = fb * (1 - fr), w01 = (1 - fb) * fr, w11 = fb * fr;
+  if (Number.isFinite(v00)) { sum += v00 * w00; w += w00; }
+  if (Number.isFinite(v10)) { sum += v10 * w10; w += w10; }
+  if (Number.isFinite(v01)) { sum += v01 * w01; w += w01; }
+  if (Number.isFinite(v11)) { sum += v11 * w11; w += w11; }
+  return w > 0.35 ? sum / w : NaN;
+}
+
+function rowIndexForPressure(pressures, p) {
+  const lp = Math.log(p);
+  for (let k = 0; k < pressures.length - 1; k++) {
+    const l0 = Math.log(pressures[k]), l1 = Math.log(pressures[k + 1]);
+    if (lp <= l1) return k + Math.max(0, Math.min(1, (lp - l0) / Math.max(1e-6, l1 - l0)));
+  }
+  return pressures.length - 1;
+}
+
+function rowIndexForDepth(depths, z) {
+  for (let k = 0; k < depths.length - 1; k++) {
+    if (z <= depths[k + 1]) return k + Math.max(0, Math.min(1, (z - depths[k]) / Math.max(1e-6, depths[k + 1] - depths[k])));
+  }
+  return depths.length - 1;
+}
+
+function drawContours(ctx, data, nBins, nRows, xAt, yAt, levels, styleFn, periodicX = false) {
+  const maxB = periodicX ? nBins : nBins - 1;
+  for (const level of levels) {
+    const style = styleFn(level);
+    ctx.save();
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width ?? 1;
+    if (style.dash) ctx.setLineDash(style.dash);
+    ctx.beginPath();
+    for (let r = 0; r < nRows - 1; r++) {
+      const y0 = yAt(r), y1 = yAt(r + 1);
+      for (let b = 0; b < maxB; b++) {
+        const bNext = b + 1 < nBins ? b + 1 : 0;
+        const x0 = xAt(b), x1 = b + 1 < nBins ? xAt(b + 1) : xAt(b) + (xAt(1) - xAt(0));
+        const a = data[r * nBins + b];
+        const c = data[r * nBins + bNext];
+        const d = data[(r + 1) * nBins + bNext];
+        const e = data[(r + 1) * nBins + b];
+        if (!Number.isFinite(a) || !Number.isFinite(c) || !Number.isFinite(d) || !Number.isFinite(e)) continue;
+        const pts = [];
+        const cross = (v1, v2, px1, py1, px2, py2) => {
+          if ((v1 < level && v2 >= level) || (v2 < level && v1 >= level)) {
+            const t = (level - v1) / (v2 - v1);
+            pts.push([px1 + t * (px2 - px1), py1 + t * (py2 - py1)]);
+          }
+        };
+        cross(a, c, x0, y0, x1, y0);
+        cross(c, d, x1, y0, x1, y1);
+        cross(d, e, x1, y1, x0, y1);
+        cross(e, a, x0, y1, x0, y0);
+        if (pts.length === 2) {
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          ctx.lineTo(pts[1][0], pts[1][1]);
+        } else if (pts.length === 4) {
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          ctx.lineTo(pts[1][0], pts[1][1]);
+          ctx.moveTo(pts[2][0], pts[2][1]);
+          ctx.lineTo(pts[3][0], pts[3][1]);
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+export function createCrossSectionView(container, { onHover = null } = {}) {
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;';
+  container.append(canvas);
+  const ctx = canvas.getContext('2d');
+  const bgCanvas = document.createElement('canvas');
+  const bgCtx = bgCanvas.getContext('2d');
+  const miniCanvas = document.createElement('canvas');
+  miniCanvas.width = 160;
+  miniCanvas.height = 80;
+  const miniCtx = miniCanvas.getContext('2d');
+  let hasMiniMap = false;
+
+  let width = 1, height = 1, dpr = 1;
+  let visible = false;
+  let section = null;
+  let options = { field: 'psi', oceanField: 'temp', flow: 'particles', contours: true, ocean: true };
+  let layout = null;
+  let bgDirty = true;
+  let hoverPt = null;
+  let animId = null;
+  let lastAnim = 0;
+
+  const ATMOS_PARTICLES = 640;
+  const OCEAN_PARTICLES = 220;
+  const aParts = [];
+  const oParts = [];
+
+  function spawnAtmos(p = {}) {
+    p.nx = Math.random();
+    p.ny = 0.08 + Math.random() * 0.9;
+    p.age = Math.random() * 90;
+    p.ttl = 55 + Math.random() * 75;
+    p.px = p.nx;
+    p.py = p.ny;
+    return p;
+  }
+
+  function spawnOcean(p = {}) {
+    p.nx = Math.random();
+    p.nz = 0.03 + Math.random() * 0.92;
+    p.age = Math.random() * 70;
+    p.ttl = 45 + Math.random() * 65;
+    p.px = p.nx;
+    p.pz = p.nz;
+    return p;
+  }
+
+  for (let i = 0; i < ATMOS_PARTICLES; i++) aParts.push(spawnAtmos());
+  for (let i = 0; i < OCEAN_PARTICLES; i++) oParts.push(spawnOcean());
+
+  function computeLayout() {
+    const phone = document.documentElement.classList.contains('phone');
+    const drawerOpen = !phone && document.documentElement.classList.contains('panel-open');
+    const panelEl = document.getElementById('panel');
+    const drawerW = drawerOpen && panelEl ? panelEl.offsetWidth : 0;
+    const bottomEl = document.getElementById('bottom');
+    const bottomH = bottomEl ? bottomEl.offsetHeight : 64;
+    const topPad = phone ? 84 : 78;
+    const botPad = bottomH + (phone ? 28 : 34);
+    const leftPad = drawerW + (phone ? 44 : 58);
+    const rightPad = phone ? 28 : 50;
+    const plotX = Math.max(40, leftPad);
+    const plotW = Math.max(120, width - plotX - rightPad);
+    const availH = Math.max(160, height - topPad - botPad);
+    const showOcean = Boolean(options.ocean && section?.ocean);
+    const gap = showOcean ? 22 : 0;
+    const atmosH = showOcean ? Math.round((availH - gap) * 0.69) : availH;
+    const oceanH = showOcean ? Math.max(60, availH - gap - atmosH) : 0;
+    const atmos = { x: plotX, y: topPad, w: plotW, h: atmosH };
+    const ocean = showOcean ? { x: plotX, y: topPad + atmosH + gap, w: plotW, h: oceanH } : null;
+    const miniW = phone ? 116 : 156;
+    const miniH = Math.round(miniW / 2);
+    const mini = { x: plotX + plotW - miniW - 8, y: topPad + 8, w: miniW, h: miniH };
+    return { atmos, ocean, mini, phone };
+  }
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = rect.width;
+    height = rect.height;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    bgCanvas.width = canvas.width;
+    bgCanvas.height = canvas.height;
+    layout = computeLayout();
+    bgDirty = true;
+  }
+
+  function psiScale(sec) {
+    if (!sec) return 120;
+    let peak = 0;
+    for (let i = 0; i < sec.psi.length; i++) {
+      const a = Math.abs(sec.psi[i]);
+      if (Number.isFinite(a) && a > peak) peak = a;
+    }
+    if (sec.spec.kind === 'hadley') return Math.max(80, Math.min(240, peak * 1.05 || 150));
+    return Math.max(15, Math.min(120, peak * 1.05 || 35));
+  }
+
+  function buildMiniMap(centres, land) {
+    const w = miniCanvas.width, h = miniCanvas.height;
+    const img = miniCtx.createImageData(w, h);
+    const d = img.data;
+    const landSum = new Float32Array(w * h);
+    const cnt = new Uint16Array(w * h);
+    const n = land.length;
+    for (let i = 0; i < n; i++) {
+      const cx = centres[3 * i], cy = centres[3 * i + 1], cz = centres[3 * i + 2];
+      const lat = Math.asin(Math.max(-1, Math.min(1, cz))) * (180 / Math.PI);
+      const lon = Math.atan2(cy, cx) * (180 / Math.PI);
+      const px = Math.max(0, Math.min(w - 1, Math.floor(lonToWalkerNorm(lon, 60) * w)));
+      const py = Math.max(0, Math.min(h - 1, Math.floor(((90 - lat) / 180) * h)));
+      const idx = py * w + px;
+      landSum[idx] += land[i];
+      cnt[idx]++;
+    }
+    for (let idx = 0; idx < w * h; idx++) {
+      const isLand = cnt[idx] > 0 && landSum[idx] / cnt[idx] >= 0.5;
+      d[4 * idx] = isLand ? 86 : 22;
+      d[4 * idx + 1] = isLand ? 92 : 34;
+      d[4 * idx + 2] = isLand ? 82 : 52;
+      d[4 * idx + 3] = 220;
+    }
+    miniCtx.putImageData(img, 0, 0);
+    hasMiniMap = true;
+    bgDirty = true;
+  }
+
+  function renderAtmosField(targetCtx, rect, sec) {
+    const { nBins, nP, pressures } = sec;
+    const periodicX = sec.spec.kind === 'walker' || sec.spec.kind === 'latitude';
+    const scalePsi = psiScale(sec);
+    const field = options.field;
+    const iw = Math.max(1, Math.round(rect.w));
+    const ih = Math.max(1, Math.round(rect.h));
+    const off = document.createElement('canvas');
+    off.width = iw;
+    off.height = ih;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(iw, ih);
+    const px = img.data;
+    const rowOfY = new Float32Array(ih);
+    const pOfY = new Float32Array(ih);
+    for (let y = 0; y < ih; y++) {
+      const p = normToP(y / Math.max(1, ih - 1));
+      pOfY[y] = p;
+      rowOfY[y] = rowIndexForPressure(pressures, p);
+    }
+
+    for (let x = 0; x < iw; x++) {
+      const bx = (x / Math.max(1, iw - 1)) * (periodicX ? nBins : nBins - 1);
+      const psBin = sampleGrid(sec.ps, nBins, 1, bx, 0, periodicX) / 100;
+      for (let y = 0; y < ih; y++) {
+        const offIdx = 4 * (y * iw + x);
+        if (Number.isFinite(psBin) && pOfY[y] > psBin + 2) {
+          px[offIdx] = 28; px[offIdx + 1] = 26; px[offIdx + 2] = 24; px[offIdx + 3] = 255;
+          continue;
+        }
+        const ry = rowOfY[y];
+        let rgb;
+        if (field === 'psi') {
+          const val = sampleGrid(sec.psi, nBins, nP, bx, ry, periodicX);
+          rgb = Number.isFinite(val) ? sampleStops(PALETTES.psi, 0.5 + 0.5 * (val / scalePsi)) : [24, 26, 32];
+        } else if (field === 'wind') {
+          const val = sampleGrid(sec.u, nBins, nP, bx, ry, periodicX);
+          rgb = Number.isFinite(val) ? sampleStops(PALETTES.wind, (val + 40) / 100) : [24, 26, 32];
+        } else if (field === 'temp') {
+          const val = sampleGrid(sec.T, nBins, nP, bx, ry, periodicX);
+          rgb = Number.isFinite(val) ? sampleStops(PALETTES.temp, (val - 273.15 + 80) / 115) : [24, 26, 32];
+        } else {
+          const rhVal = sampleGrid(sec.rh, nBins, nP, bx, ry, periodicX);
+          const qcVal = sampleGrid(sec.qc, nBins, nP, bx, ry, periodicX);
+          rgb = Number.isFinite(rhVal) ? sampleStops(PALETTES.moisture, rhVal / 1.05) : [24, 26, 32];
+          if (Number.isFinite(qcVal) && qcVal > 2e-6) {
+            const cGlow = Math.min(0.92, Math.sqrt(qcVal / 1.2e-4));
+            rgb = [
+              rgb[0] + (255 - rgb[0]) * cGlow,
+              rgb[1] + (255 - rgb[1]) * cGlow,
+              rgb[2] + (255 - rgb[2]) * cGlow,
+            ];
+          }
+        }
+        px[offIdx] = rgb[0];
+        px[offIdx + 1] = rgb[1];
+        px[offIdx + 2] = rgb[2];
+        px[offIdx + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    targetCtx.drawImage(off, rect.x, rect.y, rect.w, rect.h);
+
+    const xAt = (b) => rect.x + ((b + 0.5) / nBins) * rect.w;
+    const yAtP = (r) => rect.y + pToNorm(pressures[r]) * rect.h;
+
+    if (field === 'temp') {
+      drawContours(targetCtx, sec.theta, nBins, nP, xAt, yAtP, [280, 300, 320, 340, 360, 380, 420, 500], () => ({ color: 'rgba(255,255,255,0.42)', width: 1, dash: [4, 4] }), periodicX);
+    }
+
+    if (options.contours) {
+      const step = sec.spec.kind === 'hadley' ? 25 : Math.max(5, Math.round(scalePsi / 5 / 5) * 5);
+      const levels = [];
+      for (let m = 1; m <= 8; m++) { levels.push(m * step); levels.push(-m * step); }
+      drawContours(targetCtx, sec.psi, nBins, nP, xAt, yAtP, levels, (lvl) => ({
+        color: lvl > 0 ? 'rgba(255, 236, 178, 0.72)' : 'rgba(165, 218, 255, 0.72)',
+        width: Math.abs(lvl) === step ? 1.1 : 1.3,
+        dash: lvl > 0 ? null : [5, 4],
+      }), periodicX);
+    }
+
+    if (options.flow === 'arrows') {
+      drawArrows(targetCtx, rect, sec, periodicX);
+    }
+
+    drawTerrainProfile(targetCtx, rect, sec, periodicX);
+    drawCellAnnotations(targetCtx, rect, sec);
+  }
+
+  function drawTerrainProfile(targetCtx, rect, sec, periodicX) {
+    const { nBins, ps } = sec;
+    targetCtx.save();
+    targetCtx.beginPath();
+    let started = false;
+    for (let b = 0; b < nBins; b++) {
+      const pHpa = Number.isFinite(ps[b]) ? ps[b] / 100 : 1000;
+      const x = rect.x + ((b + 0.5) / nBins) * rect.w;
+      const y = rect.y + pToNorm(Math.min(1000, pHpa)) * rect.h;
+      if (!started) { targetCtx.moveTo(rect.x, rect.y + rect.h); targetCtx.lineTo(rect.x, y); started = true; }
+      targetCtx.lineTo(x, y);
+    }
+    if (started) {
+      const lastP = Number.isFinite(ps[nBins - 1]) ? ps[nBins - 1] / 100 : 1000;
+      targetCtx.lineTo(rect.x + rect.w, rect.y + pToNorm(Math.min(1000, lastP)) * rect.h);
+      targetCtx.lineTo(rect.x + rect.w, rect.y + rect.h);
+      targetCtx.closePath();
+      targetCtx.fillStyle = '#1b1a18';
+      targetCtx.fill();
+      targetCtx.strokeStyle = 'rgba(210, 196, 168, 0.55)';
+      targetCtx.lineWidth = 1.2;
+      targetCtx.stroke();
+    }
+    targetCtx.restore();
+  }
+
+  function drawArrows(targetCtx, rect, sec, periodicX) {
+    const { nBins, nP, pressures, flowX, flowP } = sec;
+    const cols = 18, rows = 9;
+    targetCtx.save();
+    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
+    targetCtx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    targetCtx.lineWidth = 1.2;
+    let maxMag = 1e-4;
+    const samples = [];
+    for (let r = 0; r < rows; r++) {
+      const ny = 0.09 + (r / (rows - 1)) * 0.85;
+      const p = normToP(ny);
+      const ry = rowIndexForPressure(pressures, p);
+      for (let c = 0; c < cols; c++) {
+        const nx = (c + 0.5) / cols;
+        const bx = nx * (periodicX ? nBins : nBins - 1);
+        const vx = sampleGrid(flowX, nBins, nP, bx, ry, periodicX);
+        const vp = sampleGrid(flowP, nBins, nP, bx, ry, periodicX);
+        if (!Number.isFinite(vx) || !Number.isFinite(vp)) continue;
+        const dpNorm = (vp / (p * 100)) / (LN_P_MAX - LN_P_MIN);
+        const dxNorm = vx / (sec.spec.kind === 'hadley' || sec.spec.kind === 'meridian' ? Math.PI : 2 * Math.PI) / 6.371e6;
+        const sx = dxNorm * rect.w;
+        const sy = dpNorm * rect.h;
+        const mag = Math.hypot(sx, sy);
+        if (mag > maxMag) maxMag = mag;
+        samples.push([rect.x + nx * rect.w, rect.y + ny * rect.h, sx, sy, mag]);
+      }
+    }
+    const maxLen = Math.min(rect.w / cols, rect.h / rows) * 0.65;
+    for (const [x, y, sx, sy, mag] of samples) {
+      if (mag < maxMag * 0.04) continue;
+      const len = maxLen * Math.pow(mag / maxMag, 0.55);
+      const ang = Math.atan2(sy, sx);
+      const ex = x + Math.cos(ang) * len;
+      const ey = y + Math.sin(ang) * len;
+      targetCtx.beginPath();
+      targetCtx.moveTo(x - Math.cos(ang) * len * 0.35, y - Math.sin(ang) * len * 0.35);
+      targetCtx.lineTo(ex, ey);
+      targetCtx.stroke();
+      targetCtx.beginPath();
+      targetCtx.moveTo(ex, ey);
+      targetCtx.lineTo(ex - Math.cos(ang - 0.5) * 4.5, ey - Math.sin(ang - 0.5) * 4.5);
+      targetCtx.lineTo(ex - Math.cos(ang + 0.5) * 4.5, ey - Math.sin(ang + 0.5) * 4.5);
+      targetCtx.closePath();
+      targetCtx.fill();
+    }
+    targetCtx.restore();
+  }
+
+  function drawCellAnnotations(targetCtx, rect, sec) {
+    const { nBins, nP, pressures, psi, xCenters } = sec;
+    targetCtx.save();
+    targetCtx.font = '600 11px system-ui, sans-serif';
+    targetCtx.textAlign = 'center';
+    targetCtx.textBaseline = 'middle';
+
+    const labelPeak = (b0, b1, title, minStrength) => {
+      let best = 0, bestB = -1, bestK = -1;
+      for (let k = 4; k < nP - 2; k++) {
+        if (pressures[k] < 120 || pressures[k] > 920) continue;
+        for (let b = b0; b <= b1; b++) {
+          const v = psi[k * nBins + b];
+          if (Number.isFinite(v) && Math.abs(v) > Math.abs(best)) { best = v; bestB = b; bestK = k; }
+        }
+      }
+      if (bestB < 0 || Math.abs(best) < minStrength) return;
+      const x = rect.x + ((bestB + 0.5) / nBins) * rect.w;
+      const y = rect.y + pToNorm(pressures[bestK]) * rect.h;
+      const tag = `${title} ${best > 0 ? '↻' : '↺'} ${Math.abs(best).toFixed(0)}`;
+      const tw = targetCtx.measureText(tag).width + 10;
+      targetCtx.fillStyle = 'rgba(12, 14, 18, 0.68)';
+      targetCtx.fillRect(x - tw / 2, y - 9, tw, 18);
+      targetCtx.fillStyle = best > 0 ? '#ffe8a0' : '#a8dcff';
+      targetCtx.fillText(tag, x, y + 0.5);
+    };
+
+    if (sec.spec.kind === 'hadley') {
+      const binForLat = (lat) => Math.max(0, Math.min(nBins - 1, Math.floor(((lat + 90) / 180) * nBins)));
+      labelPeak(binForLat(-32), binForLat(-2), 'S. Hadley', 20);
+      labelPeak(binForLat(2), binForLat(32), 'N. Hadley', 20);
+      labelPeak(binForLat(-62), binForLat(-34), 'S. Ferrel', 10);
+      labelPeak(binForLat(34), binForLat(62), 'N. Ferrel', 10);
+      labelPeak(binForLat(-85), binForLat(-64), 'Polar', 3);
+      labelPeak(binForLat(64), binForLat(85), 'Polar', 3);
+    } else if (sec.spec.kind === 'walker') {
+      const binForLon = (lon) => Math.max(0, Math.min(nBins - 1, Math.floor(lonToWalkerNorm(lon, 60) * nBins)));
+      const bPac0 = binForLon(120), bPac1 = binForLon(-80);
+      labelPeak(bPac0, bPac1, 'Pacific Walker', 8);
+    }
+    targetCtx.restore();
+  }
+
+  function renderOceanField(targetCtx, rect, sec) {
+    const oc = sec.ocean;
+    if (!oc) return;
+    const { nBins, nZ } = sec;
+    const { depths, T, u, bed, oceanFraction, thermocline20 } = oc;
+    const periodicX = sec.spec.kind === 'walker' || sec.spec.kind === 'latitude';
+    const field = options.oceanField;
+    const iw = Math.max(1, Math.round(rect.w));
+    const ih = Math.max(1, Math.round(rect.h));
+    const off = document.createElement('canvas');
+    off.width = iw;
+    off.height = ih;
+    const octx = off.getContext('2d');
+    const img = octx.createImageData(iw, ih);
+    const px = img.data;
+    const rowOfY = new Float32Array(ih);
+    const zOfY = new Float32Array(ih);
+    for (let y = 0; y < ih; y++) {
+      const z = (y / Math.max(1, ih - 1)) * Z_MAX;
+      zOfY[y] = z;
+      rowOfY[y] = rowIndexForDepth(depths, z);
+    }
+
+    for (let x = 0; x < iw; x++) {
+      const bx = (x / Math.max(1, iw - 1)) * (periodicX ? nBins : nBins - 1);
+      const frac = sampleGrid(oceanFraction, nBins, 1, bx, 0, periodicX);
+      const bedD = sampleGrid(bed, nBins, 1, bx, 0, periodicX);
+      const landCol = !Number.isFinite(frac) || frac < 0.08;
+      for (let y = 0; y < ih; y++) {
+        const offIdx = 4 * (y * iw + x);
+        if (landCol || (Number.isFinite(bedD) && zOfY[y] > bedD)) {
+          px[offIdx] = 28; px[offIdx + 1] = 26; px[offIdx + 2] = 24; px[offIdx + 3] = 255;
+          continue;
+        }
+        const ry = rowOfY[y];
+        let rgb;
+        if (field === 'current') {
+          const val = sampleGrid(u, nBins, nZ, bx, ry, periodicX);
+          rgb = Number.isFinite(val) ? sampleStops(PALETTES.oceanU, 0.5 + 0.5 * (val / 0.8)) : [24, 28, 36];
+        } else {
+          const val = sampleGrid(T, nBins, nZ, bx, ry, periodicX);
+          rgb = Number.isFinite(val) ? sampleStops(PALETTES.oceanT, (val - 2) / 30) : [24, 28, 36];
+        }
+        px[offIdx] = rgb[0];
+        px[offIdx + 1] = rgb[1];
+        px[offIdx + 2] = rgb[2];
+        px[offIdx + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    targetCtx.drawImage(off, rect.x, rect.y, rect.w, rect.h);
+
+    targetCtx.save();
+    targetCtx.strokeStyle = 'rgba(255, 245, 200, 0.92)';
+    targetCtx.lineWidth = 2;
+    targetCtx.beginPath();
+    let drawing = false;
+    for (let b = 0; b < nBins; b++) {
+      const z20 = thermocline20[b];
+      if (!Number.isFinite(z20) || oceanFraction[b] < 0.08 || z20 > Z_MAX) { drawing = false; continue; }
+      const x = rect.x + ((b + 0.5) / nBins) * rect.w;
+      const y = rect.y + (z20 / Z_MAX) * rect.h;
+      if (!drawing) { targetCtx.moveTo(x, y); drawing = true; } else targetCtx.lineTo(x, y);
+    }
+    targetCtx.stroke();
+    targetCtx.font = '600 10.5px system-ui, sans-serif';
+    targetCtx.fillStyle = 'rgba(255, 245, 200, 0.9)';
+    targetCtx.fillText('20 °C thermocline', rect.x + 8, rect.y + 14);
+    targetCtx.restore();
+  }
+
+  function drawAxesAndChrome(targetCtx, sec) {
+    const { atmos, ocean, mini, phone } = layout;
+    const isMeridional = sec.spec.kind === 'hadley' || sec.spec.kind === 'meridian';
+    targetCtx.save();
+    targetCtx.font = `${phone ? 10 : 11}px ui-monospace, Menlo, Consolas, monospace`;
+    targetCtx.fillStyle = '#bbb';
+    targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+    targetCtx.lineWidth = 1;
+
+    targetCtx.strokeRect(atmos.x, atmos.y, atmos.w, atmos.h);
+    targetCtx.textAlign = 'right';
+    targetCtx.textBaseline = 'middle';
+    for (const p of PRESSURE_TICKS) {
+      const y = atmos.y + pToNorm(p) * atmos.h;
+      targetCtx.beginPath();
+      targetCtx.moveTo(atmos.x, y);
+      targetCtx.lineTo(atmos.x + atmos.w, y);
+      targetCtx.stroke();
+      targetCtx.fillText(`${p}`, atmos.x - 6, y);
+      if (!phone && PRESSURE_ALT_KM[p]) {
+        targetCtx.textAlign = 'left';
+        targetCtx.fillStyle = '#888';
+        targetCtx.fillText(`${PRESSURE_ALT_KM[p]} km`, atmos.x + atmos.w + 6, y);
+        targetCtx.fillStyle = '#bbb';
+        targetCtx.textAlign = 'right';
+      }
+    }
+    targetCtx.save();
+    targetCtx.translate(atmos.x - (phone ? 34 : 44), atmos.y + atmos.h / 2);
+    targetCtx.rotate(-Math.PI / 2);
+    targetCtx.textAlign = 'center';
+    targetCtx.fillStyle = '#999';
+    targetCtx.fillText('Pressure (hPa)', 0, 0);
+    targetCtx.restore();
+
+    const axisY = ocean ? ocean.y + ocean.h + 13 : atmos.y + atmos.h + 13;
+    targetCtx.textAlign = 'center';
+    targetCtx.textBaseline = 'top';
+    if (isMeridional) {
+      const lats = [-90, -60, -30, 0, 30, 60, 90];
+      for (const lat of lats) {
+        const nx = (lat + 90) / 180;
+        const x = atmos.x + nx * atmos.w;
+        targetCtx.beginPath();
+        targetCtx.moveTo(x, atmos.y);
+        targetCtx.lineTo(x, atmos.y + atmos.h);
+        if (ocean) { targetCtx.moveTo(x, ocean.y); targetCtx.lineTo(x, ocean.y + ocean.h); }
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#ccc';
+        targetCtx.fillText(formatLat(lat), x, axisY);
+      }
+    } else {
+      const lons = [60, 120, 180, -120, -60, 0, 60];
+      lons.forEach((lon, idx) => {
+        const nx = idx / 6;
+        const x = atmos.x + nx * atmos.w;
+        targetCtx.beginPath();
+        targetCtx.moveTo(x, atmos.y);
+        targetCtx.lineTo(x, atmos.y + atmos.h);
+        if (ocean) { targetCtx.moveTo(x, ocean.y); targetCtx.lineTo(x, ocean.y + ocean.h); }
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#ccc';
+        targetCtx.fillText(formatLon(lon), x, axisY);
+      });
+      if (sec.spec.kind === 'walker' && !phone) {
+        targetCtx.font = '10.5px system-ui, sans-serif';
+        targetCtx.fillStyle = 'rgba(255, 232, 160, 0.85)';
+        const barY = ocean ? atmos.y + atmos.h + 4 : atmos.y + atmos.h - 15;
+        for (const lm of WALKER_LANDMARKS) {
+          const x = atmos.x + lonToWalkerNorm(lm.lon, 60) * atmos.w;
+          targetCtx.fillText(lm.label, x, barY);
+        }
+      }
+    }
+
+    if (ocean) {
+      targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      targetCtx.strokeRect(ocean.x, ocean.y, ocean.w, ocean.h);
+      targetCtx.font = `${phone ? 10 : 11}px ui-monospace, Menlo, Consolas, monospace`;
+      targetCtx.textAlign = 'right';
+      targetCtx.textBaseline = 'middle';
+      for (const z of OCEAN_TICKS) {
+        const y = ocean.y + (z / Z_MAX) * ocean.h;
+        targetCtx.beginPath();
+        targetCtx.moveTo(ocean.x, y);
+        targetCtx.lineTo(ocean.x + ocean.w, y);
+        targetCtx.stroke();
+        targetCtx.fillStyle = '#9ec5e6';
+        targetCtx.fillText(`${z}m`, ocean.x - 6, y);
+      }
+    }
+
+    const titleMap = {
+      hadley: 'Meridional Overturning · Hadley, Ferrel & Polar Cells (Zonal Mean)',
+      walker: 'Equatorial Walker Circulation · 10°S–10°N (Pacific-Centered)',
+      meridian: `Meridional Slice · ${formatLon(sec.spec.lon)} (±7.5°)`,
+      latitude: `Zonal Slice · ${formatLat(sec.spec.lat)} (±6°)`,
+    };
+    const meanTag = sec.smooth ? ` · running mean (${sec.samples})` : ' · instantaneous';
+    targetCtx.font = `600 ${phone ? 11.5 : 13}px system-ui, sans-serif`;
+    targetCtx.textAlign = 'left';
+    targetCtx.textBaseline = 'bottom';
+    targetCtx.fillStyle = '#eee';
+    targetCtx.fillText(`${titleMap[sec.spec.kind] ?? 'Cross-section'}${meanTag}`, atmos.x, atmos.y - 6);
+
+    if (hasMiniMap) {
+      targetCtx.save();
+      targetCtx.fillStyle = 'rgba(10, 12, 16, 0.78)';
+      targetCtx.fillRect(mini.x - 2, mini.y - 2, mini.w + 4, mini.h + 4);
+      targetCtx.drawImage(miniCanvas, mini.x, mini.y, mini.w, mini.h);
+      targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      targetCtx.strokeRect(mini.x, mini.y, mini.w, mini.h);
+      targetCtx.fillStyle = 'rgba(255, 232, 160, 0.28)';
+      targetCtx.strokeStyle = '#ffe8a0';
+      targetCtx.lineWidth = 1.5;
+      if (sec.spec.kind === 'hadley') {
+        targetCtx.fillRect(mini.x, mini.y, mini.w, mini.h);
+        targetCtx.beginPath();
+        targetCtx.moveTo(mini.x + mini.w * 0.5, mini.y + 4);
+        targetCtx.lineTo(mini.x + mini.w * 0.5, mini.y + mini.h - 4);
+        targetCtx.stroke();
+      } else if (sec.spec.kind === 'walker' || sec.spec.kind === 'latitude') {
+        const latCenter = sec.spec.kind === 'walker' ? 0 : sec.spec.lat;
+        const half = sec.spec.kind === 'walker' ? 10 : 6;
+        const y0 = mini.y + ((90 - (latCenter + half)) / 180) * mini.h;
+        const y1 = mini.y + ((90 - (latCenter - half)) / 180) * mini.h;
+        targetCtx.fillRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
+        targetCtx.strokeRect(mini.x, y0, mini.w, Math.max(3, y1 - y0));
+      } else if (sec.spec.kind === 'meridian') {
+        const nx = lonToWalkerNorm(sec.spec.lon, 60);
+        const bw = Math.max(4, (15 / 360) * mini.w);
+        targetCtx.fillRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
+        targetCtx.strokeRect(mini.x + nx * mini.w - bw / 2, mini.y, bw, mini.h);
+      }
+      targetCtx.restore();
+    }
+
+    targetCtx.restore();
+  }
+
+  function rebuildBackground() {
+    bgDirty = false;
+    layout = computeLayout();
+    bgCtx.save();
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgCtx.fillStyle = '#151515';
+    bgCtx.fillRect(0, 0, width, height);
+    if (!section) {
+      bgCtx.fillStyle = '#999';
+      bgCtx.font = '14px system-ui, sans-serif';
+      bgCtx.textAlign = 'center';
+      bgCtx.fillText('waiting for cross-section data…', width / 2, height / 2);
+      bgCtx.restore();
+      return;
+    }
+    renderAtmosField(bgCtx, layout.atmos, section);
+    if (layout.ocean && section.ocean) renderOceanField(bgCtx, layout.ocean, section);
+    drawAxesAndChrome(bgCtx, section);
+    bgCtx.restore();
+  }
+
+  function stepParticles(dtSec) {
+    if (!section || !layout || options.flow !== 'particles') return;
+    const { nBins, nP, nZ, pressures, flowX, flowP, ps } = section;
+    const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
+    const xSpanM = (periodicX ? 2 * Math.PI : Math.PI) * 6.371e6;
+    const speedScale = section.spec.kind === 'hadley' ? 1.8e5 : 3.2e5;
+
+    for (const p of aParts) {
+      p.px = p.nx;
+      p.py = p.ny;
+      p.age += dtSec * 30;
+      if (p.age > p.ttl) { spawnAtmos(p); continue; }
+      const bx = p.nx * (periodicX ? nBins : nBins - 1);
+      const pres = normToP(p.ny);
+      const ry = rowIndexForPressure(pressures, pres);
+      const psBin = sampleGrid(ps, nBins, 1, bx, 0, periodicX) / 100;
+      if (Number.isFinite(psBin) && pres > psBin) { spawnAtmos(p); continue; }
+      const vx = sampleGrid(flowX, nBins, nP, bx, ry, periodicX);
+      const vp = sampleGrid(flowP, nBins, nP, bx, ry, periodicX);
+      if (!Number.isFinite(vx) || !Number.isFinite(vp)) { spawnAtmos(p); continue; }
+      const dnx = (vx / xSpanM) * speedScale * dtSec;
+      const dny = ((vp / (pres * 100)) / (LN_P_MAX - LN_P_MIN)) * speedScale * dtSec;
+      if (Math.hypot(dnx, dny) < 1e-5) { spawnAtmos(p); continue; }
+      p.nx += dnx;
+      p.ny += dny;
+      if (periodicX) {
+        if (p.nx < 0) { p.nx += 1; p.px = p.nx; }
+        if (p.nx >= 1) { p.nx -= 1; p.px = p.nx; }
+      } else if (p.nx < 0.005 || p.nx > 0.995) {
+        spawnAtmos(p);
+        continue;
+      }
+      if (p.ny < 0.04 || p.ny > 0.99) spawnAtmos(p);
+    }
+
+    if (layout.ocean && section.ocean) {
+      const oc = section.ocean;
+      const oScale = 2.8e5;
+      for (const p of oParts) {
+        p.px = p.nx;
+        p.pz = p.nz;
+        p.age += dtSec * 30;
+        if (p.age > p.ttl) { spawnOcean(p); continue; }
+        const bx = p.nx * (periodicX ? nBins : nBins - 1);
+        const frac = sampleGrid(oc.oceanFraction, nBins, 1, bx, 0, periodicX);
+        if (!Number.isFinite(frac) || frac < 0.08) { spawnOcean(p); continue; }
+        const z = p.nz * Z_MAX;
+        const ry = rowIndexForDepth(oc.depths, z);
+        const vel = periodicX ? sampleGrid(oc.u, nBins, nZ, bx, ry, periodicX) : sampleGrid(oc.v, nBins, nZ, bx, ry, periodicX);
+        if (!Number.isFinite(vel) || Math.abs(vel) < 0.005) { spawnOcean(p); continue; }
+        p.nx += (vel / xSpanM) * oScale * dtSec;
+        if (periodicX) {
+          if (p.nx < 0) { p.nx += 1; p.px = p.nx; }
+          if (p.nx >= 1) { p.nx -= 1; p.px = p.nx; }
+        } else if (p.nx < 0.005 || p.nx > 0.995) {
+          spawnOcean(p);
+        }
+      }
+    }
+  }
+
+  function drawFrame(now) {
+    if (!visible) { animId = null; return; }
+    animId = requestAnimationFrame(drawFrame);
+    const dtSec = lastAnim ? Math.min(0.05, (now - lastAnim) / 1000) : 0.016;
+    lastAnim = now;
+    if (bgDirty) rebuildBackground();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(bgCanvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    if (section && layout && options.flow === 'particles') {
+      stepParticles(dtSec);
+      const { atmos, ocean } = layout;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(atmos.x, atmos.y, atmos.w, atmos.h);
+      ctx.clip();
+      ctx.lineCap = 'round';
+      for (const p of aParts) {
+        if (Math.abs(p.nx - p.px) > 0.25) continue;
+        const life = Math.sin(Math.PI * Math.min(1, p.age / p.ttl));
+        const x0 = atmos.x + p.px * atmos.w, y0 = atmos.y + p.py * atmos.h;
+        const x1 = atmos.x + p.nx * atmos.w, y1 = atmos.y + p.ny * atmos.h;
+        const dx = x1 - x0, dy = y1 - y0;
+        const d = Math.hypot(dx, dy);
+        if (d < 0.1) continue;
+        const stretch = Math.min(16, Math.max(4, d * 5.5)) / d;
+        ctx.strokeStyle = `rgba(255, 250, 232, ${(0.18 + 0.65 * life).toFixed(2)})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(x1 - dx * stretch, y1 - dy * stretch);
+        ctx.lineTo(x1, y1);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      if (ocean && section.ocean) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ocean.x, ocean.y, ocean.w, ocean.h);
+        ctx.clip();
+        ctx.lineCap = 'round';
+        for (const p of oParts) {
+          if (Math.abs(p.nx - p.px) > 0.25) continue;
+          const life = Math.sin(Math.PI * Math.min(1, p.age / p.ttl));
+          const x0 = ocean.x + p.px * ocean.w, y = ocean.y + p.pz * ocean.h;
+          const x1 = ocean.x + p.nx * ocean.w;
+          const dx = x1 - x0;
+          if (Math.abs(dx) < 0.05) continue;
+          const stretch = Math.min(14, Math.max(4, Math.abs(dx) * 6)) / Math.abs(dx);
+          ctx.strokeStyle = dx > 0
+            ? `rgba(255, 224, 150, ${(0.22 + 0.68 * life).toFixed(2)})`
+            : `rgba(170, 232, 255, ${(0.22 + 0.68 * life).toFixed(2)})`;
+          ctx.lineWidth = 1.7;
+          ctx.beginPath();
+          ctx.moveTo(x1 - dx * stretch, y);
+          ctx.lineTo(x1, y);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+    }
+
+    if (hoverPt && section && layout) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 232, 160, 0.5)';
+      ctx.setLineDash([3, 3]);
+      ctx.lineWidth = 1;
+      const r = hoverPt.panel === 'ocean' ? layout.ocean : layout.atmos;
+      if (r) {
+        ctx.beginPath();
+        ctx.moveTo(hoverPt.x, r.y); ctx.lineTo(hoverPt.x, r.y + r.h);
+        ctx.moveTo(r.x, hoverPt.y); ctx.lineTo(r.x + r.w, hoverPt.y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
+
+  function inspectPoint(clientX, clientY) {
+    if (!visible || !section || !layout) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left, y = clientY - rect.top;
+    const { atmos, ocean } = layout;
+    const periodicX = section.spec.kind === 'walker' || section.spec.kind === 'latitude';
+    const isMeridional = !periodicX;
+
+    if (x >= atmos.x && x <= atmos.x + atmos.w && y >= atmos.y && y <= atmos.y + atmos.h) {
+      const nx = (x - atmos.x) / atmos.w;
+      const ny = (y - atmos.y) / atmos.h;
+      const p = normToP(ny);
+      const bx = nx * (periodicX ? section.nBins : section.nBins - 1);
+      const ry = rowIndexForPressure(section.pressures, p);
+      const coord = isMeridional ? formatLat(-90 + nx * 180) : formatLon(60 + nx * 360);
+      const uVal = sampleGrid(section.u, section.nBins, section.nP, bx, ry, periodicX);
+      const vVal = sampleGrid(section.v, section.nBins, section.nP, bx, ry, periodicX);
+      const psiVal = sampleGrid(section.psi, section.nBins, section.nP, bx, ry, periodicX);
+      const tVal = sampleGrid(section.T, section.nBins, section.nP, bx, ry, periodicX);
+      const thVal = sampleGrid(section.theta, section.nBins, section.nP, bx, ry, periodicX);
+      const rhVal = sampleGrid(section.rh, section.nBins, section.nP, bx, ry, periodicX);
+      hoverPt = { x, y, panel: 'atmos' };
+      if (!Number.isFinite(tVal)) return `${coord} · ${p.toFixed(0)} hPa · below terrain`;
+      return `<span class="value">${coord} · ${p.toFixed(0)} hPa</span><br>` +
+        `Ψ ${Number.isFinite(psiVal) ? `${psiVal >= 0 ? '+' : ''}${psiVal.toFixed(0)}` : '—'} ×10⁹ kg/s · ` +
+        `u ${uVal.toFixed(1)} · v ${vVal.toFixed(1)} m/s<br>` +
+        `T ${(tVal - 273.15).toFixed(1)} °C · θ ${thVal.toFixed(0)} K · RH ${(100 * rhVal).toFixed(0)}%`;
+    }
+
+    if (ocean && section.ocean && x >= ocean.x && x <= ocean.x + ocean.w && y >= ocean.y && y <= ocean.y + ocean.h) {
+      const nx = (x - ocean.x) / ocean.w;
+      const nz = (y - ocean.y) / ocean.h;
+      const z = nz * Z_MAX;
+      const bx = nx * (periodicX ? section.nBins : section.nBins - 1);
+      const ry = rowIndexForDepth(section.ocean.depths, z);
+      const coord = isMeridional ? formatLat(-90 + nx * 180) : formatLon(60 + nx * 360);
+      const tVal = sampleGrid(section.ocean.T, section.nBins, section.nZ, bx, ry, periodicX);
+      const uVal = sampleGrid(section.ocean.u, section.nBins, section.nZ, bx, ry, periodicX);
+      const vVal = sampleGrid(section.ocean.v, section.nBins, section.nZ, bx, ry, periodicX);
+      hoverPt = { x, y, panel: 'ocean' };
+      if (!Number.isFinite(tVal)) return `${coord} · ${z.toFixed(0)} m · land / sea floor`;
+      return `<span class="value">${coord} · Ocean ${z.toFixed(0)} m</span><br>` +
+        `T ${tVal.toFixed(1)} °C · u ${uVal.toFixed(2)} · v ${vVal.toFixed(2)} m/s`;
+    }
+
+    hoverPt = null;
+    return null;
+  }
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch') return;
+    onHover?.(inspectPoint(e.clientX, e.clientY));
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    onHover?.(inspectPoint(e.clientX, e.clientY));
+  });
+  canvas.addEventListener('pointerleave', () => {
+    hoverPt = null;
+    onHover?.(null);
+  });
+
+  const ro = new ResizeObserver(resize);
+  ro.observe(container);
+
+  function setVisible(on) {
+    visible = Boolean(on);
+    container.style.display = visible ? 'block' : 'none';
+    if (visible) {
+      resize();
+      bgDirty = true;
+      lastAnim = 0;
+      if (!animId) animId = requestAnimationFrame(drawFrame);
+    } else {
+      hoverPt = null;
+      if (animId) { cancelAnimationFrame(animId); animId = null; }
+    }
+  }
+
+  function setData(next) {
+    section = next;
+    bgDirty = true;
+  }
+
+  function setOptions(next) {
+    options = { ...options, ...next };
+    layout = computeLayout();
+    bgDirty = true;
+  }
+
+  function legendMeta() {
+    const field = options.field;
+    if (field === 'psi') {
+      const s = psiScale(section);
+      return { title: 'Streamfunction Ψ', palette: PALETTES.psi, ticks: [`−${s.toFixed(0)} ↺`, '0', `+${s.toFixed(0)} ↻ (×10⁹ kg/s)`] };
+    }
+    if (field === 'wind') return { title: 'Zonal wind (Jets)', palette: PALETTES.wind, ticks: ['−40 m/s', '0', '+60 m/s'] };
+    if (field === 'temp') return { title: 'Temperature & θ isentropes', palette: PALETTES.temp, ticks: ['−80 °C', '−22', '+35 °C'] };
+    return { title: 'Relative humidity & clouds', palette: PALETTES.moisture, ticks: ['0% (dry)', '50%', '100% + cloud'] };
+  }
+
+  function dispose() {
+    setVisible(false);
+    ro.disconnect();
+    canvas.remove();
+  }
+
+  return { setVisible, setData, setOptions, buildMiniMap, resize, legendMeta, dispose };
+}

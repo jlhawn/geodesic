@@ -24,6 +24,7 @@ import { JERLOV } from '../ocean/layered.module.js';
 import { createLake, lakeWater, lakeModelOf } from '../physics/lake.module.js';
 import { lakeUpload, lakeDownload, LAKE_SLOTS } from './lake.gpu.js';
 import { COUPLED_ICE_DRIFT, iceDriftMoves } from '../ocean/iceDrift.module.js';
+import { createGpuCrossSection } from './crossSection.gpu.js';
 import { refuseBorrowedOptions, DIAGNOSE_FIRST } from '../physics/boundaryLayer.module.js';
 
 export const VEGETATION_OPTIONS = ['soilGoal', 'soilGoalTime', 'vegetation', 'bareAlbedo', 'vegetatedAlbedo', 'soilDarkening', 'wetSoilAlbedo', 'darkeningWetness', 'rootZoneCapacity', 'dryWetness', 'wetWetness', 'growthTime', 'declineTime', 'snowDeclineTime', 'snowHold', 'oldSnowAlbedo', 'snowMasking', 'forestSnowAlbedo', 'closedCanopy', 'canopyMemory', 'treeline', 'seasonThreshold', 'minimumSeason', 'treelineWarmth', 'seasonMemory', 'treeGrowthTime', 'treeDeclineTime', 'surfaceCapacity', 'percolationTime', 'stomatalResistance', 'forestResistance', 'grassResistance', 'canopyInterception', 'growthColdest', 'growthWarmest', 'iceSheetAlbedo', 'iceSheetBalance', 'snowCap', 'bareIceAlbedo', 'treeMoisture', 'moistureMemory', 'forestAridity', 'grassland', 'forestAlbedo', 'grassAlbedo', 'grassSnowDarkening', 'coverGoal', 'deepCapacity', ...Object.keys(SOIL_CARBON)];
@@ -284,7 +285,15 @@ export async function createGpuModel(gridOrMesh, {
     behind = gpu.device.queue.onSubmittedWorkDone();
     return before;
   };
-  model.destroy = () => { for (const buffer of [...Object.values(gpu.buffers), ...(gpuOcean ? Object.values(gpuOcean.buffers) : [])]) buffer.destroy(); };
+  let gpuSection = null;
+  model.sampleCrossSection = (plan) => {
+    if (!gpuSection) gpuSection = createGpuCrossSection(gpu, gpuOcean);
+    return gpuSection.sample(plan);
+  };
+  model.destroy = () => {
+    if (gpuSection) { gpuSection.destroy(); gpuSection = null; }
+    for (const buffer of [...Object.values(gpu.buffers), ...(gpuOcean ? Object.values(gpuOcean.buffers) : [])]) buffer.destroy();
+  };
 
   /*
    * One frame of output: the named fields (see frames.module.js) at the
