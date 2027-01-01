@@ -1,12 +1,6 @@
 .DS_Store
 
-runs/*
-!runs/w4128_day16790.parts.json
-!runs/w4128_day16790.bin.gz.*
-!runs/w464_day2920.parts.json
-!runs/w464_day2920.bin.gz.*
-!runs/twelve192_day0020.parts.json
-!runs/twelve192_day0020.bin.gz.*
+runs/
 node_modules/
 node_modules
 .wrangler/

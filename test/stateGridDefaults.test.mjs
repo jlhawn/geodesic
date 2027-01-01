@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createOcean } from '../js/ocean/layered.module.js';
 import { createGeography, stateGeography } from '../js/geography.module.js';
 import { lakeWater, lakeModelOf } from '../js/physics/lake.module.js';
@@ -13,7 +13,8 @@ const readParts = async (manifest) => decodeState(Buffer.concat(JSON.parse(readF
 
 for (const N of [64, 128]) {
   const manifest = DEFAULT_RUNS[N].replace(/^runs\//, '');
-  test(`the N=${N} default, ${manifest}, loads on the grid it was made on with no cell off its coast, and on the raster mask without a grid header its coast finds that grid`, async () => {
+  const local = existsSync(new URL(manifest, runs));
+  test(`the N=${N} default, ${manifest}, loads on the grid it was made on with no cell off its coast, and on the raster mask without a grid header its coast finds that grid`, { skip: !local && 'snapshots are hosted in R2' }, async () => {
     const saved = await readParts(manifest);
     const { topography, geography } = stateGeography(saved);
     const found = stateGrid(saved, topography, { geography });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { gunzipSync, constants } from 'node:zlib';
 import { Grid } from '../js/grid.module.js';
 import { createModel } from '../js/model.module.js';
@@ -71,8 +71,12 @@ test('the drivers hold the default radiation 45 minutes and the sequential one 1
   assert.ok(kept < previousKept, `the cold liquid left in the layer, ${kept} against ${previousKept} with the factor off`);
 });
 
-test('the page\'s default states record no shortwave scheme, no aerosol, no soil and no Bergeron option, so the defaults apply on load and set the drivers\' cadence', () => {
+test('the page\'s default states record no shortwave scheme, no aerosol, no soil and no Bergeron option, so the defaults apply on load and set the drivers\' cadence', (t) => {
   const root = new URL('..', import.meta.url).pathname;
+  if (!Object.values(DEFAULT_RUNS).every((manifest) => existsSync(root + manifest))) {
+    t.skip('snapshots are hosted in R2');
+    return;
+  }
   for (const [N, manifest] of Object.entries(DEFAULT_RUNS)) {
     const { parts } = JSON.parse(readFileSync(root + manifest, 'utf8'));
     const head = gunzipSync(readFileSync(root + manifest.replace(/[^/]*$/, '') + parts[0].file), { finishFlush: constants.Z_SYNC_FLUSH });

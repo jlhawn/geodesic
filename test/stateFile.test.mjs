@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { decodeState, encodeState, fetchState, runId, stateName, listedStates, stateDay, groupHeader, groupArrays } from '../js/stateFile.module.js';
 import { DEFAULT_RUNS } from '../js/defaultRun.module.js';
@@ -248,26 +248,30 @@ test('fetchState rejects a missing part, a state cut short and one longer than i
   });
 });
 
-test("fetchState reads the page's default states in parts as decodeState reads the whole file, and the N=64 default's as one .bin.gz and as a .bin", async () => {
+test("fetchState reads the page's default states in parts as decodeState reads the whole file, and the N=64 default's as one .bin.gz and as a .bin", (t) => {
   const runs = new URL('../runs/', import.meta.url);
+  if (!existsSync(runs)) { t.skip('snapshots are hosted in R2'); return; }
   const manifests = readdirSync(runs).filter((file) => file.endsWith('.parts.json')).sort();
-  assert.ok(manifests.length >= 2, `parts in runs/: ${manifests}`);
-  for (const manifest of manifests) {
-    const { parts } = JSON.parse(readFileSync(new URL(manifest, runs)));
-    const files = { [`http://h/runs/${manifest}`]: readFileSync(new URL(manifest, runs)) };
-    for (const { file } of parts) files[`http://h/runs/${file}`] = new Uint8Array(readFileSync(new URL(file, runs)));
-    const whole = () => Buffer.concat(parts.map(({ file }) => files[`http://h/runs/${file}`]));
-    const expected = await decodeState(whole());
-    assert.ok(expected.N >= 64 && expected.theta instanceof Float32Array);
-    await withFetch(chunkedFetch(files, 1 << 20), async () => sameBits(await fetchState(`http://h/runs/${manifest}`), expected, manifest));
-    if (`runs/${manifest}` !== DEFAULT_RUNS[64]) continue;
-    const name = manifest.replace('.parts.json', ''), gz = whole();
-    const single = { [`http://h/runs/${name}.bin.gz`]: gz, [`http://h/runs/${name}.bin`]: new Uint8Array(gunzipSync(gz)) };
-    await withFetch(chunkedFetch(single, 65536 + 3), async () => {
-      sameBits(await fetchState(`http://h/runs/${name}.bin.gz`), expected, `${name}.bin.gz`);
-      sameBits(await fetchState(`http://h/runs/${name}.bin`), expected, `${name}.bin`);
-    });
-  }
+  if (!manifests.length) { t.skip('snapshots are hosted in R2'); return; }
+  return (async () => {
+    assert.ok(manifests.length >= 2, `parts in runs/: ${manifests}`);
+    for (const manifest of manifests) {
+      const { parts } = JSON.parse(readFileSync(new URL(manifest, runs)));
+      const files = { [`http://h/runs/${manifest}`]: readFileSync(new URL(manifest, runs)) };
+      for (const { file } of parts) files[`http://h/runs/${file}`] = new Uint8Array(readFileSync(new URL(file, runs)));
+      const whole = () => Buffer.concat(parts.map(({ file }) => files[`http://h/runs/${file}`]));
+      const expected = await decodeState(whole());
+      assert.ok(expected.N >= 64 && expected.theta instanceof Float32Array);
+      await withFetch(chunkedFetch(files, 1 << 20), async () => sameBits(await fetchState(`http://h/runs/${manifest}`), expected, manifest));
+      if (`runs/${manifest}` !== DEFAULT_RUNS[64]) continue;
+      const name = manifest.replace('.parts.json', ''), gz = whole();
+      const single = { [`http://h/runs/${name}.bin.gz`]: gz, [`http://h/runs/${name}.bin`]: new Uint8Array(gunzipSync(gz)) };
+      await withFetch(chunkedFetch(single, 65536 + 3), async () => {
+        sameBits(await fetchState(`http://h/runs/${name}.bin.gz`), expected, `${name}.bin.gz`);
+        sameBits(await fetchState(`http://h/runs/${name}.bin`), expected, `${name}.bin`);
+      });
+    }
+  })();
 });
 
 test('a directory index lists JSON, parts and binary states, and their days', () => {
