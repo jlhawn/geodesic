@@ -3,7 +3,7 @@
  * resolution. A chosen or given resolution starts from defaultRunFor(N),
  * regridded when no run is saved at that resolution.
  */
-export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day16790.parts.json', 64: 'runs/w464_day2920.parts.json' };
+export const DEFAULT_RUNS = { 192: 'runs/twelve192_day0020.parts.json', 128: 'runs/w4128_day17520.parts.json', 64: 'runs/w464_day2920.parts.json' };
 export const DEFAULT_RUN = DEFAULT_RUNS[128];
 
 /*
