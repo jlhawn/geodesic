@@ -372,7 +372,13 @@ const VIEW_NOTES = [
   ['Satellite', 'Renders the planet as it would look from space: ocean, ice and cloud lit by the sun in its true direction for the model date and time, a dark ambient on the night side, and the stars turning behind it once a sidereal day. Sunlight is reddened and dimmed by the air it crosses, so seen from above the terminator is a dim blue-gray twilight rather than a band of color, and the picture passes through a camera\'s toe that crushes that dim light as a photograph does. Cloud is white by its albedo, which rises more slowly with the water than the overlays\' opacity does, so thin cloud stays translucent and only thick cloud reads white. Clouds stand at their diagnosed heights, so near the terminator high cloud catches the last, reddening light after the ground below has gone dark (its reddening deepened so that it reads), then the twilight sky\'s orange, pink and purple as the planet\'s shadow climbs; its tops shade toward and away from the sun at every hour, and it casts long shadows on the cloud and ground beyond, as mountains do. Heights are drawn at their real size, the terrain\'s and the cloud tops\' slopes twenty times for their shading, so that they read at the globe\'s scale. Sunset colors appear only where you look through a long path of air: along the limb near the setting sun, a band layered red, yellow-white and blue with a haze glow around the sun, while the day side keeps a thin blue rim. The sun reddens as it sinks into the air at the limb, and when it is in the frame a faint camera flare follows it, a halo, a streak and rays on the sun with ghost discs across the view, tinted as the sun is and fading out as the globe hides it.'],
   ['Atmosphere', 'Paints the chosen atmosphere overlay on an evenly lit globe; the wind at the chosen height is what the animation follows, and this mode alone offers isobars and height lines.'],
   ['Ocean', 'Paints the chosen ocean overlay on an evenly lit globe; the current at the chosen depth is what the animation follows.'],
-  ['Cross-section', 'Slices the atmosphere (1000 to 10 hPa) and upper ocean (0 to 500 m) vertically: global zonal-mean Hadley, Ferrel and Polar cells, the Pacific-centered equatorial Walker circulation with its coupled ocean thermocline and Equatorial Undercurrent, or any custom meridian or latitude slice.'],
+  ['Slice', 'Cuts vertically through the atmosphere (1000 to 10 hPa, roughly 0 to 31 km altitude) and upper ocean (0 to 500 m depth) to reveal global overturning circulations. Click or drag directly on the top-right minimap to position a custom north-south meridian or west-east latitude cut.'],
+  ['Circulation slice', 'Hadley averages around every circle of latitude from 90°S to 90°N to show the tropical Hadley cells, midlatitude Ferrel cells and Polar cells. Walker averages the 10°S–10°N equatorial band centered on the Pacific (60°E to 60°E) to show air rising over the warm West Pacific and sinking over the cool East Pacific above the tilted ocean thermocline. Meridian and Latitude cut a narrow band along any chosen longitude or latitude.'],
+  ['Atmosphere shading', 'In Slice mode, chooses the background color field: Ψ Cells shades overturning mass streamfunction (warm red/orange rotates clockwise ↻, cool blue rotates counter-clockwise ↺, in ×10⁹ kg/s); Jets shades east-west zonal wind (warm orange/red eastward jet streams, blue westward trade winds); Temp shades air temperature (°C) with dashed potential-temperature θ contours; Clouds shades relative humidity from dry brown to saturated teal with bright white cloud water plumes.'],
+  ['Overturning flow', 'In Slice mode, draws the circulation within the cut plane: Particles are density-balanced dots that glide along the overturning loops (and upper-ocean currents below); Vectors draw local flow arrows; Off hides flow motion.'],
+  ['Streamfunction contours', 'In Slice mode, draws lines of constant overturning mass flow Ψ (×10⁹ kg/s). Air circulates directly along these closed loops: solid warm contours surround clockwise (↻) cells, dashed blue contours surround counter-clockwise (↺) cells, and tighter spacing indicates stronger overturning.'],
+  ['Time averaging', 'In Slice mode, Instant shows the current model step, including transient midlatitude Rossby waves and mountain gravity waves that can break the Ferrel cell into vertical stripes. Running mean averages exponentially over simulated days so temporary weather ripples smooth out into the classic mean cells.'],
+  ['Subsurface ocean', 'In Walker, Meridian and Latitude slices, pairs the atmosphere above a 0 to 500 m ocean cross-section showing either sea temperature (°C) or current speed, the bright 20 °C thermocline contour separating warm surface water from the cold deep ocean, continental/sea-floor bathymetry, and animated subsurface currents including the eastward Equatorial Undercurrent.'],
   ['Wind animation', 'Particles trace the wind at the chosen height as fading trails, brighter where it blows faster; Vectors draw one arrow per cell; None hides the motion.'],
   ['Height', 'The pressure level shown by the wind, temperature, humidity and vertical-motion views and followed by the animation: Surface is the lowest layer, 20 to 60 m up depending on the model\'s layers, except for vertical motion, which there is taken at nine-tenths of the surface pressure, and the slider climbs from 1000 to 10 hPa giving each of the model\'s layers the same width, so the thin layers near the ground get as much room as the deep ones aloft. Where the ground rises above the level the map shows its relief in gray and the particles stop. Column views hide it and use the surface wind.'],
   ['Depth', 'The depth shown by the sea temperature, current and upwelling views and followed by the animation: Surface is the mixed layer (50 m for upwelling), and the slider descends to 5500 m giving each of the ocean\'s layers the same width by its subtropical depth, each cell showing the layer that holds the depth. Where the sea floor rises above the depth the map shows its relief in gray, as it shows the land. Column views hide it and use the surface current.'],
@@ -429,6 +435,39 @@ const VIEW_NOTES = [
   ['Frame rate', 'How often the page redraws, in frames per second, in the top-right corner; click it to switch to the milliseconds between frames and, where the browser reports it, the memory in use.'],
   ['Snapshots', 'Save the paused state in this browser, restore it later, download one of the runs saved on the server, or import and export snapshot files to share them. The run the page starts from stays in this browser once it has been downloaded, so later visits load it without the network; the Built in tab shows what is kept and can forget it.'],
 ];
+const SECTION_NOTES = {
+  slice: {
+    hadley: 'Global average around every latitude from 90°S to 90°N: rising air in the tropical ITCZ feeds the Hadley cells, eddy-driven midlatitude Ferrel cells, and high-latitude Polar cells.',
+    walker: 'Equatorial 10°S–10°N band centered on the Pacific (60°E→60°E): warm West Pacific air rises, flows east aloft, sinks over the cool East Pacific, and returns via westward trade winds.',
+    meridian: 'South-to-north vertical cut (±7.5° wide) along the chosen longitude. Click or drag horizontally on the top-right minimap to move the cut.',
+    latitude: 'West-to-east vertical cut (±6° wide) along the chosen latitude. Click or drag vertically on the top-right minimap to move the cut.',
+  },
+  field: {
+    psi: 'Mass streamfunction Ψ (×10⁹ kg/s): warm orange/red cells overturn clockwise (↻), cool blue cells overturn counter-clockwise (↺).',
+    wind: 'East–west zonal wind (m/s): orange/red/white marks eastward westerly jet streams near 200–300 hPa; blue marks westward trade easterlies.',
+    temp: 'Air temperature (°C) overlaid with dashed white potential-temperature (θ) contours that mark the tropopause and thermal stratification.',
+    moisture: 'Relative humidity from dry descending deserts (dark brown) to humid air (teal), topped with glowing white cloud condensate plumes.',
+  },
+  flow: {
+    particles: 'Density-balanced dots gliding along the overturning loops (and upper-ocean currents below), fading smoothly in and out like the globe animation.',
+    arrows: 'Static arrows indicating local overturning direction and relative circulation strength.',
+    none: 'Hides flow particles and arrows.',
+  },
+  contours: {
+    on: 'Lines of constant overturning mass flow (Ψ): air circulates along these loops. Solid warm lines enclose clockwise (↻) cells; dashed blue lines enclose counter-clockwise (↺) cells. Tighter spacing means stronger flow.',
+    off: 'Streamfunction contour lines hidden.',
+  },
+  smooth: {
+    off: 'Shows the current step, including transient midlatitude Rossby waves and mountain gravity waves that can split the Northern Ferrel cell into vertical stripes.',
+    on: 'Exponential running mean over simulated days — lets temporary weather ripples cancel out into textbook Hadley, Ferrel, Polar, and Walker cells as the model runs.',
+  },
+  ocean: {
+    temp: 'Upper-ocean temperature (0–500 m) with the bright 20 °C thermocline contour separating the warm surface layer from deep cold water.',
+    current: 'Upper-ocean current speed (blue westward, warm eastward), highlighting westward surface trade currents above the eastward Equatorial Undercurrent.',
+    off: 'Subsurface ocean panel hidden; atmosphere uses the full height.',
+  },
+};
+
 const NOTES = new Map(VIEW_NOTES);
 
 export default function runClimate({ N = null, from = null, levels = null, workers = 1, engine = 'cpu', paused = false, land = true, topography = null, climatology = null, terrain = true, settings: overrides = {}, view = null, pace = true, auto = false, defaults = {}, seasonal = [] } = {}) {
@@ -957,7 +996,14 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     document.getElementById('depthOptions').classList.toggle('hidden', !depths);
     for (const id of ['overlayLabel', 'overlayOptions', 'animateLabel', 'animateOptions']) document.getElementById(id).classList.toggle('hidden', space || sec);
     for (const id of ['cloudsLabel', 'cloudsOptions', 'lightLabel', 'lightOptions', 'frameLabel', 'frameOptions']) document.getElementById(id).classList.toggle('hidden', !space);
-    for (const id of ['sectionSliceLabel', 'sectionSliceOptions', 'sectionFieldLabel', 'sectionFieldOptions', 'sectionFlowLabel', 'sectionFlowOptions', 'sectionContoursLabel', 'sectionContoursOptions', 'sectionSmoothLabel', 'sectionSmoothOptions']) document.getElementById(id).classList.toggle('hidden', !sec);
+    for (const id of ['sectionSliceLabel', 'sectionSliceOptions', 'sectionSliceNote', 'sectionFieldLabel', 'sectionFieldOptions', 'sectionFieldNote', 'sectionFlowLabel', 'sectionFlowOptions', 'sectionFlowNote', 'sectionContoursLabel', 'sectionContoursOptions', 'sectionContoursNote', 'sectionSmoothLabel', 'sectionSmoothOptions', 'sectionSmoothNote']) document.getElementById(id).classList.toggle('hidden', !sec);
+    if (sec) {
+      document.getElementById('sectionSliceNote').textContent = SECTION_NOTES.slice[settings.sectionSlice] ?? '';
+      document.getElementById('sectionFieldNote').textContent = SECTION_NOTES.field[settings.sectionField] ?? '';
+      document.getElementById('sectionFlowNote').textContent = SECTION_NOTES.flow[settings.sectionFlow] ?? '';
+      document.getElementById('sectionContoursNote').textContent = SECTION_NOTES.contours[settings.sectionContours] ?? '';
+      document.getElementById('sectionSmoothNote').textContent = SECTION_NOTES.smooth[settings.sectionSmooth] ?? '';
+    }
     const customPos = sec && (settings.sectionSlice === 'meridian' || settings.sectionSlice === 'latitude');
     document.getElementById('sectionPosLabel').classList.toggle('hidden', !customPos);
     document.getElementById('sectionPosOptions').classList.toggle('hidden', !customPos);
@@ -974,6 +1020,8 @@ export default function runClimate({ N = null, from = null, levels = null, worke
     const showSecOcean = sec && settings.sectionSlice !== 'hadley' && (!ready || ready.ocean);
     document.getElementById('sectionOceanLabel').classList.toggle('hidden', !showSecOcean);
     document.getElementById('sectionOceanOptions').classList.toggle('hidden', !showSecOcean);
+    document.getElementById('sectionOceanNote').classList.toggle('hidden', !showSecOcean);
+    if (showSecOcean) document.getElementById('sectionOceanNote').textContent = SECTION_NOTES.ocean[settings.sectionOcean] ?? '';
     const sphereButton = document.querySelector('[data-setting="projection"] [data-value="sphere"]');
     sphereButton.dataset.tip = space ? 'Perspective' : 'Orthographic';
     sphereButton.setAttribute('aria-label', sphereButton.dataset.tip);

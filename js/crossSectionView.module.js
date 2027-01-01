@@ -745,21 +745,54 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
     targetCtx.textAlign = 'center';
     targetCtx.textBaseline = 'middle';
 
-    const findSignedPeak = (b0, b1, sign, minStrength) => {
+    const findSignedCell = (b0, b1, sign, minStrength) => {
       if (b0 > b1) return null;
       const lo = Math.max(0, Math.min(nBins - 1, b0));
       const hi = Math.max(0, Math.min(nBins - 1, b1));
-      let best = 0, bestB = -1, bestK = -1;
-      for (let k = 4; k < nP - 2; k++) {
-        if (pressures[k] < 120 || pressures[k] > 940) continue;
-        for (let b = lo; b <= hi; b++) {
-          const v = psi[k * nBins + b];
-          if (!Number.isFinite(v) || v * sign <= 0) continue;
-          if (Math.abs(v) > Math.abs(best)) { best = v; bestB = b; bestK = k; }
+      const kMin = pressures.findIndex((p) => p >= 120);
+      let kMax = nP - 2;
+      while (kMax > kMin && pressures[kMax] > 940) kMax--;
+      if (kMin < 0 || kMax <= kMin) return null;
+      const w = hi - lo + 1, h = kMax - kMin + 1;
+      const seen = new Uint8Array(w * h);
+      const cut = Math.max(4, minStrength * 0.35);
+      let bestCell = null;
+      const queue = [];
+
+      for (let dk = 0; dk < h; dk++) {
+        for (let db = 0; db < w; db++) {
+          const idx = dk * w + db;
+          if (seen[idx]) continue;
+          const v0 = psi[(kMin + dk) * nBins + (lo + db)];
+          if (!Number.isFinite(v0) || v0 * sign < cut) continue;
+          seen[idx] = 1;
+          queue.length = 0;
+          queue.push(idx);
+          let head = 0, mass = 0, peakV = 0, peakB = -1, peakK = -1;
+          while (head < queue.length) {
+            const cur = queue[head++];
+            const cdk = (cur / w) | 0, cdb = cur - cdk * w;
+            const k = kMin + cdk, b = lo + cdb;
+            const v = psi[k * nBins + b];
+            const av = Math.abs(v);
+            mass += av;
+            if (av > Math.abs(peakV)) { peakV = v; peakB = b; peakK = k; }
+            for (const [ndb, ndk] of [[cdb - 1, cdk], [cdb + 1, cdk], [cdb, cdk - 1], [cdb, cdk + 1]]) {
+              if (ndb < 0 || ndb >= w || ndk < 0 || ndk >= h) continue;
+              const nIdx = ndk * w + ndb;
+              if (seen[nIdx]) continue;
+              const nv = psi[(kMin + ndk) * nBins + (lo + ndb)];
+              if (!Number.isFinite(nv) || nv * sign < cut) continue;
+              seen[nIdx] = 1;
+              queue.push(nIdx);
+            }
+          }
+          if (Math.abs(peakV) >= minStrength && (!bestCell || mass > bestCell.mass)) {
+            bestCell = { v: peakV, b: peakB, k: peakK, mass };
+          }
         }
       }
-      if (bestB < 0 || Math.abs(best) < minStrength) return null;
-      return { v: best, b: bestB, k: bestK };
+      return bestCell;
     };
 
     const drawTag = (peak, title) => {
@@ -776,12 +809,12 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
 
     if (sec.spec.kind === 'hadley') {
       const binForLat = (lat) => Math.max(0, Math.min(nBins - 1, Math.floor(((lat + 90) / 180) * nBins)));
-      const nHadley = findSignedPeak(binForLat(-15), binForLat(38), +1, 20);
-      const sHadley = findSignedPeak(binForLat(-38), nHadley ? Math.min(binForLat(15), nHadley.b - 1) : binForLat(15), -1, 20);
-      const sFerrel = findSignedPeak(binForLat(-72), sHadley ? Math.min(binForLat(-30), sHadley.b - 1) : binForLat(-30), +1, 10);
-      const nFerrel = findSignedPeak(nHadley ? Math.max(binForLat(30), nHadley.b + 1) : binForLat(30), binForLat(72), -1, 10);
-      const sPolar = findSignedPeak(binForLat(-88), sFerrel ? sFerrel.b - 1 : binForLat(-62), -1, 5);
-      const nPolar = findSignedPeak(nFerrel ? nFerrel.b + 1 : binForLat(62), binForLat(88), +1, 5);
+      const nHadley = findSignedCell(binForLat(-15), binForLat(38), +1, 20);
+      const sHadley = findSignedCell(binForLat(-38), nHadley ? Math.min(binForLat(15), nHadley.b - 1) : binForLat(15), -1, 20);
+      const sFerrel = findSignedCell(binForLat(-70), sHadley ? Math.min(binForLat(-30), sHadley.b - 1) : binForLat(-30), +1, 10);
+      const nFerrel = findSignedCell(nHadley ? Math.max(binForLat(30), nHadley.b + 1) : binForLat(30), binForLat(70), -1, 10);
+      const sPolar = findSignedCell(binForLat(-88), sFerrel ? Math.min(binForLat(-65), sFerrel.b - 1) : binForLat(-65), -1, 5);
+      const nPolar = findSignedCell(nFerrel ? Math.max(binForLat(65), nFerrel.b + 1) : binForLat(65), binForLat(88), +1, 5);
       drawTag(sPolar, 'S. Polar');
       drawTag(sFerrel, 'S. Ferrel');
       drawTag(sHadley, 'S. Hadley');
@@ -790,7 +823,7 @@ export function createCrossSectionView(container, { onHover = null, onSelectSlic
       drawTag(nPolar, 'N. Polar');
     } else if (sec.spec.kind === 'walker') {
       const binForLon = (lon) => Math.max(0, Math.min(nBins - 1, Math.floor(lonToWalkerNorm(lon, 60) * nBins)));
-      const walker = findSignedPeak(binForLon(115), binForLon(-80), +1, 8);
+      const walker = findSignedCell(binForLon(115), binForLon(-80), +1, 8);
       drawTag(walker, 'Pacific Walker');
     }
     targetCtx.restore();

@@ -91,6 +91,7 @@
     #overlayOptions .short { display: none; }
     #panel #overlayOptions .unit { color: #999; font-size: 13px; }
     .overlayNote { padding: 0 12px 10px; background: #4a4a4a; color: #ccc; font-size: 13px; line-height: 1.4; }
+    .sectionNote { color: #9a9a9a; font-size: 12.5px; line-height: 1.4; margin: -4px 0 8px; }
     #progress { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); width: min(420px, calc(100% - 48px)); z-index: 20; padding: 10px 14px; display: none; }
     #progress.visible { display: block; }
     #progressTrack { height: 6px; background: #333; border-radius: 3px; overflow: hidden; }
@@ -173,18 +174,24 @@
     <div class="options" data-setting="view"><div class="segmented"><button data-value="space">Satellite</button><button data-value="atmosphere">Atmosphere</button><button data-value="ocean">Ocean</button><button data-value="section" data-tip="Vertical Cross-section">Slice</button></div></div>
     <span class="label hidden" id="sectionSliceLabel">Circulation slice</span>
     <div class="options hidden" id="sectionSliceOptions" data-setting="sectionSlice"><div class="segmented"><button data-value="hadley" data-tip="Global zonal mean (90°S to 90°N): Hadley, Ferrel and Polar cells">Hadley</button><button data-value="walker" data-tip="Equatorial 10°S–10°N Pacific-centered Walker circulation and coupled ocean thermocline">Walker</button><button data-value="meridian" data-tip="South-to-north vertical slice along a chosen longitude">Meridian</button><button data-value="latitude" data-tip="West-to-east vertical slice along a chosen latitude">Latitude</button></div></div>
+    <p class="sectionNote hidden" id="sectionSliceNote"></p>
     <span class="label hidden" id="sectionPosLabel">Slice longitude</span>
     <div class="options hidden" id="sectionPosOptions"><label class="slider"><input type="range" id="sectionPosSlider" min="-180" max="180" step="5"><span class="unit" id="sectionPosReadout">150°W</span></label></div>
     <span class="label hidden" id="sectionFieldLabel">Atmosphere shading</span>
     <div class="options hidden" id="sectionFieldOptions" data-setting="sectionField"><div class="segmented"><button data-value="psi" data-tip="Mass streamfunction Ψ (×10⁹ kg/s): warm clockwise, cool counter-clockwise">Ψ Cells</button><button data-value="wind" data-tip="East-west zonal wind (m/s): subtropical & polar jet streams and trade easterlies">Jets</button><button data-value="temp" data-tip="Air temperature (°C) with potential-temperature θ isentropes">Temp</button><button data-value="moisture" data-tip="Relative humidity with cloud condensate plumes (ITCZ and dry subtropics)">Clouds</button></div></div>
+    <p class="sectionNote hidden" id="sectionFieldNote"></p>
     <span class="label hidden" id="sectionFlowLabel">Overturning flow</span>
-    <div class="options hidden" id="sectionFlowOptions" data-setting="sectionFlow"><div class="segmented"><button data-value="particles">Particles</button><button data-value="arrows">Vectors</button><button data-value="none">Off</button></div></div>
+    <div class="options hidden" id="sectionFlowOptions" data-setting="sectionFlow"><div class="segmented"><button data-value="particles" data-tip="Density-balanced dots gliding along circulation loops and ocean currents">Particles</button><button data-value="arrows" data-tip="Arrows showing local overturning direction and strength">Vectors</button><button data-value="none" data-tip="Hide circulation motion">Off</button></div></div>
+    <p class="sectionNote hidden" id="sectionFlowNote"></p>
     <span class="label hidden" id="sectionContoursLabel">Streamfunction contours</span>
-    <div class="options hidden" id="sectionContoursOptions" data-setting="sectionContours"><div class="segmented"><button data-value="on">On</button><button data-value="off">Off</button></div></div>
+    <div class="options hidden" id="sectionContoursOptions" data-setting="sectionContours"><div class="segmented"><button data-value="on" data-tip="Show solid clockwise (↻) and dashed counter-clockwise (↺) mass-flow loops">On</button><button data-value="off" data-tip="Hide streamfunction contour lines">Off</button></div></div>
+    <p class="sectionNote hidden" id="sectionContoursNote"></p>
     <span class="label hidden" id="sectionSmoothLabel">Time averaging</span>
-    <div class="options hidden" id="sectionSmoothOptions" data-setting="sectionSmooth"><div class="segmented"><button data-value="off" data-tip="Current simulation step">Instant</button><button data-value="on" data-tip="Exponential running mean over simulated days to smooth synoptic eddies">Running mean</button></div></div>
+    <div class="options hidden" id="sectionSmoothOptions" data-setting="sectionSmooth"><div class="segmented"><button data-value="off" data-tip="Current simulation step, including transient weather waves">Instant</button><button data-value="on" data-tip="Exponential running mean over simulated days to smooth out temporary storms">Running mean</button></div></div>
+    <p class="sectionNote hidden" id="sectionSmoothNote"></p>
     <span class="label hidden" id="sectionOceanLabel">Subsurface ocean (0–500 m)</span>
-    <div class="options hidden" id="sectionOceanOptions" data-setting="sectionOcean"><div class="segmented"><button data-value="temp">Temp</button><button data-value="current">Current</button><button data-value="off">Off</button></div></div>
+    <div class="options hidden" id="sectionOceanOptions" data-setting="sectionOcean"><div class="segmented"><button data-value="temp" data-tip="Upper-ocean temperature (°C) with the 20 °C thermocline contour">Temp</button><button data-value="current" data-tip="Subsurface ocean current velocity (surface trade currents and Equatorial Undercurrent)">Current</button><button data-value="off" data-tip="Hide the subsurface ocean panel and expand the atmosphere to full height">Off</button></div></div>
+    <p class="sectionNote hidden" id="sectionOceanNote"></p>
     <span class="label" id="animateLabel">Wind animation</span>
     <div class="options" id="animateOptions" data-setting="animate"><div class="segmented"><button data-value="particles">Particles</button><button data-value="arrows">Vectors</button><button data-value="none">None</button></div></div>
     <span class="label" id="heightLabel">Height</span>
